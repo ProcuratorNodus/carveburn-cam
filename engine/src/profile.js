@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// based on OpenBuilds CAM
+
+const fs = require('node:fs');
+
+function readJson(path) {
+  return JSON.parse(fs.readFileSync(path, 'utf8'));
+}
+
+function requireObject(value, field) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${field} must be an object`);
+  }
+  return value;
+}
+
+function requireString(value, field) {
+  if (typeof value !== 'string') throw new Error(`${field} must be a string`);
+}
+
+function requireFinite(value, field) {
+  if (!Number.isFinite(value)) throw new Error(`${field} must be a finite number`);
+}
+
+function requireChoice(value, field, choices) {
+  if (!choices.includes(value)) throw new Error(`${field} must be one of ${choices.join(', ')}`);
+}
+
+function refuseTodo(value, field = '') {
+  const marker = 'TODO-from-gSender';
+  if (field.includes(marker) || (typeof value === 'string' && value.includes(marker))) {
+    throw new Error(`${field || 'profile'} contains ${marker}`);
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      refuseTodo(child, field ? `${field}.${key}` : key);
+    }
+  }
+}
+
+function loadProfile(path) {
+  const profile = requireObject(readJson(path), 'profile');
+  refuseTodo(profile);
+  requireString(profile.id, 'id');
+  requireChoice(profile.controller, 'controller', ['grbl', 'grblHAL']);
+
+  const work = requireObject(profile.workMm, 'workMm');
+  for (const axis of ['x', 'y', 'z']) requireFinite(work[axis], `workMm.${axis}`);
+  const maxFeed = requireObject(profile.maxFeed, 'maxFeed');
+  requireFinite(maxFeed.xy, 'maxFeed.xy');
+  requireFinite(maxFeed.z, 'maxFeed.z');
+
+  const jig = requireObject(profile.jig, 'jig');
+  if (!Array.isArray(jig.originMm) || jig.originMm.length !== 2) {
+    throw new Error('jig.originMm must be an [x, y] pair');
+  }
+  jig.originMm.forEach((coordinate, index) => requireFinite(coordinate, `jig.originMm.${index}`));
+  const window = requireObject(jig.xyWindowMm, 'jig.xyWindowMm');
+  for (const edge of ['minX', 'maxX', 'minY', 'maxY']) {
+    requireFinite(window[edge], `jig.xyWindowMm.${edge}`);
+  }
+
+  const clearance = requireObject(profile.clearanceMm, 'clearanceMm');
+  requireFinite(clearance.min, 'clearanceMm.min');
+  requireFinite(clearance.max, 'clearanceMm.max');
+  requireFinite(profile.breakthroughMm, 'breakthroughMm');
+
+  const spindle = requireObject(profile.spindle, 'spindle');
+  requireChoice(spindle.mode, 'spindle.mode', ['sender', 'program']);
+  if (spindle.mode === 'program') {
+    requireFinite(spindle.rpm, 'spindle.rpm');
+    if (spindle.spinUpSec !== undefined) requireFinite(spindle.spinUpSec, 'spindle.spinUpSec');
+  }
+
+  const post = requireObject(profile.post, 'post');
+  if (typeof post.startGcode !== 'string' || !/^G90\s+G94\s+G17\s+G54(?=\s|[;(]|$)/.test(post.startGcode)) {
+    throw new Error('post.startGcode must begin G90 G94 G17 G54');
+  }
+  requireString(post.endGcode, 'post.endGcode');
+  if (!Array.isArray(post.extraWords)) throw new Error('post.extraWords must be an array');
+  post.extraWords.forEach((word, index) => requireString(word, `post.extraWords.${index}`));
+
+  return profile;
+}
+
+function loadTools(path) {
+  const tools = readJson(path);
+  if (!Array.isArray(tools)) throw new Error('tools must be an array');
+  for (const [index, tool] of tools.entries()) {
+    requireObject(tool, `tools.${index}`);
+    const field = `tools.${index}`;
+    requireString(tool.id, `${field}.id`);
+    requireChoice(tool.kind, `${field}.kind`, ['flat', 'v', 'ball', 'drill']);
+    requireFinite(tool.diameterMm, `${field}.diameterMm`);
+    requireFinite(tool.cutLengthMm, `${field}.cutLengthMm`);
+    if (tool.angleDeg !== undefined) requireFinite(tool.angleDeg, `${field}.angleDeg`);
+    if (tool.tipDiameterMm !== undefined) requireFinite(tool.tipDiameterMm, `${field}.tipDiameterMm`);
+
+    const materials = requireObject(tool.materials, `${field}.materials`);
+    for (const [material, recipe] of Object.entries(materials)) {
+      const recipeField = `${field}.materials.${material}`;
+      requireObject(recipe, recipeField);
+      for (const key of ['feed', 'plunge', 'stepdownMm', 'stepover']) {
+        requireFinite(recipe[key], `${recipeField}.${key}`);
+      }
+      if (recipe.stepover <= 0 || recipe.stepover > 1) {
+        throw new Error(`${recipeField}.stepover must be a fraction greater than 0 and at most 1`);
+      }
+    }
+  }
+  return tools;
+}
+
+function matchTool(req, tools, material) {
+  return tools.find(tool =>
+    tool.kind === req.kind &&
+    (req.diameterMm === undefined || tool.diameterMm === req.diameterMm) &&
+    (req.maxDiameterMm === undefined || tool.diameterMm <= req.maxDiameterMm) &&
+    (req.minDiameterMm === undefined || tool.diameterMm >= req.minDiameterMm) &&
+    (req.angleDeg === undefined || tool.angleDeg === req.angleDeg) &&
+    Object.hasOwn(tool.materials, material)
+  ) ?? null;
+}
+
+function programWords(line) {
+  const code = line.replace(/\([^()]*\)|;.*/g, '').replace(/\s/g, '').toUpperCase();
+  const wordPattern = /([A-Z])([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?)/y;
+  const words = [];
+  let offset = 0;
+  while (offset < code.length) {
+    wordPattern.lastIndex = offset;
+    const match = wordPattern.exec(code);
+    if (!match) throw new Error(`Expected a word with a finite number at ${code.slice(offset)}`);
+    const [, letter, number] = match;
+    const value = Number(number);
+    if (!Number.isFinite(value)) throw new Error(`Non-finite number in ${match[0]}`);
+    if (number.includes('E')) throw new Error(`Unsupported number notation in ${match[0]}`);
+    const name = letter === 'G' || letter === 'M' ? letter + value : letter;
+    words.push({ name, value });
+    offset = wordPattern.lastIndex;
+  }
+  return words;
+}
+
+function checkProgram(gcode, profile, bounds) {
+  const programSpindle = profile.spindle.mode === 'program';
+  const allowed = new Set(['G0', 'G1', 'G17', 'G21', 'G54', 'G90', 'G94', 'M2', 'M30', 'F', 'X', 'Y', 'Z']);
+  for (const word of profile.post.extraWords) {
+    const name = word.toUpperCase();
+    // Command numbers have the same meaning with or without leading zeroes.
+    allowed.add(/^[GM]\d+(?:\.\d+)?$/.test(name) ? name[0] + Number(name.slice(1)) : name);
+  }
+  if (programSpindle) {
+    for (const word of ['M3', 'M5', 'S', 'G4']) allowed.add(word);
+  }
+  const forbidden = new Set(['G20', 'G91', 'G92', 'G28', 'G30', 'G53', 'G55', 'G56', 'G57', 'G58', 'G59', 'M6', 'T']);
+  if (!programSpindle) {
+    for (const word of ['M3', 'M5', 'S']) forbidden.add(word);
+  }
+
+  const errors = [];
+  const clearance = profile.clearanceMm;
+  const window = profile.jig.xyWindowMm;
+  let position = { X: 0, Y: 0, Z: 0 };
+  let firstMotion = true;
+  let millimetres = false;
+  let absolute = false;
+  let motion;
+  let feed;
+  let spindleRunning = false;
+  let rpm;
+
+  for (const [index, line] of gcode.split(/\r\n|\n|\r/).entries()) {
+    const refuse = message => errors.push(`Line ${index + 1}: ${message}`);
+    let words;
+    try {
+      words = programWords(line);
+    } catch (error) {
+      refuse(error.message);
+      continue;
+    }
+
+    const block = new Map();
+    for (const { name, value } of words) {
+      const dwellParameter = name === 'P' && allowed.has('G4') && words.some(word => word.name === 'G4');
+      if (forbidden.has(name) || (!allowed.has(name) && !dwellParameter)) {
+        refuse(`Word ${name} is not permitted`);
+      }
+      if (block.has(name)) refuse(`Duplicate word ${name}`);
+      block.set(name, value);
+    }
+    for (const [a, b] of [['G0', 'G1'], ['M3', 'M5'], ['M2', 'M30']]) {
+      if (block.has(a) && block.has(b)) refuse(`Conflicting words ${a} and ${b}`);
+    }
+
+    if (block.has('G21')) millimetres = true;
+    if (block.has('G90')) absolute = true;
+    if (block.has('G0')) motion = 'G0';
+    if (block.has('G1')) motion = 'G1';
+    if (block.has('F')) feed = block.get('F');
+    if (block.has('S')) rpm = block.get('S');
+    if (block.has('M3')) spindleRunning = true;
+    if (block.has('M5')) spindleRunning = false;
+
+    const axes = ['X', 'Y', 'Z'].filter(axis => block.has(axis));
+    if (motion === 'G1' && (block.has('G1') || axes.length) && !(feed > 0)) {
+      refuse('G1 requires a positive feed');
+    }
+    if (axes.length) {
+      if (!millimetres || !absolute) refuse('Motion requires G21 and G90');
+      if (!motion) refuse('Motion requires G0 or G1');
+      const next = { ...position };
+      for (const axis of axes) next[axis] = block.get(axis);
+      const changesXY = next.X !== position.X || next.Y !== position.Y;
+
+      if (firstMotion && (axes.length !== 1 || axes[0] !== 'Z' || next.Z < clearance.min || next.Z <= position.Z)) {
+        refuse('First motion must be Z-only up to clearance');
+      }
+      firstMotion = false;
+
+      if (motion === 'G0') {
+        if (changesXY && (position.Z < clearance.min || next.Z < clearance.min)) {
+          refuse('Lateral rapid below minimum clearance');
+        }
+        if (next.Z < 0) refuse('Rapid target below Z 0');
+      }
+
+      const endpoints = [position, next];
+      if (endpoints.some(point => point.Z > clearance.max || point.Z < bounds.minZ)) {
+        refuse('Z outside the file depth or clearance ceiling');
+      }
+      if (endpoints.some(point => point.X < window.minX || point.X > window.maxX || point.Y < window.minY || point.Y > window.maxY)) {
+        refuse('XY outside the jig window');
+      }
+
+      if (motion === 'G1' && (changesXY || next.Z !== position.Z)) {
+        const maxFeed = changesXY ? profile.maxFeed.xy : profile.maxFeed.z;
+        if (feed > maxFeed) refuse(`Feed ${feed} exceeds ${changesXY ? 'XY' : 'Z'} limit ${maxFeed}`);
+        if (programSpindle && (!spindleRunning || !(rpm > 0) || rpm !== profile.spindle.rpm)) {
+          refuse(`Cut requires M3 at S${profile.spindle.rpm}`);
+        }
+      }
+      position = next;
+    }
+
+    if (block.has('M2') || block.has('M30')) spindleRunning = false;
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+module.exports = { loadProfile, loadTools, matchTool, checkProgram };
