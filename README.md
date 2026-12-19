@@ -1,6 +1,6 @@
 # carveburn-cam
 
-From the creators of [Procurator Nodus](https://procuratornodus.com).
+From the creator of [Procurator Nodus](https://procuratornodus.com).
 
 A headless CAM engine for woodworking, built on a fork of
 [OpenBuilds CAM](https://github.com/OpenBuilds/OpenBuilds-CAM). It reads a design document (JSON), plans
