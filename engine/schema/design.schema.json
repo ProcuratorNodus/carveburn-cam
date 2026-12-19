@@ -1,0 +1,1639 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string",
+      "const": "carveburn.design"
+    },
+    "version": {
+      "type": "string",
+      "const": "0.1"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+    },
+    "source": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "inputs": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/__schema0"
+              }
+            },
+            "producer": {
+              "type": "string",
+              "pattern": "^[^@]+@[^@]+$"
+            },
+            "kind": {
+              "type": "string",
+              "const": "template"
+            },
+            "template": {
+              "type": "string",
+              "pattern": "^[^@]+@[^@]+$"
+            }
+          },
+          "required": [
+            "inputs",
+            "producer",
+            "kind",
+            "template"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "inputs": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/__schema0"
+              }
+            },
+            "producer": {
+              "type": "string",
+              "pattern": "^[^@]+@[^@]+$"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "designer",
+                "upload",
+                "agent"
+              ]
+            }
+          },
+          "required": [
+            "inputs",
+            "producer",
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "blank": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "thicknessMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "material": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "center",
+                "bottom-left",
+                "bottom-right",
+                "top-left",
+                "top-right"
+              ]
+            },
+            "shape": {
+              "type": "string",
+              "const": "rect"
+            },
+            "widthMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "heightMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "thicknessMm",
+            "material",
+            "origin",
+            "shape",
+            "widthMm",
+            "heightMm"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "thicknessMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "material": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "center",
+                "bottom-left",
+                "bottom-right",
+                "top-left",
+                "top-right"
+              ]
+            },
+            "shape": {
+              "type": "string",
+              "const": "circle"
+            },
+            "diameterMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "thicknessMm",
+            "material",
+            "origin",
+            "shape",
+            "diameterMm"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "thicknessMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "material": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "center",
+                "bottom-left",
+                "bottom-right",
+                "top-left",
+                "top-right"
+              ]
+            },
+            "shape": {
+              "type": "string",
+              "const": "outline"
+            },
+            "outline": {
+              "type": "object",
+              "properties": {
+                "closed": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "points": {
+                  "minItems": 3,
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "multipleOf": 0.0001
+                      },
+                      {
+                        "type": "number",
+                        "multipleOf": 0.0001
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "closed",
+                "points"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "thicknessMm",
+            "material",
+            "origin",
+            "shape",
+            "outline"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "minFloorMm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "geometryToleranceMm": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 0.02
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "flat",
+                          "ball",
+                          "drill"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "v"
+                      },
+                      "angleDeg": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 180
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "angleDeg"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "operation": {
+                "type": "string",
+                "const": "pocket"
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "closed": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "points": {
+                      "minItems": 3,
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "number",
+                            "multipleOf": 0.0001
+                          },
+                          {
+                            "type": "number",
+                            "multipleOf": 0.0001
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "closed",
+                    "points"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "depthMm": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "operation",
+              "geometry",
+              "depthMm"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool": {
+                "type": "object",
+                "properties": {
+                  "diameterMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "maxDiameterMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "minDiameterMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "v"
+                  },
+                  "angleDeg": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 180
+                  }
+                },
+                "required": [
+                  "kind",
+                  "angleDeg"
+                ],
+                "additionalProperties": false
+              },
+              "operation": {
+                "type": "string",
+                "const": "v-carve"
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "closed": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "points": {
+                      "minItems": 3,
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "number",
+                            "multipleOf": 0.0001
+                          },
+                          {
+                            "type": "number",
+                            "multipleOf": 0.0001
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "closed",
+                    "points"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "depthLimitMm": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "floorTool": {
+                "type": "object",
+                "properties": {
+                  "diameterMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "maxDiameterMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "minDiameterMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "flat"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              "startDepthMm": {
+                "type": "number",
+                "const": 0
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "operation",
+              "geometry"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "flat",
+                          "ball",
+                          "drill"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "v"
+                      },
+                      "angleDeg": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 180
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "angleDeg"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "operation": {
+                "type": "string",
+                "const": "profile"
+              },
+              "tabs": {
+                "type": "object",
+                "properties": {
+                  "spacingMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "widthMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "heightMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "spacingMm",
+                  "widthMm",
+                  "heightMm"
+                ],
+                "additionalProperties": false
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "outside",
+                  "inside"
+                ]
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "closed": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "points": {
+                      "minItems": 3,
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "number",
+                            "multipleOf": 0.0001
+                          },
+                          {
+                            "type": "number",
+                            "multipleOf": 0.0001
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "closed",
+                    "points"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "depthMm": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "operation",
+              "side",
+              "geometry",
+              "depthMm"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "flat",
+                          "ball",
+                          "drill"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "v"
+                      },
+                      "angleDeg": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 180
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "angleDeg"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "operation": {
+                "type": "string",
+                "const": "profile"
+              },
+              "tabs": {
+                "type": "object",
+                "properties": {
+                  "spacingMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "widthMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "heightMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "spacingMm",
+                  "widthMm",
+                  "heightMm"
+                ],
+                "additionalProperties": false
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "outside",
+                  "inside"
+                ]
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "closed": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "points": {
+                      "minItems": 3,
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "number",
+                            "multipleOf": 0.0001
+                          },
+                          {
+                            "type": "number",
+                            "multipleOf": 0.0001
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "closed",
+                    "points"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "through": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "operation",
+              "side",
+              "geometry",
+              "through"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "flat",
+                          "ball",
+                          "drill"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "v"
+                      },
+                      "angleDeg": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 180
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "angleDeg"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "operation": {
+                "type": "string",
+                "const": "profile"
+              },
+              "tabs": {
+                "type": "object",
+                "properties": {
+                  "spacingMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "widthMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "heightMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "spacingMm",
+                  "widthMm",
+                  "heightMm"
+                ],
+                "additionalProperties": false
+              },
+              "side": {
+                "type": "string",
+                "const": "on"
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "closed": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "points": {
+                          "minItems": 3,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              },
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "closed",
+                        "points"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "closed": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "points": {
+                          "minItems": 2,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              },
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "closed",
+                        "points"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "depthMm": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "operation",
+              "side",
+              "geometry",
+              "depthMm"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "flat",
+                          "ball",
+                          "drill"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "v"
+                      },
+                      "angleDeg": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 180
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "angleDeg"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "operation": {
+                "type": "string",
+                "const": "profile"
+              },
+              "tabs": {
+                "type": "object",
+                "properties": {
+                  "spacingMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "widthMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "heightMm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "spacingMm",
+                  "widthMm",
+                  "heightMm"
+                ],
+                "additionalProperties": false
+              },
+              "side": {
+                "type": "string",
+                "const": "on"
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "closed": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "points": {
+                          "minItems": 3,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              },
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "closed",
+                        "points"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "closed": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "points": {
+                          "minItems": 2,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              },
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "closed",
+                        "points"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "through": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "operation",
+              "side",
+              "geometry",
+              "through"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "flat",
+                          "ball",
+                          "drill"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "v"
+                      },
+                      "angleDeg": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 180
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "angleDeg"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "operation": {
+                "type": "string",
+                "const": "drill"
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number",
+                      "multipleOf": 0.0001
+                    },
+                    {
+                      "type": "number",
+                      "multipleOf": 0.0001
+                    }
+                  ]
+                }
+              },
+              "depthMm": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "operation",
+              "geometry",
+              "depthMm"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "flat",
+                          "ball",
+                          "drill"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "v"
+                      },
+                      "angleDeg": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 180
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "angleDeg"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "operation": {
+                "type": "string",
+                "const": "drill"
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number",
+                      "multipleOf": 0.0001
+                    },
+                    {
+                      "type": "number",
+                      "multipleOf": 0.0001
+                    }
+                  ]
+                }
+              },
+              "through": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "operation",
+              "geometry",
+              "through"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "flat",
+                          "ball",
+                          "drill"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "diameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minDiameterMm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "v"
+                      },
+                      "angleDeg": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 180
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "angleDeg"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "operation": {
+                "type": "string",
+                "const": "engrave"
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "closed": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "points": {
+                          "minItems": 3,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              },
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "closed",
+                        "points"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "closed": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "points": {
+                          "minItems": 2,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              },
+                              {
+                                "type": "number",
+                                "multipleOf": 0.0001
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "closed",
+                        "points"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "depthMm": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "operation",
+              "geometry",
+              "depthMm"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "render": {
+      "type": "object",
+      "properties": {
+        "blank": {
+          "type": "object",
+          "properties": {
+            "finish": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "finish"
+          ],
+          "additionalProperties": false
+        },
+        "layers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "paint": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              }
+            },
+            "required": [
+              "paint"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "id",
+    "createdAt",
+    "source",
+    "blank",
+    "geometryToleranceMm",
+    "layers"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema0"
+          }
+        }
+      ]
+    }
+  }
+}
