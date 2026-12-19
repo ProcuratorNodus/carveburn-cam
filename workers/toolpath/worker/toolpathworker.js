@@ -189,6 +189,8 @@ if (typeof window == "undefined") { // Only run as worker
     var inflateGrpZ = new THREE.Group();
     var prettyGrp = new THREE.Group();
     var clipperPaths = workerGetClipperPaths(config.toolpath)
+    var operation = config.toolpath.userData.camOperation;
+    var cncProfile = operation == "CNC: Vector (path outside)" || operation == "CNC: Vector (path inside)";
     // clipperPaths = tryFixGeometry(clipperPaths)
     // console.log('Original Toolpath: ', JSON.stringify(clipperPaths))
     if (config.union == "Yes") {
@@ -243,6 +245,7 @@ if (typeof window == "undefined") { // Only run as worker
           tabwidth: config.tabwidth,
           tabToolDia: config.tabToolDia,
           toolDia: config.offset * 2,
+          preferStraightTabs: cncProfile,
           drawPretty: true,
           prettyGrpColor: (config.offset < 0) ? insideCutsColor : outsideCutsColor
         }
@@ -260,25 +263,39 @@ if (typeof window == "undefined") { // Only run as worker
       // end config.union = "Yes"
     } else { // begin config.union="No"
       var newClipperPaths = clipperPaths;
-      for (j = 0; j < newClipperPaths.length; j++) {
+      var offsets = newClipperPaths.map(function(contour) {
         // Clipper normalizes isolated polygons to outer orientation. Reverse
         // the offset for clockwise CNC holes before normalization, retaining
         // separate output groups for the engine's per-contour loss check.
-        var contourOffset = config.offset;
-        var operation = config.toolpath.userData.camOperation;
-        var contour = newClipperPaths[j];
-        if ((operation == "CNC: Vector (path outside)" || operation == "CNC: Vector (path inside)") &&
+        if (cncProfile &&
             !ClipperLib.Clipper.Orientation(contour) && newClipperPaths.some(function(outer) {
               return outer !== contour && ClipperLib.Clipper.Orientation(outer) &&
                 ClipperLib.Clipper.PointInPolygon(contour[0], outer) === 1;
             })) {
-          contourOffset = -contourOffset;
+          return -config.offset;
         }
-        if (contourOffset != 0) {
-          var inflatedPaths = workerGetInflatePath([newClipperPaths[j]], contourOffset);
-        } else {
-          var inflatedPaths = [newClipperPaths[j]];
+        return config.offset;
+      });
+      var contourPaths = newClipperPaths.map(function(contour, index) {
+        return offsets[index] != 0 ? workerGetInflatePath([contour], offsets[index]) : [contour];
+      });
+      if (cncProfile && offsets.some(function(offset) { return offset !== config.offset; })) {
+        // The area offset is authoritative for regions with holes. A merged,
+        // clipped or collapsed boundary is no longer a complete profile.
+        // Keep the old contour order and direction only when every boundary
+        // agrees with the winding-aware result. Empty individual offsets are
+        // still detected by the engine's existing per-contour checks.
+        var areaPaths = workerGetInflatePath(newClipperPaths, config.offset);
+        if (contourPaths.every(function(paths) { return paths.length > 0; }) &&
+            (!profileOffsetsMatch(contourPaths, areaPaths) ||
+             !profileBoundariesClear(contourPaths, newClipperPaths, Math.abs(config.offset)))) {
+          inflateGrpZ.userData.profileOffsetFailed = true;
+          return inflateGrpZ;
         }
+      }
+      for (j = 0; j < newClipperPaths.length; j++) {
+        var contourOffset = offsets[j];
+        var inflatedPaths = contourPaths[j];
         if (config.direction == "Climb") {
           // reverse here
           if (contourOffset > 0) {
@@ -322,6 +339,7 @@ if (typeof window == "undefined") { // Only run as worker
             tabwidth: config.tabwidth,
             tabToolDia: config.tabToolDia,
             toolDia: config.offset * 2,
+            preferStraightTabs: cncProfile,
             drawPretty: true,
             prettyGrpColor: (contourOffset < 0) ? insideCutsColor : outsideCutsColor
           }
@@ -342,6 +360,85 @@ if (typeof window == "undefined") { // Only run as worker
     };
     inflateGrpZ.userData.toolDia = config.offset * 2
     return inflateGrpZ;
+  }
+
+  function profileOffsetsMatch(contourPaths, areaPaths) {
+    // Match boundaries individually, ignoring their starting vertex and
+    // winding. An area-only XOR could hide coincident cancelled boundaries.
+    var independent = [].concat.apply([], contourPaths);
+    if (independent.length !== areaPaths.length) return false;
+    var scale = 10000;
+    var toGrid = function(path) {
+      return path.map(function(point) {
+        return { X: Math.round(point.X * scale), Y: Math.round(point.Y * scale) };
+      });
+    };
+    // Opposite winding can phase the round-join chords differently. Allow
+    // the existing 0.02 mm arc tolerance in boundary matching, but verify
+    // the real segment clearance independently below.
+    var pad = function(path) {
+      var offset = new ClipperLib.ClipperOffset(3, 1);
+      offset.AddPath(path, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+      var padded = new ClipperLib.Paths();
+      offset.Execute(padded, 202);
+      return padded;
+    };
+    var within = function(path, padded) {
+      var clipper = new ClipperLib.Clipper();
+      clipper.AddPath(path, ClipperLib.PolyType.ptSubject, true);
+      clipper.AddPaths(padded, ClipperLib.PolyType.ptClip, true);
+      var difference = new ClipperLib.Paths();
+      clipper.Execute(ClipperLib.ClipType.ctDifference, difference, ClipperLib.PolyFillType.pftEvenOdd, ClipperLib.PolyFillType.pftEvenOdd);
+      return difference.length === 0;
+    };
+    var unmatched = areaPaths.map(toGrid).map(function(path) { return { path: path, padded: pad(path) }; });
+    return independent.every(function(path) {
+      var subject = toGrid(path);
+      var padded = pad(subject);
+      var match = unmatched.findIndex(function(candidate) {
+        return within(subject, candidate.padded) && within(candidate.path, padded);
+      });
+      if (match < 0) return false;
+      unmatched.splice(match, 1);
+      return true;
+    });
+  }
+
+  function profileBoundariesClear(contourPaths, originals, radius) {
+    // A centre path must stay a tool radius away from every *other*
+    // original boundary, including between its vertices. The paths are
+    // already on the G-code grid; allow only floating-point noise here.
+    var clearance = Math.max(0, radius - 1e-9);
+    var limit = clearance * clearance;
+    function distanceSquared(p, a, b) {
+      var dx = b.X - a.X, dy = b.Y - a.Y;
+      var length = dx * dx + dy * dy;
+      var t = length ? Math.max(0, Math.min(1, ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / length)) : 0;
+      return Math.pow(p.X - a.X - t * dx, 2) + Math.pow(p.Y - a.Y - t * dy, 2);
+    }
+    function cross(a, b, c) {
+      return (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+    }
+    function tooClose(a, b, c, d) {
+      var gapX = Math.max(Math.min(a.X, b.X) - Math.max(c.X, d.X), Math.min(c.X, d.X) - Math.max(a.X, b.X));
+      var gapY = Math.max(Math.min(a.Y, b.Y) - Math.max(c.Y, d.Y), Math.min(c.Y, d.Y) - Math.max(a.Y, b.Y));
+      if (gapX >= clearance || gapY >= clearance) return false;
+      if (gapX <= 0 && gapY <= 0 && cross(a, b, c) * cross(a, b, d) <= 0 &&
+          cross(c, d, a) * cross(c, d, b) <= 0) return true;
+      return Math.min(distanceSquared(a, c, d), distanceSquared(b, c, d),
+        distanceSquared(c, a, b), distanceSquared(d, a, b)) < limit;
+    }
+    return contourPaths.every(function(paths, index) {
+      return paths.every(function(path) {
+        return originals.every(function(other, otherIndex) {
+          return index === otherIndex || !path.some(function(a, i) {
+            return other.some(function(c, j) {
+              return tooClose(a, path[(i + 1) % path.length], c, other[(j + 1) % other.length]);
+            });
+          });
+        });
+      });
+    });
   }
 
 
@@ -593,6 +690,26 @@ if (typeof window == "undefined") { // Only run as worker
     tabs = [];
     for (var n = 0; n < count; n++) {
       var start = (n + 0.5) * pitch - width / 2;
+      if (config.preferStraightTabs) {
+        // A radius-compensated corner can turn raised travel into a much
+        // narrower physical bridge. Prefer a nearby straight offset edge
+        // when the whole tab fits, staying within its spacing cell. Curved
+        // contours with short edges keep the existing equal spacing.
+        var nearest = start;
+        var shift = width;
+        var spacingPadding = (pitch - width) / 4;
+        edges.forEach(function(edge) {
+          var lo = Math.max(edge.start, n * pitch + spacingPadding);
+          var hi = Math.min(edge.end - width, (n + 1) * pitch - width - spacingPadding);
+          if (hi < lo) return;
+          var candidate = Math.max(lo, Math.min(hi, start));
+          if (Math.abs(candidate - start) < shift) {
+            nearest = candidate;
+            shift = Math.abs(candidate - start);
+          }
+        });
+        start = nearest;
+      }
       tabs.push({ start: start, end: start + width });
     }
     return tabs;

@@ -20,3 +20,21 @@ All references below are to `workers/toolpath/worker/toolpathworker.js` at this 
 ## Golden and parity
 
 MEASURED `engine/test/golden/1-flat-2.nc` stays byte-identical: the frozen name uses only the first erosion. `2-flat-6.35.nc` changes 64 Z words from -17.5500 to -17.0500 (19.05 mm stock less 2 mm tab height), including the penultimate pass. The -19.5500 final depth, XY, feed, header and retract stay identical. The existing stage test asserts the corrected Z. CB-E3 writer parity tests are unchanged.
+
+# Geometry delta review fixes (CB-J5)
+
+Base `ba0b3f0`. Pending the driver's verification.
+
+## Fork worker changes
+
+All worker line references are to `workers/toolpath/worker/toolpathworker.js` at this revision.
+
+- R-10 (TRACED, 187–193, 263–299, 365–443): compute the winding-aware `ClipperOffset` of all boundaries together when a CNC profile contains holes. The individual offsets still provide per-contour loss detection and the existing contour/pass order. Admit them only if each represented boundary matches a distinct whole-area boundary in both directions within the worker's existing 0.02 mm round-join tolerance plus two grid units. The two winding directions can tessellate the same round join differently. Independently check every centre segment against the other original boundaries, at the actual cutter radius, to catch overcut even within the matching tolerance. Mark the group `profileOffsetFailed` when boundaries interfere and return no paths. An individually lost contour still follows the established per-contour loss check. Standalone clockwise vectors retain their original offset convention.
+- R-05 (TRACED, 248, 342, 646–715): when the fallback for radius-compensated CNC vector tabs would wrap a corner, prefer a nearby straight offset edge that can contain the entire compensated tab travel within its spacing cell. This retains full-depth cutting between intervals. The centred straight-edge legacy layout and the equal spacing on curved contours without suitable long edges remain available. The 20 mm outside square now retains the requested 0.5 mm bridge.
+
+## Engine mapping and checks
+
+- R-05 (TRACED, `engine/src/job.js:228–315,547–550`): collect all cut-centre runs below the tab top, quantized at the writer's four-decimal precision. Union round-ended cutter sweeps with the existing bundled Clipper, enlarging the radius by half the requested tab width less the flattening tolerance (capped at a quarter of the width), plus two grid units for arc and rounding error. Subtract from an enclosing rectangle and use connected remaining regions to verify a bridge between each final contour's inner core and stock beyond its un-tabbed sweep. The rectangle models surrounding scrap beyond the nominal profile, which can coincide with the design blank, and the calculation covers cuts in that layer. This is a conservative finite-precision geometric holding check. It does not model the physical strength of a tab or cuts from other layers.
+- R-05 (MEASURED): the review's 1 mm on-line square publishes at the base with a full-depth centre covering the four corners. The brief also specifies an outside square. Its base centre path is offset outside the part; it leaves some stock but the corner-wrapping tab endpoints are only about 3.317 mm apart, giving at most about 0.142 mm of bridge with a 3.175 mm tool. Both small cases now refuse, as does a 20 mm on-line square whose corner tabs provide no connection. The 20 mm outside control publishes with a straight raised interval leaving approximately 0.5 mm between the endpoint cutter discs. `geometry-cli.test.js:164–198`.
+- R-10 (MEASURED): the 30 mm outer / 26 mm hole inside profile, locally thin ring, nested outside island and exact-fit inside ring each refuse. The just-wide-enough inside ring and thin outside ring publish. Wide inside-ring NC digest matches the review artifact, and hole extrema remain ±3.4125 outside and ±6.5875 inside. Vanished-hole refusal remains pinned. `geometry-cli.test.js:200–250`.
+- TRACED `engine/src/job.js:536–550`: both geometry refusals use §8 `feature-narrower-than-tool`; the original per-contour checks and final assembled-program `checkProgram` gate at 564–569 remain in the publication path. The CLI geometry tests also independently check published NC text and assert result-only refusal.

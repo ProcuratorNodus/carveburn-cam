@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
+const { checkProgram, loadProfile } = require('../src/profile');
 const { uncoveredGridPoints, minDistanceToPolygon, minDistanceToPolygonEdge } = require('./helpers');
 const accept = require('./fixtures/accept-0.1.json');
 const tools = require('./fixtures/tools-test.json');
@@ -47,6 +48,14 @@ function run(t, layer, library = toolsWithTwo) {
   const dir = join(out, doc.id.slice(0, 8));
   const result = JSON.parse(fs.readFileSync(join(dir, 'result.json'), 'utf8'));
   assert.equal(exit, result.ok ? 0 : 1);
+  if (result.ok) {
+    const machine = loadProfile(profilePath);
+    const minZ = -(layer.through ? doc.blank.thicknessMm + machine.breakthroughMm : layer.depthMm);
+    for (const { name } of result.files) {
+      const checked = checkProgram(fs.readFileSync(join(dir, name), 'utf8'), machine, { minZ });
+      assert.equal(checked.ok, true, JSON.stringify(checked.errors));
+    }
+  }
   return { result, files: fs.readdirSync(dir).sort() };
 }
 function cutSegmentsAt(result, z) {
@@ -60,7 +69,9 @@ function refusal(output, code) {
   assert.equal(output.result.ok, false, JSON.stringify(output.result.checks));
   assert.ok(output.result.checks.some(check => check.code === code), JSON.stringify(output.result.checks));
   assert.deepEqual(output.files, ['result.json']);
+  assert.deepEqual(output.result.files, []);
   assert.deepEqual(output.result.toolpaths, []);
+  assert.ok(output.result.layers.every(layer => layer.uses.length === 0));
 }
 
 test('R-04: CLI maximum stepover covers all reachable points at depth 2', t => {
@@ -150,6 +161,42 @@ test('R-05: a tab that rounds to only cutter diameter in G-code refuses publicat
     tabs: { spacingMm: 40, widthMm: 0.000001, heightMm: 2 } })), 'field-invalid');
 });
 
+for (const side of ['on', 'outside']) {
+  test(`R-05: ${side} 1 mm part cannot retain a holding tab with a 3.175 mm bit`, t => {
+    const output = run(t, profile([square(0, 0, 1)], { side,
+      tool: { kind: 'flat', diameterMm: 3.175 }, tabs: { spacingMm: 40, widthMm: 0.5, heightMm: 2 } }), tools);
+    refusal(output, 'feature-narrower-than-tool');
+  });
+}
+
+test('R-05: 20 mm outside square with the same tab and bit publishes', t => {
+  const { result } = run(t, profile([square(0, 0, 20)], {
+    tool: { kind: 'flat', diameterMm: 3.175 }, tabs: { spacingMm: 40, widthMm: 0.5, heightMm: 2 } }), tools);
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  assert.ok(cutSegmentsAt(result, -6.5).length > 0);
+  assert.ok(cutSegmentsAt(result, -4).length > 0);
+  const pass = result.toolpaths.flatMap(file => file.moves.filter(move => move.kind === 'cut').map(move => move.points))
+    .find(points => points.some(point => point[2] === -6.5));
+  const start = pass.findIndex(point => point[2] === -6.5);
+  let raisedStart;
+  const bridges = [];
+  for (let i = start + 1; i < pass.length; i++) {
+    const a = pass[i - 1], b = pass[i];
+    if (a[2] === -6.5 && b[2] === -4) raisedStart = b;
+    if (a[2] === -4 && b[2] === -6.5 && raisedStart) {
+      bridges.push(Math.hypot(a[0] - raisedStart[0], a[1] - raisedStart[1]) - 3.175);
+      raisedStart = undefined;
+    }
+  }
+  assert.ok(bridges.some(width => width >= 0.5 - 0.0002), JSON.stringify(bridges));
+});
+
+test('R-05: on-line square with tabs around corners retains no bridge to the surrounding stock', t => {
+  refusal(run(t, profile([square(0, 0, 20)], { side: 'on',
+    tool: { kind: 'flat', diameterMm: 3.175 }, tabs: { spacingMm: 40, widthMm: 0.5, heightMm: 2 } }), tools),
+    'feature-narrower-than-tool');
+});
+
 for (const [side, holeLimit, outerLimit] of [['outside', 3.4125, 16.5875], ['inside', 6.5875, 13.4125]]) {
   test(`R-06: CLI ${side} profile offsets the outer and hole with opposite polarity`, t => {
     const { result } = run(t, profile(ring(), { side, tool: { kind: 'flat', diameterMm: 3.175 } }), tools);
@@ -161,9 +208,43 @@ for (const [side, holeLimit, outerLimit] of [['outside', 3.4125, 16.5875], ['ins
     assert.equal(Math.max(...inner.map(p => Math.abs(p.y))), holeLimit);
     assert.equal(Math.max(...points.map(p => Math.abs(p.x))), outerLimit);
     assert.equal(Math.max(...points.map(p => Math.abs(p.y))), outerLimit);
+    if (side === 'inside') {
+      // Exact NC digest of the round-2 review's inside-normal-ring at ba0b3f0.
+      assert.equal(result.files[0].sha256, 'e8da031356b50b6191d25d9df71fc633b77b0763bc5f382252a0cffec4b903c7');
+    }
   });
 }
 
 test('R-06: an outside profile with a vanished hole refuses the entire job', t => {
   refusal(run(t, profile(ring(2), { tool: { kind: 'flat', diameterMm: 3.175 } }), tools), 'feature-narrower-than-tool');
+});
+
+test('R-10: inside offset of a 2 mm wall refuses instead of cutting through the outer edge', t => {
+  refusal(run(t, profile(ring(26), { side: 'inside', tool: { kind: 'flat', diameterMm: 3.175 } }), tools),
+    'feature-narrower-than-tool');
+});
+
+test('R-10: inside offset refuses a locally collapsed ring even when some wall remains reachable', t => {
+  const hole = square(-13, -10, 20);
+  hole.points.reverse();
+  refusal(run(t, profile([square(-15, -15, 30), hole], { side: 'inside',
+    tool: { kind: 'flat', diameterMm: 3.175 } }), tools), 'feature-narrower-than-tool');
+});
+
+test('R-10: outside offset refuses when an island and its surrounding hole interfere', t => {
+  refusal(run(t, profile([...ring(20), square(-8, -8, 16)], {
+    tool: { kind: 'flat', diameterMm: 3.175 } }), tools), 'feature-narrower-than-tool');
+});
+
+test('R-10: exact-fit inside ring has no complete distinct offset boundaries', t => {
+  refusal(run(t, profile(ring(23.65), { side: 'inside', tool: { kind: 'flat', diameterMm: 3.175 } }), tools),
+    'feature-narrower-than-tool');
+});
+
+test('R-10: a just-wide-enough inside ring and a thin outside ring are cuttable', t => {
+  for (const [side, holeSize] of [['inside', 23.6], ['outside', 26]]) {
+    const { result } = run(t, profile(ring(holeSize), { side, tool: { kind: 'flat', diameterMm: 3.175 } }), tools);
+    assert.equal(result.ok, true, JSON.stringify(result.checks));
+    assert.ok(cutSegmentsAt(result, -6.5).length > 0);
+  }
 });

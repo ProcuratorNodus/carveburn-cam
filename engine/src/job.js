@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const { join } = require('node:path');
 const { createHash } = require('node:crypto');
+const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { readDesign } = require('./design');
 const { loadProfile, loadTools, matchTool, checkProgram } = require('./profile');
 const { loadLegacy } = require('./legacy');
@@ -222,6 +223,95 @@ function hasTabInterval(vertices, top, width, diameter) {
     }
   }
   return false;
+}
+
+const clipScale = 10000;
+const gridPoint = ({ x, y }) => ({ X: Math.round(Number(x.toFixed(4)) * clipScale),
+  Y: Math.round(Number(y.toFixed(4)) * clipScale) });
+
+function offsetPaths(paths, distance, endType) {
+  // One grid unit of arc tolerance, with a sweep radius padded below for
+  // the maximum chord and coordinate rounding error.
+  const offset = new Clipper.ClipperOffset(3, 1);
+  offset.AddPaths(paths, Clipper.JoinType.jtRound, endType);
+  const output = new Clipper.Paths();
+  offset.Execute(output, distance);
+  return output;
+}
+
+function clipRegions(subject, clip, type, output = new Clipper.Paths()) {
+  const clipper = new Clipper.Clipper();
+  clipper.AddPaths(subject, Clipper.PolyType.ptSubject, true);
+  clipper.AddPaths(clip, Clipper.PolyType.ptClip, true);
+  clipper.Execute(type, output, Clipper.PolyFillType.pftNonZero, Clipper.PolyFillType.pftNonZero);
+  return output;
+}
+
+function deepCenterRuns(lines, tabTop) {
+  const runs = new Map();
+  for (const line of lines) {
+    const vertices = line.geometry.vertices;
+    let run = [];
+    function finishRun() {
+      if (run.length) runs.set(JSON.stringify(run), run);
+      run = [];
+    }
+    for (let i = 1; i < vertices.length; i++) {
+      const a = vertices[i - 1], b = vertices[i];
+      // Include the ends of every deep segment, including stationary
+      // plunges at tab boundaries, at the precision of the emitted G-code.
+      if (Number(a.z.toFixed(4)) < tabTop || Number(b.z.toFixed(4)) < tabTop) {
+        if (!run.length) run.push(gridPoint(a));
+        run.push(gridPoint(b));
+      } else {
+        finishRun();
+      }
+    }
+    finishRun();
+  }
+  return [...runs.values()];
+}
+
+function holdingTabsRemain(group, layer, tool, depth, tabTop, tolerance) {
+  const lines = cuttingLines(group);
+  const finalContours = lines.filter(line => line.geometry.vertices.some(p => Number(p.z.toFixed(4)) === -depth))
+    .map(line => line.geometry.vertices.map(gridPoint));
+  if (!finalContours.length) return false;
+  const radius = tool.diameterMm / 2 * clipScale;
+  // A bridge should retain the requested width within the document's
+  // flattening tolerance. Eroding the remaining material by half that
+  // width tests connectivity through the tab rather than raised travel.
+  const margin = layer.tabs.widthMm / 2 - Math.min(tolerance, layer.tabs.widthMm / 4);
+  const sweepRadius = Math.ceil(radius + margin * clipScale) + 2;
+  const sweep = offsetPaths(deepCenterRuns(lines, tabTop), sweepRadius, Clipper.EndType.etOpenRound);
+  if (!sweep.length) return false;
+
+  // Work within a rectangle large enough to contain every cutter sweep.
+  // The design's nominal blank can be the finished outline (the scrap cut
+  // may have surrounding stock), so this measures the profile's own tabs.
+  const bounds = Clipper.Clipper.GetBounds([...sweep, ...finalContours]);
+  const padding = Math.ceil(radius) + 1;
+  const box = [{ X: bounds.left - padding, Y: bounds.top - padding },
+    { X: bounds.right + padding, Y: bounds.top - padding },
+    { X: bounds.right + padding, Y: bounds.bottom + padding },
+    { X: bounds.left - padding, Y: bounds.bottom + padding }];
+  const remaining = clipRegions([box], sweep, Clipper.ClipType.ctDifference, new Clipper.PolyTree());
+  const components = [];
+  for (let node = remaining.GetFirst(); node; node = node.GetNext()) {
+    if (!node.IsHole()) components.push([node.Contour(), ...node.Childs().map(hole => hole.Contour())]);
+  }
+
+  // Each final contour needs a remaining connected region reaching from
+  // the part inside its ordinary cutter sweep to stock beyond the sweep.
+  // Material isolated by another deep cut, or left only in a tab-shaped
+  // sliver, does not establish a holding connection.
+  return finalContours.every(contour => {
+    const inner = offsetPaths([contour], -radius, Clipper.EndType.etClosedPolygon);
+    const outer = offsetPaths([contour], radius, Clipper.EndType.etClosedPolygon);
+    return inner.length > 0 && outer.length > 0 && components.some(component =>
+      clipRegions(component, inner, Clipper.ClipType.ctIntersection).length > 0 &&
+      clipRegions(component, outer, Clipper.ClipType.ctDifference).length > 0);
+  });
 }
 
 function contourChecks(result, layer, group, tabTop, tool) {
@@ -443,6 +533,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, depth, tabTop), legacy.THREE);
             const output = await legacy.runWorker(JSON.stringify(request.toJSON()), index);
             const group = output.userData.inflated;
+            if (group.userData.profileOffsetFailed) {
+              report(result, 'feature-narrower-than-tool', 'Profile boundaries interfere at the tool radius', id);
+              continue;
+            }
             if (!cuttingLines(group).length) {
               report(result, 'feature-narrower-than-tool', 'Layer produced no toolpath', id);
               continue;
@@ -450,6 +544,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             if (layer.operation === 'pocket') pocketChecks(result, layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
             else contourChecks(result, layer, group, tabTop, tool);
             if (fileHasErrors()) continue;
+            if (layer.through && layer.tabs && !holdingTabsRemain(group, layer, tool, depth, tabTop, doc.geometryToleranceMm)) {
+              report(result, 'feature-narrower-than-tool', 'Full-depth cutter sweep leaves no adequate holding tab', id);
+              continue;
+            }
             parts.push(adaptBody(toolpathGcode(output, index, post), recipe));
           } catch (error) {
             report(result, 'program-unsafe', 'Toolpath generation failed: ' + error.message, id);
