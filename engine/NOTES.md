@@ -146,3 +146,21 @@ unreachable corners while counting the reachable middle point. The
   the original tools and uses the synthetic 2 mm/6.35 mm library for
   successful runs on the unchanged ACCEPT document. The 3.175 mm/6.35
   mm filenames are tested with a wider synthetic name.
+
+## CB-J4a checker and profile hardening (pending the driver's verification)
+
+- R-01: a layer whose resolved depth (breakthrough included for a through
+  cut, rounded to 4 decimals) exceeds the matched tool's `cutLengthMm` is
+  refused with `depth-beyond-tool-reach`. Proposed result code for format
+  0.2; the 0.1 document is unchanged. The ACCEPT test library's 6.35 mm bit
+  now has `cutLengthMm` 20 (Ava needs 19.55); tests use 18 for the refusal.
+- R-02: `post.extraWords` may only name `G4`, `M7`, `M8`, `M9`. `loadProfile`
+  refuses any other word, naming it, and `checkProgram` ignores any other
+  extra word. `M4` is forbidden in both spindle modes.
+- R-03: `checkProgram` refuses an executable block after `M2` or `M30`, and a
+  program that does not end with one. Test helper `good()` in
+  `profile.test.js` appends `M30` for that reason.
+- R-07: depth, through depth and stepdown are rounded to 4 decimals (nearest)
+  in `job.js` before the worker, writer and checker's `minZ`. The written Z
+  differs from the document depth by at most 0.00005 mm.
+- R-08: `loadProfile` refuses a negative `breakthroughMm`; zero is allowed.

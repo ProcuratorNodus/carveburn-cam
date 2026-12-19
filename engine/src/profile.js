@@ -38,6 +38,17 @@ function refuseTodo(value, field = '') {
   }
 }
 
+// The only custom-post words checkProgram models safely: a dwell (its P
+// parameter is read there) and coolant. Anything else may change offsets,
+// feed mode or the spindle in ways the checker does not follow.
+const SAFE_EXTRA_WORDS = new Set(['G4', 'M7', 'M8', 'M9']);
+
+function normalizeWord(word) {
+  const name = word.toUpperCase();
+  // Command numbers have the same meaning with or without leading zeroes.
+  return /^[GM]\d+(?:\.\d+)?$/.test(name) ? name[0] + Number(name.slice(1)) : name;
+}
+
 function loadProfile(path) {
   const profile = requireObject(readJson(path), 'profile');
   refuseTodo(profile);
@@ -64,6 +75,7 @@ function loadProfile(path) {
   requireFinite(clearance.min, 'clearanceMm.min');
   requireFinite(clearance.max, 'clearanceMm.max');
   requireFinite(profile.breakthroughMm, 'breakthroughMm');
+  if (profile.breakthroughMm < 0) throw new Error('breakthroughMm must not be negative');
 
   const spindle = requireObject(profile.spindle, 'spindle');
   requireChoice(spindle.mode, 'spindle.mode', ['sender', 'program']);
@@ -78,7 +90,12 @@ function loadProfile(path) {
   }
   requireString(post.endGcode, 'post.endGcode');
   if (!Array.isArray(post.extraWords)) throw new Error('post.extraWords must be an array');
-  post.extraWords.forEach((word, index) => requireString(word, `post.extraWords.${index}`));
+  post.extraWords.forEach((word, index) => {
+    requireString(word, `post.extraWords.${index}`);
+    if (!SAFE_EXTRA_WORDS.has(normalizeWord(word))) {
+      throw new Error(`post.extraWords.${index} ${word} is not a modeled safe word (allowed: G4, M7, M8, M9)`);
+    }
+  });
 
   return profile;
 }
@@ -146,14 +163,13 @@ function checkProgram(gcode, profile, bounds) {
   const programSpindle = profile.spindle.mode === 'program';
   const allowed = new Set(['G0', 'G1', 'G17', 'G21', 'G54', 'G90', 'G94', 'M2', 'M30', 'F', 'X', 'Y', 'Z']);
   for (const word of profile.post.extraWords) {
-    const name = word.toUpperCase();
-    // Command numbers have the same meaning with or without leading zeroes.
-    allowed.add(/^[GM]\d+(?:\.\d+)?$/.test(name) ? name[0] + Number(name.slice(1)) : name);
+    const name = normalizeWord(word);
+    if (SAFE_EXTRA_WORDS.has(name)) allowed.add(name);
   }
   if (programSpindle) {
     for (const word of ['M3', 'M5', 'S', 'G4']) allowed.add(word);
   }
-  const forbidden = new Set(['G20', 'G91', 'G92', 'G28', 'G30', 'G53', 'G55', 'G56', 'G57', 'G58', 'G59', 'M6', 'T']);
+  const forbidden = new Set(['G20', 'G91', 'G92', 'G28', 'G30', 'G53', 'G55', 'G56', 'G57', 'G58', 'G59', 'M6', 'M4', 'T']);
   if (!programSpindle) {
     for (const word of ['M3', 'M5', 'S']) forbidden.add(word);
   }
@@ -169,6 +185,8 @@ function checkProgram(gcode, profile, bounds) {
   let feed;
   let spindleRunning = false;
   let rpm;
+  let ended = false;
+  let lastLine = 0;
 
   for (const [index, line] of gcode.split(/\r\n|\n|\r/).entries()) {
     const refuse = message => errors.push(`Line ${index + 1}: ${message}`);
@@ -179,6 +197,9 @@ function checkProgram(gcode, profile, bounds) {
       refuse(error.message);
       continue;
     }
+
+    lastLine = index + 1;
+    if (ended && words.length) refuse('Executable block after program end (M2 or M30)');
 
     const block = new Map();
     for (const { name, value } of words) {
@@ -243,8 +264,12 @@ function checkProgram(gcode, profile, bounds) {
       position = next;
     }
 
-    if (block.has('M2') || block.has('M30')) spindleRunning = false;
+    if (block.has('M2') || block.has('M30')) {
+      spindleRunning = false;
+      ended = true;
+    }
   }
+  if (!ended) errors.push(`Line ${lastLine}: Program must end with M2 or M30`);
 
   return { ok: errors.length === 0, errors };
 }

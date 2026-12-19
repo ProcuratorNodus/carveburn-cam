@@ -3,7 +3,7 @@
     "id": "flat-6.35",
     "kind": "flat",
     "diameterMm": 6.35,
-    "cutLengthMm": 18,
+    "cutLengthMm": 20,
     "materials": {
       "maple": { "feed": 1200, "plunge": 300, "stepdownMm": 2, "stepover": 0.4 }
     }

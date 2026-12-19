@@ -12,6 +12,8 @@ const { toolpathGcode, assembleProgram } = require('./gcode');
 const { schedule } = require('./schedule');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
+// Written Z has 4 decimals, so the checker's bound must use the same value.
+const round4 = value => Math.round(value * 1e4) / 1e4;
 const hasErrors = result => result.checks.some(check => check.severity === 'error');
 
 function report(result, code, message, layer, severity = 'error', at) {
@@ -352,13 +354,18 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         report(result, 'no-matching-tool', 'No tool meets the requirement with a material recipe', layer.id);
         continue;
       }
-      const depth = layer.through ? doc.blank.thicknessMm + profile.breakthroughMm : layer.depthMm;
-      const recipe = tool.materials[doc.blank.material];
+      const depth = round4(layer.through ? doc.blank.thicknessMm + profile.breakthroughMm : layer.depthMm);
+      const material = tool.materials[doc.blank.material];
+      const recipe = { ...material, stepdownMm: round4(material.stepdownMm) };
       // The profile loader checks finiteness. Prevent zero or negative
       // increments from reaching the worker's depth loops.
       if (![depth, tool.diameterMm, recipe.feed, recipe.plunge, recipe.stepdownMm].every(value => Number.isFinite(value) && value > 0) ||
           !tool.id || /[\\/\r\n\0]/.test(tool.id) || tools.filter(other => other.id === tool.id).length !== 1) {
         report(result, 'field-invalid', 'Invalid depth, tool ID, diameter or recipe for this layer', layer.id);
+        continue;
+      }
+      if (depth > tool.cutLengthMm) {
+        report(result, 'depth-beyond-tool-reach', 'Resolved depth ' + depth + ' mm exceeds the cutting length ' + tool.cutLengthMm + ' mm of ' + tool.id, layer.id);
         continue;
       }
       jobs.set(layer.id, { layer, tool, depth, recipe });

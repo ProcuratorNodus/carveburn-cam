@@ -168,8 +168,10 @@ test('matchTool honors every stated field, inclusive limits and material recipes
 const PRE = 'G21\nG90 G94 G17 G54\n';
 const B = { minZ: -3 };
 
+// A program must end with M2 or M30, last. Add one unless the case has its own.
 function good(gcode, profile = P) {
-  assert.deepEqual(checkProgram(PRE + gcode, profile, B), { ok: true, errors: [] });
+  const ended = /\bM(?:2|30)\b/i.test(gcode);
+  assert.deepEqual(checkProgram(PRE + gcode + (ended ? '' : 'M30\n'), profile, B), { ok: true, errors: [] });
 }
 
 function refusesProgram(gcode, line, profile = P) {
