@@ -58,3 +58,23 @@ failures with the original acceptance thresholds.
   short edges prevent tab insertion.
 - Task 9 must refuse outside profiles requesting tabs with
   `operation-not-supported` until tab behavior is fixed.
+
+## Task 3 writer parity findings (pending the driver's verification)
+
+- MEASURED `engine/test/gcode.test.js`: both worker-produced fixtures match
+  the original writer byte for byte with all four combinations of
+  `hasSpindle` and `sNewline`. The tab fixture still has Task 2's known
+  geometry defect; writer parity supplies no machining acceptance.
+- TRACED `js/advanced-cam-gcode.js:430-448`: the separate-line branch writes
+  the scaled laser power regardless of spindle mode, and with `hasSpindle`
+  false the inline branch writes it too. With `sCommand: "S"`, sender-mode
+  CNC therefore still has S words. An empty command string leaves the
+  numeric value in the output. TRACED `:193-198,465-477`: spindle mode adds
+  `M3 S<rpm>` and a fixed `G4 P8` on each toolpath; the CNC body does not
+  emit `M5` (the end snippet can supply it). These behaviors are retained
+  for Task 3's requested exact parity. The phase 1 spindle-mode policy
+  needs a separate deliberate adaptation before the Task 7 program check.
+- TRACED `js/advanced-cam-gcode.js:223-240`: closure uses uppercase X/Y on
+  the vertices, and the calculated longest-segment index is overwritten
+  with a vertex array. The lift preserves that calculation and its output,
+  using a local closure flag to keep the writer free of input mutations.
