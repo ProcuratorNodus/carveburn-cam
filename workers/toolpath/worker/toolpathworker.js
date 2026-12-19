@@ -340,13 +340,13 @@ if (typeof window == "undefined") { // Only run as worker
   };
 
 
-  function workerGetInflatePath(paths, delta, joinType) {
+  function workerGetInflatePath(paths, delta, joinType, arcTolerance) {
     //console.log(JSON.stringify(paths));
     var scale = 10000;
     ClipperLib.JS.Clean(paths, 2);
     ClipperLib.JS.ScaleUpPaths(paths, scale);
     var miterLimit = 3;
-    var arcTolerance = 200;
+    arcTolerance = arcTolerance || 200;
     joinType = joinType ? joinType : ClipperLib.JoinType.jtRound;
     var co = new ClipperLib.ClipperOffset(miterLimit, arcTolerance);
     co.AddPaths(paths, joinType, ClipperLib.EndType.etClosedPolygon);
@@ -530,6 +530,110 @@ if (typeof window == "undefined") { // Only run as worker
     return group;
   };
 
+  function contourTabIntervals(edges, length, closed, config) {
+    var width = config.tabwidth + config.toolDia;
+    var spacing = config.tabspace;
+    if (!(config.z < config.tabdepth && config.tabwidth > 0 && spacing > 0 && length > width) ||
+        !Number.isFinite(width) || !Number.isFinite(spacing)) {
+      return [];
+    }
+
+    // Keep the old centred tabs on long straight edges when they already
+    // distribute tabs along the contour at the old spacing plus tab width.
+    var legacyPitch = spacing + config.tabwidth;
+    var tabs = [];
+    var lastTabPos = -Infinity;
+    edges.forEach(function(edge) {
+      var edgeLength = edge.end - edge.start;
+      var count = Math.round(edgeLength / legacyPitch);
+      if (count > 0 && edgeLength / count > width && edge.start - lastTabPos > spacing) {
+        var pitch = edgeLength / count;
+        for (var n = 0; n < count; n++) {
+          var start = edge.start + (n + 0.5) * pitch - width / 2;
+          tabs.push({ start: start, end: start + width });
+        }
+        lastTabPos = edge.start;
+      }
+    });
+    if (tabs.length) {
+      // A gap exceeding one and a half pitches would omit another tab.
+      var maxGap = 1.5 * legacyPitch;
+      var distributed = tabs.every(function(tab, index) {
+        return index === 0 || tab.start - tabs[index - 1].start <= maxGap;
+      });
+      if (closed) {
+        distributed = distributed && length + tabs[0].start - tabs[tabs.length - 1].start <= maxGap;
+      } else {
+        distributed = distributed && tabs[0].start + width / 2 <= maxGap / 2 &&
+          length - tabs[tabs.length - 1].end + width / 2 <= maxGap / 2;
+      }
+      if (distributed) return tabs;
+    }
+
+    // Space tabs over the entire polyline, including its closing edge.
+    // Leave full-depth cutting between tabs even when spacing is very small.
+    var count = Math.min(Math.max(1, Math.round(length / spacing)), Math.ceil(length / width) - 1);
+    var pitch = length / count;
+    tabs = [];
+    for (var n = 0; n < count; n++) {
+      var start = (n + 0.5) * pitch - width / 2;
+      tabs.push({ start: start, end: start + width });
+    }
+    return tabs;
+  }
+
+  function appendTabbedContour(path, config, vertices, clipperArr, clipperTabsPaths) {
+    if (!path.length) return;
+    // Match the worker's existing closure convention for cutting lines.
+    var closed = path.length > 2;
+    var edges = [];
+    var length = 0;
+    for (var j = 1; j < path.length + (closed ? 1 : 0); j++) {
+      var from = path[j - 1];
+      var to = path[j % path.length];
+      var end = length + distanceFormula(from.X, to.X, from.Y, to.Y);
+      edges.push({ from: from, to: to, start: length, end: end });
+      length = end;
+    }
+
+    var tabs = contourTabIntervals(edges, length, closed, config);
+    var tabIndex = 0;
+    var tabPath = null;
+    var z = config.z;
+    function appendPoint(point) {
+      vertices.push(new THREE.Vector3(point.X, point.Y, z));
+      clipperArr.push(point);
+      if (tabPath) tabPath.push(point);
+    }
+
+    appendPoint(path[0]);
+    edges.forEach(function(edge) {
+      // Split the actual edge at each tab boundary, retaining every contour
+      // vertex at the appropriate depth. Z changes at a stationary XY point.
+      while (tabIndex < tabs.length && edge.end > edge.start) {
+        var distance = tabPath ? tabs[tabIndex].end : tabs[tabIndex].start;
+        if (distance > edge.end) break;
+        var fraction = (distance - edge.start) / (edge.end - edge.start);
+        var point = {
+          X: edge.from.X + fraction * (edge.to.X - edge.from.X),
+          Y: edge.from.Y + fraction * (edge.to.Y - edge.from.Y)
+        };
+        appendPoint(point);
+        if (tabPath) {
+          tabPath = null;
+          tabIndex++;
+          z = config.z;
+        } else {
+          tabPath = [point];
+          clipperTabsPaths.push(tabPath);
+          z = config.tabdepth;
+        }
+        vertices.push(new THREE.Vector3(point.X, point.Y, z));
+      }
+      appendPoint(edge.to);
+    });
+  }
+
   drawClipperPathsWithTool = function(config) {
     // console.log(JSON.stringify(config));
     var group = new THREE.Object3D();
@@ -561,7 +665,6 @@ if (typeof window == "undefined") { // Only run as worker
     var clipperTabsPaths = [];
     for (var i = 0; i < config.paths.length; i++) {
       var clipperArr = [];
-      var clipperTabsArr = [];
       var lineUnionGeo = new THREE.Geometry();
       if (config.leadInPaths) { // 2021-03-16 This is where the lead-in starts. Added sorting of leadInPaths array to find closest vector to start of Main Vector
 
@@ -581,169 +684,7 @@ if (typeof window == "undefined") { // Only run as worker
           });
         }
       }
-      var totalDist = 0;
-      var lastTabPos = -config.tabspace;
-      var lastvert = {
-        x: 0,
-        y: 0,
-        z: 0
-      }
-      var lastTabPos = -config.tabspace;
-      for (var j = 0; j < config.paths[i].length; j++) {
-        // console.log(j)
-        totalDist += distanceFormula(lastvert.x, config.paths[i][j].X, lastvert.y, config.paths[i][j].Y)
-        if (config.tabwidth) {
-          if (totalDist > (lastTabPos + config.tabspace) && config.z < config.tabdepth) {
-            if (j < config.paths[i].length) {
-              // console.log(i, j)
-              if (j < config.paths[i].length - 1) {
-                var d = distanceFormula(config.paths[i][j].X, config.paths[i][j + 1].X, config.paths[i][j].Y, config.paths[i][j + 1].Y)
-              } else {
-                var d = distanceFormula(config.paths[i][j].X, config.paths[i][0].X, config.paths[i][j].Y, config.paths[i][0].Y)
-              }
-              if (d >= (config.toolDia + config.tabwidth)) {
-                console.log('long enough')
-                var numTabs = Math.round(d / (config.tabspace + config.tabwidth));
-                // if we have a line distance of 100
-                // and 3 tabs (width 10) in that line per numTabs
-                // then we want to evenly space them
-                // so we divide the line distance by numTabs
-                var spacePerTab = d / numTabs;
-                // which in this example would be 33.33~
-                // then in each space per tab we need to center the tab
-                // which means dividing the difference of the spacePerTab and tabWidth by 2
-                var tabPaddingPerSpace = (spacePerTab - (config.tabwidth + config.toolDia)) / 2;
-
-                // console.log("Adding tab")
-                // next point
-                if (j < config.paths[i].length - 1) {
-                  var deltaX = config.paths[i][j + 1].X - config.paths[i][j].X;
-                  var deltaY = config.paths[i][j + 1].Y - config.paths[i][j].Y;
-                } else {
-                  var deltaX = config.paths[i][0].X - config.paths[i][j].X;
-                  var deltaY = config.paths[i][0].Y - config.paths[i][j].Y;
-                }
-
-                // get the line angle
-                var ang = Math.atan2(deltaY, deltaX);
-                // console.log('  ANGLE ' + (ang * 180 / Math.PI));
-
-                // convert it to degrees for later math with addDegree
-                ang = ang * 180 / Math.PI;
-
-                lastTabPos = totalDist;
-                var npt = [config.paths[i][j].X, config.paths[i][j].Y]
-                lineUnionGeo.vertices.push(new THREE.Vector3(npt[0], npt[1], config.z));
-                clipperArr.push({
-                  X: npt[0],
-                  Y: npt[1]
-                });
-                for (var r = 0; r < numTabs; r++) {
-                  var clipperTabsArr = [];
-                  // then for each tab
-                  // add another point at the current point +tabPaddingPerSpace
-                  npt = newPointFromDistanceAndAngle(npt, ang, tabPaddingPerSpace);
-                  // g += 'G1' + feedrate + ' X' + npt[0] + ' Y' + npt[1] + '\n';
-                  lineUnionGeo.vertices.push(new THREE.Vector3(npt[0], npt[1], config.z));
-                  clipperArr.push({
-                    X: npt[0],
-                    Y: npt[1]
-                  });
-                  clipperTabsArr.push({
-                    X: npt[0],
-                    Y: npt[1]
-                  });
-                  // then we raise the z height by config.tabHeight
-                  lineUnionGeo.vertices.push(new THREE.Vector3(npt[0], npt[1], config.tabdepth));
-                  clipperArr.push({
-                    X: npt[0],
-                    Y: npt[1]
-                  });
-                  clipperTabsArr.push({
-                    X: npt[0],
-                    Y: npt[1]
-                  });
-                  // g += 'G0 Z' + tabsBelowZ + '\n';
-                  // then add another point at the current point +tabWidth
-                  npt = newPointFromDistanceAndAngle(npt, ang, config.tabwidth + config.toolDia);
-                  lineUnionGeo.vertices.push(new THREE.Vector3(npt[0], npt[1], config.tabdepth));
-                  clipperArr.push({
-                    X: npt[0],
-                    Y: npt[1]
-                  });
-                  clipperTabsArr.push({
-                    X: npt[0],
-                    Y: npt[1]
-                  });
-                  // g += 'G0' + feedrate + ' X' + npt[0] + ' Y' + npt[1] + '\n';
-                  // then lower the z height back to zPos at plunge speed
-                  // g += 'G0 F' + plungeSpeed + ' Z' + tabsBelowZ + '\n';
-                  // g += 'G1 F' + plungeSpeed + ' Z' + zpos + '\n';
-                  lineUnionGeo.vertices.push(new THREE.Vector3(npt[0], npt[1], config.z));
-                  clipperArr.push({
-                    X: npt[0],
-                    Y: npt[1]
-                  });
-                  clipperTabsArr.push({
-                    X: npt[0],
-                    Y: npt[1]
-                  });
-                  // then add another point at the current point +tabPaddingPerSpace
-                  // with the cut speed
-                  npt = newPointFromDistanceAndAngle(npt, ang, tabPaddingPerSpace);
-                  lineUnionGeo.vertices.push(new THREE.Vector3(npt[0], npt[1], config.z));
-                  clipperArr.push({
-                    X: npt[0],
-                    Y: npt[1]
-                  });
-                  clipperTabsPaths.push(clipperTabsArr);
-                  // g += 'G1' + feedrate + ' X' + npt[0] + ' Y' + npt[1] + '\n';
-                }
-              } else { // line isnt long enough
-                lineUnionGeo.vertices.push(new THREE.Vector3(config.paths[i][j].X, config.paths[i][j].Y, config.z));
-                clipperArr.push({
-                  X: config.paths[i][j].X,
-                  Y: config.paths[i][j].Y
-                });
-              }
-            } else { // is last point
-              lineUnionGeo.vertices.push(new THREE.Vector3(config.paths[i][j].X, config.paths[i][j].Y, config.z));
-              clipperArr.push({
-                X: config.paths[i][j].X,
-                Y: config.paths[i][j].Y
-              });
-            }
-          } else { // havent moved far enough yet
-            lineUnionGeo.vertices.push(new THREE.Vector3(config.paths[i][j].X, config.paths[i][j].Y, config.z));
-            clipperArr.push({
-              X: config.paths[i][j].X,
-              Y: config.paths[i][j].Y
-            });
-          }
-        } else { // no valid config.tabwidth found
-          lineUnionGeo.vertices.push(new THREE.Vector3(config.paths[i][j].X, config.paths[i][j].Y, config.z));
-          clipperArr.push({
-            X: config.paths[i][j].X,
-            Y: config.paths[i][j].Y
-          });
-        }
-        // lineUnionGeo.vertices.push(new THREE.Vector3(paths[i][j].X, paths[i][j].Y, z));
-        lastvert = {
-          x: config.paths[i][j].X,
-          y: config.paths[i][j].Y,
-          z: config.z
-        }
-      } // end for loop j < paths[i].length
-      // close it by connecting last point to 1st point
-
-      // Handle open ended single line here by not adding point
-      if (config.paths[i].length > 2) {
-        lineUnionGeo.vertices.push(new THREE.Vector3(config.paths[i][0].X, config.paths[i][0].Y, config.z));
-        clipperArr.push({
-          X: config.paths[i][0].X,
-          Y: config.paths[i][0].Y
-        });
-      }
+      appendTabbedContour(config.paths[i], config, lineUnionGeo.vertices, clipperArr, clipperTabsPaths);
 
       // if (config.leadInPaths) {
       //   if (config.leadInPaths.length == config.paths.length) {
@@ -762,7 +703,6 @@ if (typeof window == "undefined") { // Only run as worker
       //console.log(lineUnionGeo)
       group.add(lineUnion);
       clipperPaths.push(clipperArr);
-      clipperTabsPaths.push(clipperTabsArr);
 
     } // end for loop i < paths.length
 
@@ -890,13 +830,16 @@ if (typeof window == "undefined") { // Only run as worker
       // var clipperStrokes = [];
       var csThisPath = [];
       //console.log("calculating stroke paths for each path");
-      for (var pi = 0; pi < path.length; pi++) {
+      // A tab is an open subpath. Stroke its internal joins continuously,
+      // then subtract the cutter discs at the two full-depth endpoints.
+      var isTab = cap === "negative";
+      for (var pi = 0; pi < path.length - (isTab ? 1 : 0); pi++) {
         // console.log(path[pi])
         var pt = path[pi];
         var pt2 = (pi + 1 < path.length) ? path[pi + 1] : path[0];
         // console.log(pt, pt2)
         if (pt2 != null) {
-          var clipperStroke = addStrokeCapsToLine(pt.X, pt.Y, pt2.X, pt2.Y, localInflateBy * 2, cap, color);
+          var clipperStroke = addStrokeCapsToLine(pt.X, pt.Y, pt2.X, pt2.Y, localInflateBy * 2, isTab ? "round" : cap, color);
           // console.log(clipperStroke)
           // if (clipperStroke.length > 1) console.warn("got more than 1 path on clipperStroke");
           // if (clipperStroke.length < 1) console.warn("got less than 1 path on clipperStroke");
@@ -908,6 +851,13 @@ if (typeof window == "undefined") { // Only run as worker
       }
       // console.log(csThisPath);
       var csUnion = getUnionOfClipperPaths(csThisPath, false, false);
+      if (isTab && path.length > 1) {
+        var caps = [];
+        [path[0], path[path.length - 1]].forEach(function(point) {
+          caps = caps.concat(addStrokeCapsToLine(point.X, point.Y, point.X, point.Y, width, "round", color));
+        });
+        csUnion = getDiffOfClipperPaths(csUnion, caps, cap);
+      }
       // var csUnion = csThisPath
 
       if (isShowOutline) {
@@ -1267,6 +1217,9 @@ if (typeof window == "undefined") { // Only run as worker
   function workerPocketPath(config) { //}, infobject, inflateVal, stepOver, zstep, zdepth, zstart, union) {
     var pocketGrp = new THREE.Group();
     var prettyGrp = new THREE.Group();
+    // Round joins are inscribed chords. Use 0.002 mm at scale 10000 to
+    // leave room for chord and rounding error within 0.01 mm clearance.
+    var pocketArcTolerance = 20;
     if (config.offset != 0) {
       var clipperPaths = workerGetClipperPaths(config.toolpath)
       // console.log("clipperPaths:", clipperPaths);
@@ -1304,7 +1257,7 @@ if (typeof window == "undefined") { // Only run as worker
           if (inflateValUsed > 0) {
             // console.log(i, inflateValUsed, inflateVal, cutwidth, (cutwidth * i), (inflateVal * 2))
             console.time('inflate')
-            var inflatedPaths = workerGetInflatePath(newClipperPaths, -inflateValUsed);
+            var inflatedPaths = workerGetInflatePath(newClipperPaths, -inflateValUsed, undefined, pocketArcTolerance);
             console.timeEnd('inflate')
             if (inflatedPaths.length > 0) {
               // Duplicate each loop, down into Z.  We go full depth before next loop.
@@ -1388,7 +1341,7 @@ if (typeof window == "undefined") { // Only run as worker
             // console.log(i, inflateValUsed, config.offset)
             if (inflateValUsed > 0) {
               // console.log(i, inflateValUsed, inflateVal, cutwidth, (cutwidth * i), (inflateVal * 2))
-              var inflatedPaths = workerGetInflatePath(pathobj, -inflateValUsed);
+              var inflatedPaths = workerGetInflatePath(pathobj, -inflateValUsed, undefined, pocketArcTolerance);
               if (inflatedPaths.length > 0) {
                 // Duplicate each loop, down into Z.  We go full depth before next loop.
                 // for (j = config.zdepth; j > config.zstart; j -= config.zstep) { // do the layers in reverse, because later, we REVERSE the whole array with pocketGrp.children.reverse() - then its top down.

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
 
+const ClipperLib = require('../../lib/clipperjs/clipper_unminified.js');
+
 // Only the cutting lines are traversed; the preview is stored in userData.pretty.
 function inflatedLines(out) {
   const lines = [];
@@ -120,9 +122,25 @@ function minDistanceToPolygon(segs, pts) {
   return minDistanceToPolygonEdge(segs, pts);
 }
 
+function reachableCenterEdges(outer, hole, radius) {
+  // Erode the region by the radius. Its remaining area is where a tool centre
+  // can fit. Use much finer offset precision than the worker under test.
+  const scale = 1000000;
+  const paths = [outer, hole].filter(path => path.points.length).map(path =>
+    path.points.map(([X, Y]) => ({ X, Y })));
+  ClipperLib.JS.ScaleUpPaths(paths, scale);
+  const offset = new ClipperLib.ClipperOffset(3, 100); // 0.0001 mm arc tolerance
+  offset.AddPaths(paths, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const centers = new ClipperLib.Paths();
+  offset.Execute(centers, -radius * scale);
+  ClipperLib.JS.ScaleDownPaths(centers, scale);
+  return centers.flatMap(path => polygonEdges(path.map(({ X, Y }) => [X, Y])));
+}
+
 function uncoveredGridPoints(segs, outer, hole, radius, step) {
   const outerEdges = polygonEdges(outer.points);
   const holeEdges = polygonEdges(hole.points);
+  const centerEdges = reachableCenterEdges(outer, hole, radius);
   const xs = outer.points.map(([x]) => x);
   const ys = outer.points.map(([, y]) => y);
   const minX = Math.min(...xs);
@@ -130,11 +148,13 @@ function uncoveredGridPoints(segs, outer, hole, radius, step) {
   const maxX = Math.max(...xs);
   const maxY = Math.max(...ys);
   let uncovered = 0;
-  // Sample the closed area, including the boundary of the pocket and of its island.
+  // Dilate the feasible centre region by testing distance to it. Together with
+  // the erosion this samples the morphological opening, with round disc edges.
   for (let i = 0; minX + i * step <= maxX + EPSILON; i++) {
     for (let j = 0; minY + j * step <= maxY + EPSILON; j++) {
       const p = { x: minX + i * step, y: minY + j * step };
       if (pointInPolygon(p, outerEdges) && !pointInPolygon(p, holeEdges, false) &&
+          (pointInPolygon(p, centerEdges) || centerEdges.some(edge => pointToSegmentDistance(p, edge) <= radius + EPSILON)) &&
           !segs.some(segment => pointToSegmentDistance(p, segment) <= radius + EPSILON)) {
         uncovered++;
       }
