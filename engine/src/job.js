@@ -94,7 +94,7 @@ function drillSquare([x, y]) {
   return { closed: true, points: [[x - d, y - d], [x + d, y - d], [x + d, y + d], [x - d, y + d]] };
 }
 
-function camFor(layer, tool, recipe, profile, depth) {
+function camFor(layer, tool, recipe, profile, depth, tabTop) {
   return {
     camOperation: operationFor(layer),
     camToolDia: tool.diameterMm,
@@ -107,7 +107,8 @@ function camFor(layer, tool, recipe, profile, depth) {
     camZClearance: profile.clearanceMm.min,
     camSpindleRpm: profile.spindle.rpm ?? 0,
     tRampPlunge: 'No',
-    camTabDepth: layer.tabs?.heightMm ?? 0,
+    // The legacy worker measures tab depth upward from the final pass.
+    camTabDepth: layer.tabs ? depth + tabTop : 0,
     camTabSpace: layer.tabs?.spacingMm ?? 0,
     camTabWidth: layer.tabs?.widthMm ?? 0
   };
@@ -175,7 +176,53 @@ function pocketChecks(result, layer, group, radius, tolerance) {
   }
 }
 
-function contourChecks(result, layer, group) {
+function tabTopFor(layer, thickness) {
+  // Round toward stock top at the writer's four-decimal Z precision so a
+  // positive requested holding height cannot round down into breakthrough.
+  return Math.ceil((layer.tabs.heightMm - thickness) * 10000) / 10000;
+}
+
+function validateTabs(result, layer, thickness, depth, tabTop) {
+  if (!layer.tabs) return true;
+  const { heightMm, widthMm } = layer.tabs;
+  if (heightMm <= 0 || heightMm > thickness || !(Number((-depth).toFixed(4)) < tabTop)) {
+    report(result, 'field-invalid', 'tabs.heightMm must place the tab top within stock and above the cut depth', layer.id);
+    return false;
+  }
+  for (const path of layer.geometry) {
+    const perimeter = path.points.reduce((length, [x, y], i) => {
+      const [nx, ny] = path.points[(i + 1) % path.points.length];
+      return length + Math.hypot(nx - x, ny - y);
+    }, 0);
+    if (!path.closed || perimeter <= widthMm) {
+      report(result, 'field-invalid', 'tabs.widthMm needs a closed part longer than one tab', layer.id, 'error', path.points[0]);
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasTabInterval(vertices, top, width, diameter) {
+  let raisedTravel = 0;
+  let emittedTravel = 0;
+  const rounded = value => Number(value.toFixed(4));
+  for (let i = 1; i < vertices.length; i++) {
+    const a = vertices[i - 1], b = vertices[i];
+    if (Math.abs(a.z - top) <= 1e-9 && Math.abs(b.z - top) <= 1e-9) {
+      raisedTravel += Math.hypot(b.x - a.x, b.y - a.y);
+      emittedTravel += Math.hypot(rounded(b.x) - rounded(a.x), rounded(b.y) - rounded(a.y));
+      // A raised interval that rounds down to at most the cutter diameter
+      // leaves no holding width in the final program.
+      if (raisedTravel >= width - 1e-6 && emittedTravel > diameter + 1e-9) return true;
+    } else {
+      raisedTravel = 0;
+      emittedTravel = 0;
+    }
+  }
+  return false;
+}
+
+function contourChecks(result, layer, group, tabTop, tool) {
   // Non-union vector output has one group per depth pass per input contour.
   // Drilling instead has one group per input point.
   const groupsPerContour = group.children.length / layer.geometry.length;
@@ -185,6 +232,13 @@ function contourChecks(result, layer, group) {
     if (!lines.length) {
       report(result, 'feature-narrower-than-tool', 'Contour produced no toolpath', layer.id, 'error',
         layer.operation === 'drill' ? path : path.points[0]);
+    }
+    if (layer.tabs && lines.length) {
+      const deep = lines.filter(line => line.geometry.vertices.some(p => p.z < tabTop - 1e-9));
+      const width = layer.tabs.widthMm + tool.diameterMm;
+      if (!deep.length || deep.some(line => !hasTabInterval(line.geometry.vertices, tabTop, width, tool.diameterMm))) {
+        report(result, 'field-invalid', 'tabs.widthMm cannot be made on the offset contour', layer.id, 'error', path.points[0]);
+      }
     }
     if (operationFor(layer) === 'CNC: Vector (no offset)' && !path.closed) {
       // The legacy worker closes every polyline with >2 vertices. Drop only
@@ -376,8 +430,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           minZ = Math.min(minZ, -depth);
           const index = doc.layers.indexOf(layer);
           try {
+            const tabTop = layer.tabs ? tabTopFor(layer, doc.blank.thicknessMm) : 0;
+            if (!validateTabs(result, layer, doc.blank.thicknessMm, depth, tabTop)) continue;
             const paths = layer.operation === 'drill' ? layer.geometry.map(drillSquare) : layer.geometry;
-            const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, depth), legacy.THREE);
+            const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, depth, tabTop), legacy.THREE);
             const output = await legacy.runWorker(JSON.stringify(request.toJSON()), index);
             const group = output.userData.inflated;
             if (!cuttingLines(group).length) {
@@ -385,7 +441,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               continue;
             }
             if (layer.operation === 'pocket') pocketChecks(result, layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
-            else contourChecks(result, layer, group);
+            else contourChecks(result, layer, group, tabTop, tool);
             if (fileHasErrors()) continue;
             parts.push(adaptBody(toolpathGcode(output, index, post), recipe));
           } catch (error) {

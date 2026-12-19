@@ -125,3 +125,113 @@ test('tabs: preserve square positions and evenly space eight full-width tabs aro
   assert.equal(renderedTabs.length, tabs.length, 'each curved tab has a rendered preview mesh');
   t.diagnostic(`${tabs.length} circle tabs, pitch ${length / tabs.length} mm, width ${tabs[0].end - tabs[0].start} mm; ${squareTabs.length} square tabs`);
 });
+
+
+const square = (x, y, size) => ({ closed: true, points: [[x, y], [x + size, y], [x + size, y + size], [x, y + size]] });
+const ring = () => {
+  const hole = square(-5, -5, 10);
+  hole.points.reverse();
+  return [square(-15, -15, 30), hole];
+};
+
+test('R-04: maximum recipe stepover sweeps the reachable square ring at final depth', async t => {
+  const [outer, hole] = ring();
+  const out = await run([outer, hole], { camOperation: 'CNC: Pocket', camToolDia: 3.175,
+    camStepover: 100, camZDepth: 2, camZStep: 1 });
+  const segs = cutSegments(out).filter(([a, b]) => a.z === -2 && b.z === -2);
+  const uncovered = uncoveredGridPoints(segs, outer, hole, 1.5875, 0.5);
+  t.diagnostic(`${uncovered} uncovered reachable grid points at 100% recipe stepover`);
+  assert.equal(uncovered, 0);
+  assert.ok(minDistanceToPolygon(segs, hole.points) >= 1.5875 - 0.01);
+  assert.ok(minDistanceToPolygonEdge(segs, outer.points) >= 1.5875 - 0.01);
+});
+
+test('R-04: intermediate recipe stepovers cover the square ring at final depth', async t => {
+  const [outer, hole] = ring();
+  for (const camStepover of [10, 50, 75]) {
+    const out = await run([outer, hole], { camOperation: 'CNC: Pocket', camToolDia: 3.175,
+      camStepover, camZDepth: 2, camZStep: 1 });
+    const segs = cutSegments(out).filter(([a, b]) => a.z === -2 && b.z === -2);
+    const uncovered = uncoveredGridPoints(segs, outer, hole, 1.5875, 0.5);
+    t.diagnostic(`${uncovered} uncovered reachable grid points at ${camStepover}% recipe stepover`);
+    assert.equal(uncovered, 0);
+    assert.ok(minDistanceToPolygon(segs, hole.points) >= 1.5875 - 0.01);
+    assert.ok(minDistanceToPolygonEdge(segs, outer.points) >= 1.5875 - 0.01);
+  }
+});
+
+test('R-05: on-line worker tabs include the actual cutter diameter', async t => {
+  const out = await run([square(0, 0, 50)], { camOperation: 'CNC: Vector (no offset)', camUnion: 'No',
+    camToolDia: 3.175, camZDepth: 6, camZStep: 2, camTabDepth: 2, camTabSpace: 40, camTabWidth: 6 });
+  const { tabs } = tabIntervals(finalPass(out));
+  assert.ok(tabs.length > 0);
+  for (const tab of tabs) {
+    const width = tab.end - tab.start;
+    t.diagnostic(`raised travel ${width} mm`);
+    assert.ok(Math.abs(width - 9.175) < 1e-6, `raised travel ${width} mm, expected 9.175`);
+  }
+});
+
+for (const [side, limit] of [['outside', 3.4125], ['inside', 6.5875]]) {
+  test(`R-06: ${side} worker profile preserves hole polarity`, async () => {
+    const out = await run(ring(), { camOperation: `CNC: Vector (path ${side})`, camUnion: 'No',
+      camToolDia: 3.175, camZDepth: 2, camZStep: 1, camTabWidth: 0, camTabDepth: 0 });
+    const hole = cutSegments(out).flat().filter(p => p.z === -2 && Math.abs(p.x) < 10 && Math.abs(p.y) < 10);
+    assert.ok(hole.length > 0);
+    assert.equal(Math.max(...hole.map(p => Math.abs(p.x))), limit);
+    assert.equal(Math.max(...hole.map(p => Math.abs(p.y))), limit);
+  });
+}
+
+test('an isolated clockwise browser vector still grows for an outside offset', async () => {
+  const path = square(0, 0, 10);
+  path.points.reverse();
+  const out = await run([path], { camOperation: 'CNC: Vector (path outside)', camUnion: 'No',
+    camToolDia: 3.175, camZDepth: 2, camZStep: 1, camTabWidth: 0 });
+  const points = cutSegments(out).flat();
+  assert.equal(Math.min(...points.map(p => p.x)), -1.5875);
+  assert.equal(Math.max(...points.map(p => p.x)), 11.5875);
+});
+
+test('R-09: exact-fit square has five reachable grid points even with zero-area centre region', () => {
+  const outer = square(0, 0, 4);
+  const hole = { points: [], closed: true };
+  assert.equal(uncoveredGridPoints([], outer, hole, 2, 2), 5);
+  const center = { x: 2, y: 2 };
+  assert.equal(uncoveredGridPoints([[center, center]], outer, hole, 2, 2), 0);
+});
+
+test('R-09: exact-fit strip has a reachable line of centres', () => {
+  const outer = { closed: true, points: [[0, 0], [8, 0], [8, 4], [0, 4]] };
+  const hole = { points: [], closed: true };
+  assert.equal(uncoveredGridPoints([], outer, hole, 2, 2), 11);
+  assert.equal(uncoveredGridPoints([[{ x: 2, y: 2 }, { x: 6, y: 2 }]], outer, hole, 2, 2), 0);
+});
+
+
+test('R-09: exact-fit centres coexist with a positive-area centre region', () => {
+  // A four-mm-wide arm extends from the right of a wider room.
+  const outer = { closed: true, points: [[0, 0], [8, 0], [8, 4], [12, 4], [12, 8], [0, 8]] };
+  const hole = { points: [], closed: true };
+  assert.equal(uncoveredGridPoints([], outer, hole, 2, 2), 26);
+  const arm = [{ x: 8, y: 6 }, { x: 10, y: 6 }];
+  assert.equal(uncoveredGridPoints([arm], outer, hole, 2, 2), 18);
+});
+
+test('R-09: an almost-fit strip narrower than the tool has no reachable centres', () => {
+  const outer = { closed: true, points: [[0, 0], [8, 0], [8, 3.9999], [0, 3.9999]] };
+  assert.equal(uncoveredGridPoints([], outer, { points: [] }, 2, 2), 0);
+});
+
+test('R-04: a pocket with an exact-fit arm is covered or explicitly refused', async () => {
+  const outer = { closed: true, points: [[0, 0], [8, 0], [8, 4], [12, 4], [12, 8], [0, 8]] };
+  let out;
+  try {
+    out = await run([outer], { camOperation: 'CNC: Pocket', camToolDia: 4, camStepover: 100, camZDepth: 2, camZStep: 1 });
+  } catch (error) {
+    assert.match(error.message, /reachable centre region/);
+    return;
+  }
+  const segs = cutSegments(out).filter(([a, b]) => a.z === -2 && b.z === -2);
+  assert.equal(uncoveredGridPoints(segs, outer, { points: [] }, 2, 2), 0);
+});
