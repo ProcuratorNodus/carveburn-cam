@@ -119,3 +119,30 @@ unreachable corners while counting the reachable middle point. The
   the vertices, and the calculated longest-segment index is overwritten
   with a vertex array. The lift preserves that calculation and its output,
   using a local closure flag to keep the writer free of input mutations.
+
+## Task 9 job assembly (pending the driver's verification)
+
+- TRACED `engine/src/job.js:238-261,395-407` adapts the parity writer's body for both
+  spindle modes. Remove the writer's S words, M3/M5 and fixed G4 P8.
+  Sender mode leaves the spindle to the sender. Program mode adds a
+  single M3 S<rpm>, then G4 P<spinUpSec> if specified, before the first
+  cut, and M5 before the profile's end snippet. The start and end
+  snippets are copied from the profile, and checkProgram checks the
+  complete assembled program. The parity writer and checker stay intact.
+- TRACED `engine/src/gcode.js:417-448` retains the XY cut feed on stationary-XY tab lifts.
+  TRACED `engine/src/job.js:178-204,238-280,339-340` shows that
+  job assembly uses the recipe's plunge feed for Z-only moves and
+  restores the XY feed for subsequent lateral cuts. Open on-line paths
+  lose the worker's synthetic closing edge before writing. The engine
+  estimates from the final modal G-code, using the writer's 1000 mm/min
+  rapid default when the profile omits post.rapidSpeed. Preview moves
+  contain consecutive motion targets, starting at the previous move's
+  last point (the logical origin at the start of each file).
+- MEASURED the frozen ACCEPT name disappears with the original synthetic
+  3.175 mm bit. The worker produces zero cutting lines, and an
+  independent Clipper inward offset at radius 1.5875 mm produces zero
+  paths. The 2 mm bit yields five offset paths and ten worker lines.
+  The original fixture and tools stay frozen. Task 9 tests refusal with
+  the original tools and uses the synthetic 2 mm/6.35 mm library for
+  successful runs on the unchanged ACCEPT document. The 3.175 mm/6.35
+  mm filenames are tested with a wider synthetic name.
