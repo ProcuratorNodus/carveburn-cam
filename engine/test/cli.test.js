@@ -295,7 +295,7 @@ test('pocket, profile-on, drill, inside profile and through cut obey stages and 
   assert.ok(drilled.some(([x, y, z]) => x === 3 && y === 4 && z === -2.5));
   assert.ok(drilled.every(([x, y]) => x === 1 && y === 2 || x === 3 && y === 4));
   const cutout = result.toolpaths[3].moves.filter(move => move.kind === 'cut').flatMap(move => move.points);
-  assert.ok(cutout.some(point => point[2] === -19.55) && cutout.some(point => point[2] === -17.55));
+  assert.ok(cutout.some(point => point[2] === -19.55) && cutout.some(point => point[2] === -17.05));
   for (const [i, file] of result.files.entries()) {
     assert.ok(checkProgram(nc(dir, file.name).toString(), loadProfile(sender),
       { minZ: [-1.5, -2.5, -2, -19.55][i] }).ok);

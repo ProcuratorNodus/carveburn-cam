@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
 
-const ClipperLib = require('../../lib/clipperjs/clipper_unminified.js');
-
 // Only the cutting lines are traversed; the preview is stored in userData.pretty.
 function inflatedLines(out) {
   const lines = [];
@@ -60,15 +58,18 @@ function polygonEdges(pts) {
   return vertices.map((point, i) => [point, vertices[(i + 1) % vertices.length]]);
 }
 
-function pointToSegmentDistance(p, [a, b]) {
+function closestOnSegment(p, [a, b]) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const lengthSquared = dx * dx + dy * dy;
-  if (lengthSquared === 0) {
-    return Math.hypot(p.x - a.x, p.y - a.y);
-  }
+  if (lengthSquared === 0) return a;
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared));
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+  return { x: a.x + t * dx, y: a.y + t * dy };
+}
+
+function pointToSegmentDistance(p, segment) {
+  const q = closestOnSegment(p, segment);
+  return Math.hypot(p.x - q.x, p.y - q.y);
 }
 
 function cross(a, b, p) {
@@ -122,25 +123,92 @@ function minDistanceToPolygon(segs, pts) {
   return minDistanceToPolygonEdge(segs, pts);
 }
 
-function reachableCenterEdges(outer, hole, radius) {
-  // Erode the region by the radius. Its remaining area is where a tool centre
-  // can fit. Use much finer offset precision than the worker under test.
-  const scale = 1000000;
-  const paths = [outer, hole].filter(path => path.points.length).map(path =>
-    path.points.map(([X, Y]) => ({ X, Y })));
-  ClipperLib.JS.ScaleUpPaths(paths, scale);
-  const offset = new ClipperLib.ClipperOffset(3, 100); // 0.0001 mm arc tolerance
-  offset.AddPaths(paths, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
-  const centers = new ClipperLib.Paths();
-  offset.Execute(centers, -radius * scale);
-  ClipperLib.JS.ScaleDownPaths(centers, scale);
-  return centers.flatMap(path => polygonEdges(path.map(({ X, Y }) => [X, Y])));
+// Feasible tool centres lie on the retained side of every boundary and at
+// least one radius from every edge. Their boundary consists of translated
+// segments and circular arcs around vertices, including point/line collapses.
+function translatedEdge([a, b], radius) {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  const dx = -(b.y - a.y) * radius / length;
+  const dy = (b.x - a.x) * radius / length;
+  return [{ x: a.x + dx, y: a.y + dy }, { x: b.x + dx, y: b.y + dy }];
+}
+
+function segmentIntersection([a, b], [c, d]) {
+  const ux = b.x - a.x, uy = b.y - a.y;
+  const vx = d.x - c.x, vy = d.y - c.y;
+  const denominator = ux * vy - uy * vx;
+  if (denominator === 0) return [];
+  const x = c.x - a.x, y = c.y - a.y;
+  const t = (x * vy - y * vx) / denominator;
+  const u = (x * uy - y * ux) / denominator;
+  if (t < -EPSILON || t > 1 + EPSILON || u < -EPSILON || u > 1 + EPSILON) return [];
+  return [{ x: a.x + t * ux, y: a.y + t * uy }];
+}
+
+function segmentCircleIntersections([a, b], center, radius) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const length = Math.hypot(dx, dy);
+  const ux = dx / length, uy = dy / length;
+  const projection = (center.x - a.x) * ux + (center.y - a.y) * uy;
+  const normal = (center.x - a.x) * uy - (center.y - a.y) * ux;
+  const discriminant = radius * radius - normal * normal;
+  if (discriminant < -EPSILON) return [];
+  const offset = Math.sqrt(Math.max(0, discriminant));
+  return [projection - offset, projection + offset]
+    .filter(distance => distance >= -EPSILON && distance <= length + EPSILON)
+    .map(distance => ({ x: a.x + distance * ux, y: a.y + distance * uy }));
+}
+
+function circleIntersections(a, b, radius) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance <= EPSILON || distance > 2 * radius + EPSILON) return [];
+  const offset = Math.sqrt(Math.max(0, radius * radius - distance * distance / 4));
+  const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+  return [-offset, offset].map(h => ({ x: x - h * dy / distance, y: y + h * dx / distance }));
+}
+
+function reachableFromGrid(outerEdges, holeEdges, radius) {
+  const edges = [...outerEdges, ...holeEdges].filter(([a, b]) => a.x !== b.x || a.y !== b.y);
+  const feasible = p => pointInPolygon(p, outerEdges) && !pointInPolygon(p, holeEdges, false) &&
+    edges.every(edge => pointToSegmentDistance(p, edge) >= radius - EPSILON);
+  // Outer paths are CCW and holes CW, so the centre region is on the left.
+  const shifted = edges.map(edge => translatedEdge(edge, radius));
+  const corners = edges.map(([a]) => a);
+  // Arc/segment endpoints and intersections can be the closest feasible
+  // point to a grid sample. Keep feasible points even if no polygon encloses them.
+  const candidates = shifted.flat();
+  for (let i = 0; i < shifted.length; i++) {
+    for (let j = i + 1; j < shifted.length; j++) {
+      candidates.push(...segmentIntersection(shifted[i], shifted[j]));
+      candidates.push(...circleIntersections(corners[i], corners[j], radius));
+    }
+    for (const corner of corners) candidates.push(...segmentCircleIntersections(shifted[i], corner, radius));
+  }
+  const fixed = candidates.filter(feasible);
+  return p => {
+    const withinReach = q => Math.hypot(p.x - q.x, p.y - q.y) <= radius + EPSILON;
+    if (feasible(p) || fixed.some(withinReach)) return true;
+    // An interior closest point of a boundary primitive is its projection.
+    for (const segment of shifted) {
+      const q = closestOnSegment(p, segment);
+      if (withinReach(q) && feasible(q)) return true;
+    }
+    for (const corner of corners) {
+      const dx = p.x - corner.x, dy = p.y - corner.y;
+      const distance = Math.hypot(dx, dy);
+      const q = distance === 0 ? { x: corner.x + radius, y: corner.y } :
+        { x: corner.x + radius * dx / distance, y: corner.y + radius * dy / distance };
+      if (withinReach(q) && feasible(q)) return true;
+    }
+    return false;
+  };
 }
 
 function uncoveredGridPoints(segs, outer, hole, radius, step) {
   const outerEdges = polygonEdges(outer.points);
   const holeEdges = polygonEdges(hole.points);
-  const centerEdges = reachableCenterEdges(outer, hole, radius);
+  const reachable = reachableFromGrid(outerEdges, holeEdges, radius);
   const xs = outer.points.map(([x]) => x);
   const ys = outer.points.map(([, y]) => y);
   const minX = Math.min(...xs);
@@ -148,14 +216,12 @@ function uncoveredGridPoints(segs, outer, hole, radius, step) {
   const maxX = Math.max(...xs);
   const maxY = Math.max(...ys);
   let uncovered = 0;
-  // Dilate the feasible centre region by testing distance to it. Together with
-  // the erosion this samples the morphological opening, with round disc edges.
+  // Test whether a disc at any feasible centre could sweep the sample.
   for (let i = 0; minX + i * step <= maxX + EPSILON; i++) {
     for (let j = 0; minY + j * step <= maxY + EPSILON; j++) {
       const p = { x: minX + i * step, y: minY + j * step };
       if (pointInPolygon(p, outerEdges) && !pointInPolygon(p, holeEdges, false) &&
-          (pointInPolygon(p, centerEdges) || centerEdges.some(edge => pointToSegmentDistance(p, edge) <= radius + EPSILON)) &&
-          !segs.some(segment => pointToSegmentDistance(p, segment) <= radius + EPSILON)) {
+          !segs.some(segment => pointToSegmentDistance(p, segment) <= radius + EPSILON) && reachable(p)) {
         uncovered++;
       }
     }

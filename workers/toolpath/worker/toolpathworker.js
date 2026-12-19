@@ -97,6 +97,7 @@ if (typeof window == "undefined") { // Only run as worker
     } else if (operation == "CNC: Vector (no offset)") {
       console.log("CNC: Vector (no offset)");
       config.offset = 0;
+      config.tabToolDia = Number(toolpath.userData.camToolDia);
       toolpath.userData.inflated = workerInflateToolpath(config)
     } else if (operation == "CNC: Vector (path inside)") {
       console.log("CNC: Vector (path inside)");
@@ -240,6 +241,7 @@ if (typeof window == "undefined") { // Only run as worker
           tabdepth: config.tabdepth,
           tabspace: config.tabspace,
           tabwidth: config.tabwidth,
+          tabToolDia: config.tabToolDia,
           toolDia: config.offset * 2,
           drawPretty: true,
           prettyGrpColor: (config.offset < 0) ? insideCutsColor : outsideCutsColor
@@ -259,20 +261,33 @@ if (typeof window == "undefined") { // Only run as worker
     } else { // begin config.union="No"
       var newClipperPaths = clipperPaths;
       for (j = 0; j < newClipperPaths.length; j++) {
-        if (config.offset != 0) {
-          var inflatedPaths = workerGetInflatePath([newClipperPaths[j]], config.offset);
+        // Clipper normalizes isolated polygons to outer orientation. Reverse
+        // the offset for clockwise CNC holes before normalization, retaining
+        // separate output groups for the engine's per-contour loss check.
+        var contourOffset = config.offset;
+        var operation = config.toolpath.userData.camOperation;
+        var contour = newClipperPaths[j];
+        if ((operation == "CNC: Vector (path outside)" || operation == "CNC: Vector (path inside)") &&
+            !ClipperLib.Clipper.Orientation(contour) && newClipperPaths.some(function(outer) {
+              return outer !== contour && ClipperLib.Clipper.Orientation(outer) &&
+                ClipperLib.Clipper.PointInPolygon(contour[0], outer) === 1;
+            })) {
+          contourOffset = -contourOffset;
+        }
+        if (contourOffset != 0) {
+          var inflatedPaths = workerGetInflatePath([newClipperPaths[j]], contourOffset);
         } else {
           var inflatedPaths = [newClipperPaths[j]];
         }
         if (config.direction == "Climb") {
           // reverse here
-          if (config.offset > 0) {
+          if (contourOffset > 0) {
             for (i = 0; i < inflatedPaths.length; i++) {
               inflatedPaths[i].reverse();
             }
           }
         } else if (config.direction == "Conventional") {
-          if (config.offset < 0) {
+          if (contourOffset < 0) {
             for (i = 0; i < inflatedPaths.length; i++) {
               inflatedPaths[i].reverse();
             }
@@ -305,9 +320,10 @@ if (typeof window == "undefined") { // Only run as worker
             tabdepth: config.tabdepth,
             tabspace: config.tabspace,
             tabwidth: config.tabwidth,
+            tabToolDia: config.tabToolDia,
             toolDia: config.offset * 2,
             drawPretty: true,
-            prettyGrpColor: (config.offset < 0) ? insideCutsColor : outsideCutsColor
+            prettyGrpColor: (contourOffset < 0) ? insideCutsColor : outsideCutsColor
           }
           var drawings = drawClipperPathsWithTool(drawClipperPathsconfig);
           inflateGrp = drawings.lines;
@@ -531,7 +547,7 @@ if (typeof window == "undefined") { // Only run as worker
   };
 
   function contourTabIntervals(edges, length, closed, config) {
-    var width = config.tabwidth + config.toolDia;
+    var width = config.tabwidth + (config.tabToolDia === undefined ? config.toolDia : config.tabToolDia);
     var spacing = config.tabspace;
     if (!(config.z < config.tabdepth && config.tabwidth > 0 && spacing > 0 && length > width) ||
         !Number.isFinite(width) || !Number.isFinite(spacing)) {
@@ -1214,6 +1230,24 @@ if (typeof window == "undefined") { // Only run as worker
     return group;
   }
 
+  function verifyPocketCenters(paths, centers, radius, arcTolerance) {
+    // Clipper discards zero-area centre lines and points. A slightly relaxed
+    // erosion can reveal an exact-fit branch far from the represented region.
+    // Refuse that geometry instead of silently leaving the branch uncut.
+    if (!centers.length) return;
+    var scale = 10000;
+    var relaxed = workerGetInflatePath(paths, -(radius - 2 / scale), undefined, arcTolerance);
+    var padded = workerGetInflatePath(centers, 0.01, undefined, arcTolerance);
+    ClipperLib.JS.ScaleUpPaths(relaxed, scale);
+    ClipperLib.JS.ScaleUpPaths(padded, scale);
+    var clipper = new ClipperLib.Clipper();
+    clipper.AddPaths(relaxed, ClipperLib.PolyType.ptSubject, true);
+    clipper.AddPaths(padded, ClipperLib.PolyType.ptClip, true);
+    var missing = new ClipperLib.Paths();
+    clipper.Execute(ClipperLib.ClipType.ctDifference, missing, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+    if (missing.length) throw new Error("Pocket has a reachable centre region that collapses at the tool radius");
+  }
+
   function workerPocketPath(config) { //}, infobject, inflateVal, stepOver, zstep, zdepth, zstart, union) {
     var pocketGrp = new THREE.Group();
     var prettyGrp = new THREE.Group();
@@ -1221,6 +1255,12 @@ if (typeof window == "undefined") { // Only run as worker
     // leave room for chord and rounding error within 0.01 mm clearance.
     var pocketArcTolerance = 20;
     if (config.offset != 0) {
+      // Treat requested stepover as a maximum. A radius between inset rings
+      // also covers the residual centre region when the next ring disappears.
+      var cutwidth = Math.min(config.offset, config.offset * 2 * config.stepover / 100);
+      if (!Number.isFinite(cutwidth) || cutwidth < 0.0001) {
+        throw new Error("Pocket stepover must produce spacing of at least 0.0001 mm at worker precision");
+      }
       var clipperPaths = workerGetClipperPaths(config.toolpath)
       // console.log("clipperPaths:", clipperPaths);
       if (config.union == "Yes") {
@@ -1233,32 +1273,19 @@ if (typeof window == "undefined") { // Only run as worker
         if (newClipperPaths.length < 1) {
           console.error("Clipper Simplification Failed!:");
         }
-        // calc Stepover
-        var cutwidth = ((config.offset * 2) * (config.stepover / 100)) //mm per cut
         // todo for newClipperPaths.length (Split each clipperpath into own pocket)
         // for (k = 1; k < newClipperPaths.length; k++) {
         // var pathobj = [];
         // pathobj.push(newClipperPaths[k])
         // console.log("processing " + newClipperPaths[k])
-        for (i = 0; i < 1000; i++) { // Rather 1000 than a while loop, just in case, break when it no longer has data to work with
-          console.log("Pocket loop " + i)
-          if (i == 0) {
-            inflateValUsed = config.offset; // at outer perimeter we offset just half tool else cut is bigger than sketch
-          }
-          if (inflateValUsed < config.offset) {
-            inflateValUsed = config.offset
-          } else {
-            inflateValUsed = cutwidth * i;
-          }
-          if (inflateValUsed < config.offset) {
-            // console.log("Should skip " + i)
-          }
-          // console.log(i, inflateValUsed, config.offset)
+        for (var i = 0; i < 1000; i++) {
+          var inflateValUsed = config.offset + i * cutwidth;
           if (inflateValUsed > 0) {
             // console.log(i, inflateValUsed, inflateVal, cutwidth, (cutwidth * i), (inflateVal * 2))
             console.time('inflate')
             var inflatedPaths = workerGetInflatePath(newClipperPaths, -inflateValUsed, undefined, pocketArcTolerance);
             console.timeEnd('inflate')
+            if (i === 0) verifyPocketCenters(newClipperPaths, inflatedPaths, config.offset, pocketArcTolerance);
             if (inflatedPaths.length > 0) {
               // Duplicate each loop, down into Z.  We go full depth before next loop.
               for (j = config.zdepth; j > config.zstart; j -= config.zstep) { // do the layers in reverse, because later, we REVERSE the whole array with pocketGrp.children.reverse() - then its top down.
@@ -1303,6 +1330,7 @@ if (typeof window == "undefined") { // Only run as worker
             }
           }
         }
+        if (i === 1000) throw new Error("Pocket exceeded 1000 offset rings before clearing the region");
         // }
         // get the inflated/deflated path then inside each loop, Duplicate each loop, down into Z.  We go full depth before next loop.
         if (config.offset > 1 || config.offset < -1) {
@@ -1318,30 +1346,17 @@ if (typeof window == "undefined") { // Only run as worker
         if (newClipperPaths.length < 1) {
           console.error("Clipper Simplification Failed!:");
         }
-        // calc Stepover
-        var cutwidth = ((config.offset * 2) * (config.stepover / 100)) //mm per cut
         // todo for newClipperPaths.length (Split each clipperpath into own pocket)
         for (k = 0; k < newClipperPaths.length; k++) {
           var pathobj = [];
           pathobj.push(newClipperPaths[k])
           // console.log("processing " + newClipperPaths[k])
-          for (i = 0; i < 1000; i++) { // Rather 1000 than a while loop, just in case, break when it no longer has data to work with
-            console.log("Pocket loop " + i)
-            if (i == 0) {
-              inflateValUsed = config.offset; // at outer perimeter we offset just half tool else cut is bigger than sketch
-            }
-            if (inflateValUsed < config.offset) {
-              inflateValUsed = config.offset
-            } else {
-              inflateValUsed = cutwidth * i;
-            }
-            if (inflateValUsed < config.offset) {
-              console.log("Should skip " + i)
-            }
-            // console.log(i, inflateValUsed, config.offset)
+          for (var i = 0; i < 1000; i++) {
+            var inflateValUsed = config.offset + i * cutwidth;
             if (inflateValUsed > 0) {
               // console.log(i, inflateValUsed, inflateVal, cutwidth, (cutwidth * i), (inflateVal * 2))
               var inflatedPaths = workerGetInflatePath(pathobj, -inflateValUsed, undefined, pocketArcTolerance);
+              if (i === 0) verifyPocketCenters(pathobj, inflatedPaths, config.offset, pocketArcTolerance);
               if (inflatedPaths.length > 0) {
                 // Duplicate each loop, down into Z.  We go full depth before next loop.
                 // for (j = config.zdepth; j > config.zstart; j -= config.zstep) { // do the layers in reverse, because later, we REVERSE the whole array with pocketGrp.children.reverse() - then its top down.
@@ -1392,6 +1407,7 @@ if (typeof window == "undefined") { // Only run as worker
               }
             }
           }
+          if (i === 1000) throw new Error("Pocket exceeded 1000 offset rings before clearing the region");
         }
         // get the inflated/deflated path then inside each loop, Duplicate each loop, down into Z.  We go full depth before next loop.
         if (config.offset > 1 || config.offset < -1) {
