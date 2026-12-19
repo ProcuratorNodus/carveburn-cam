@@ -122,6 +122,131 @@ function matchTool(req, tools, material) {
   ) ?? null;
 }
 
-// CB-J1b adds checkProgram here, once CB-E3's writer is available.
+function programWords(line) {
+  const code = line.replace(/\([^()]*\)|;.*/g, '').replace(/\s/g, '').toUpperCase();
+  const wordPattern = /([A-Z])([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?)/y;
+  const words = [];
+  let offset = 0;
+  while (offset < code.length) {
+    wordPattern.lastIndex = offset;
+    const match = wordPattern.exec(code);
+    if (!match) throw new Error(`Expected a word with a finite number at ${code.slice(offset)}`);
+    const [, letter, number] = match;
+    const value = Number(number);
+    if (!Number.isFinite(value)) throw new Error(`Non-finite number in ${match[0]}`);
+    if (number.includes('E')) throw new Error(`Unsupported number notation in ${match[0]}`);
+    const name = letter === 'G' || letter === 'M' ? letter + value : letter;
+    words.push({ name, value });
+    offset = wordPattern.lastIndex;
+  }
+  return words;
+}
 
-module.exports = { loadProfile, loadTools, matchTool };
+function checkProgram(gcode, profile, bounds) {
+  const programSpindle = profile.spindle.mode === 'program';
+  const allowed = new Set(['G0', 'G1', 'G17', 'G21', 'G54', 'G90', 'G94', 'M2', 'M30', 'F', 'X', 'Y', 'Z']);
+  for (const word of profile.post.extraWords) {
+    const name = word.toUpperCase();
+    // Command numbers have the same meaning with or without leading zeroes.
+    allowed.add(/^[GM]\d+(?:\.\d+)?$/.test(name) ? name[0] + Number(name.slice(1)) : name);
+  }
+  if (programSpindle) {
+    for (const word of ['M3', 'M5', 'S', 'G4']) allowed.add(word);
+  }
+  const forbidden = new Set(['G20', 'G91', 'G92', 'G28', 'G30', 'G53', 'G55', 'G56', 'G57', 'G58', 'G59', 'M6', 'T']);
+  if (!programSpindle) {
+    for (const word of ['M3', 'M5', 'S']) forbidden.add(word);
+  }
+
+  const errors = [];
+  const clearance = profile.clearanceMm;
+  const window = profile.jig.xyWindowMm;
+  let position = { X: 0, Y: 0, Z: 0 };
+  let firstMotion = true;
+  let millimetres = false;
+  let absolute = false;
+  let motion;
+  let feed;
+  let spindleRunning = false;
+  let rpm;
+
+  for (const [index, line] of gcode.split(/\r\n|\n|\r/).entries()) {
+    const refuse = message => errors.push(`Line ${index + 1}: ${message}`);
+    let words;
+    try {
+      words = programWords(line);
+    } catch (error) {
+      refuse(error.message);
+      continue;
+    }
+
+    const block = new Map();
+    for (const { name, value } of words) {
+      const dwellParameter = name === 'P' && allowed.has('G4') && words.some(word => word.name === 'G4');
+      if (forbidden.has(name) || (!allowed.has(name) && !dwellParameter)) {
+        refuse(`Word ${name} is not permitted`);
+      }
+      if (block.has(name)) refuse(`Duplicate word ${name}`);
+      block.set(name, value);
+    }
+    for (const [a, b] of [['G0', 'G1'], ['M3', 'M5'], ['M2', 'M30']]) {
+      if (block.has(a) && block.has(b)) refuse(`Conflicting words ${a} and ${b}`);
+    }
+
+    if (block.has('G21')) millimetres = true;
+    if (block.has('G90')) absolute = true;
+    if (block.has('G0')) motion = 'G0';
+    if (block.has('G1')) motion = 'G1';
+    if (block.has('F')) feed = block.get('F');
+    if (block.has('S')) rpm = block.get('S');
+    if (block.has('M3')) spindleRunning = true;
+    if (block.has('M5')) spindleRunning = false;
+
+    const axes = ['X', 'Y', 'Z'].filter(axis => block.has(axis));
+    if (motion === 'G1' && (block.has('G1') || axes.length) && !(feed > 0)) {
+      refuse('G1 requires a positive feed');
+    }
+    if (axes.length) {
+      if (!millimetres || !absolute) refuse('Motion requires G21 and G90');
+      if (!motion) refuse('Motion requires G0 or G1');
+      const next = { ...position };
+      for (const axis of axes) next[axis] = block.get(axis);
+      const changesXY = next.X !== position.X || next.Y !== position.Y;
+
+      if (firstMotion && (axes.length !== 1 || axes[0] !== 'Z' || next.Z < clearance.min || next.Z <= position.Z)) {
+        refuse('First motion must be Z-only up to clearance');
+      }
+      firstMotion = false;
+
+      if (motion === 'G0') {
+        if (changesXY && (position.Z < clearance.min || next.Z < clearance.min)) {
+          refuse('Lateral rapid below minimum clearance');
+        }
+        if (next.Z < 0) refuse('Rapid target below Z 0');
+      }
+
+      const endpoints = [position, next];
+      if (endpoints.some(point => point.Z > clearance.max || point.Z < bounds.minZ)) {
+        refuse('Z outside the file depth or clearance ceiling');
+      }
+      if (endpoints.some(point => point.X < window.minX || point.X > window.maxX || point.Y < window.minY || point.Y > window.maxY)) {
+        refuse('XY outside the jig window');
+      }
+
+      if (motion === 'G1' && (changesXY || next.Z !== position.Z)) {
+        const maxFeed = changesXY ? profile.maxFeed.xy : profile.maxFeed.z;
+        if (feed > maxFeed) refuse(`Feed ${feed} exceeds ${changesXY ? 'XY' : 'Z'} limit ${maxFeed}`);
+        if (programSpindle && (!spindleRunning || !(rpm > 0) || rpm !== profile.spindle.rpm)) {
+          refuse(`Cut requires M3 at S${profile.spindle.rpm}`);
+        }
+      }
+      position = next;
+    }
+
+    if (block.has('M2') || block.has('M30')) spindleRunning = false;
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+module.exports = { loadProfile, loadTools, matchTool, checkProgram };

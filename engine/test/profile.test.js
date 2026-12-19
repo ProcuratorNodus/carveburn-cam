@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { loadProfile, loadTools, matchTool } = require('../src/profile');
+const { loadProfile, loadTools, matchTool, checkProgram } = require('../src/profile');
 
 const PROFILE_PATH = path.join(__dirname, 'fixtures', 'profile-test.json');
 const PROGRAM_PATH = path.join(__dirname, 'fixtures', 'profile-program-test.json');
@@ -163,4 +163,170 @@ test('matchTool honors every stated field, inclusive limits and material recipes
   const v90 = { ...large, kind: 'v', angleDeg: 90 };
   assert.equal(matchTool({ kind: 'v', angleDeg: 90 }, [v60, v90], 'maple'), v90);
   assert.equal(matchTool({ kind: 'v', angleDeg: 45 }, [v60, v90], 'maple'), null);
+});
+
+const PRE = 'G21\nG90 G94 G17 G54\n';
+const B = { minZ: -3 };
+
+function good(gcode, profile = P) {
+  assert.deepEqual(checkProgram(PRE + gcode, profile, B), { ok: true, errors: [] });
+}
+
+function refusesProgram(gcode, line, profile = P) {
+  const result = checkProgram(gcode, profile, B);
+  assert.equal(result.ok, false, gcode);
+  assert.ok(result.errors.some(error => new RegExp(`^Line ${line}:`, 'i').test(error)),
+    `Expected line ${line} in ${JSON.stringify(result.errors)}`);
+  assert.ok(result.errors.every(error => /^Line \d+:/i.test(error)));
+}
+
+function bad(gcode, line, profile = P) {
+  refusesProgram(PRE + gcode, line + 2, profile);
+}
+
+test('a clean program passes', () => {
+  good('G0 Z5\nG0 X1 Y1\nG1 Z-1 F300\nG1 X5 F1000\nG0 Z5\n');
+});
+
+test('refuses motion before G21/G90, and a first move that is not Z up', () => {
+  refusesProgram('G0 Z5\nG21\n', 1);
+  refusesProgram('G21\nG0 Z5\n', 2);
+  refusesProgram('G90\nG0 Z5\n', 2);
+  bad('G0 X1 Y1 Z5\n', 1);
+  bad('G0 Z2.9\n', 1);
+  bad('G0 X0 Z5\n', 1);
+});
+
+test('refuses a lateral rapid at stock top, and any rapid below Z 0', () => {
+  bad('G0 Z5\nG0 Z0\nG0 X5\n', 3);
+  bad('G0 Z5\nG0 Z-0.5\n', 2);
+});
+
+test('allows a straight-up rapid from a cut', () => {
+  good('G0 Z5\nG0 X1\nG1 Z-1 F300\nG0 Z5\n');
+});
+
+test('refuses lateral rapids below clearance at either endpoint', () => {
+  bad('G0 Z5\nG0 Z1\nG0 X5 Z5\n', 3);
+  bad('G0 Z5\nG0 X5 Z1\n', 2);
+  bad('G0 Z5\nG1 Z-2 F300\nG0 Z-1\n', 3);
+  good('G0 Z3\nG0 X1 Y1\nG0 Z0\nG0 X1 Y1 Z3\nG0 X2\n');
+});
+
+test('refuses Z beyond the ceiling or the file depth, and XY outside the window', () => {
+  bad('G0 Z40\n', 1);
+  bad('G0 Z5\nG1 Z-3.5 F300\n', 2);
+  bad('G0 Z5\nG0 X70\n', 2);
+  for (const axis of ['X-61', 'Y-61', 'Y61']) {
+    bad(`G0 Z5\nG1 ${axis} F500\n`, 2);
+  }
+  good('G0 Z15\nG0 X-60 Y60\nG1 Z-3 F750\nG1 X60 Y-60 F2500\nG0 Z3\n');
+});
+
+test('refuses a move whose starting endpoint was outside the window or Z bounds', () => {
+  bad('G0 Z40\nG0 Z5\n', 2);
+  bad('G0 Z5\nG0 X70\nG0 X60\n', 3);
+  bad('G0 Z5\nG1 Z-4 F300\nG0 Z5\n', 3);
+});
+
+test('refuses a modal plunge over the Z rate, and a G1 with no feed', () => {
+  bad('G0 Z5\nG1 X1 F2000\nG1 Z-1\n', 3);
+  bad('G0 Z5\nG1 X1\n', 2);
+  bad('G0 Z5\nG1 X1 F2000\nZ-1\n', 3);
+  bad('G0 Z5\nG1 X1 F2000\nX1 Y0 Z-1\n', 3);
+  bad('G0 Z5\nG1\n', 2);
+  bad('G0 Z5\nG1 X1 F0\n', 2);
+});
+
+test('refuses XY feed over the limit, including an inherited feed', () => {
+  bad('G0 Z5\nG1 X1 F2501\n', 2);
+  bad('G0 Z5\nF2501\nG1 Y1\n', 3);
+  good('G0 Z5\nF2500\nG1 X1\nF750\nZ-3\nG0 Z5\nX2\n');
+  good('G0 Z5\nG1 X1 F2500\nX1 Y0 Z5\n');
+});
+
+test('tracks modal motion and feed across lines without motion codes', () => {
+  good('G0\nZ5\nX1 Y1\nG1 F300\nZ-1\nX5 F1000\nG0 Z5\n');
+  bad('G0 Z5\nZ0\nX1\n', 3);
+  bad('G0 Z5\nG1 Z-1 F300\nX70\n', 3);
+  bad('Z5\n', 1);
+});
+
+test('reads compact lowercase words', () => {
+  bad('g0z5\ng1x70f500\n', 2);
+  good('g0z5\ng0x1y1\n');
+  good('g00z+5.\ng01x.5y-.5f500\n');
+});
+
+test('strips semicolon and parenthesis comments and preserves original line numbers', () => {
+  good('(G91 and ; S18000)g0z5; G20\r\n(g1x99)g0x1(y70)y1\n; G91\n');
+  bad('(comment)\n\nG0 Z5\nG1 X70 F500 ; X1\n', 4);
+  bad('G0 Z5\n(G20\n', 2);
+});
+
+test('refuses a mode change mid-file, inches, tool changes and non-finite numbers', () => {
+  for (const word of ['G91', 'G20', 'M6 T2', 'G1 X1e999 F500']) {
+    bad(`G0 Z5\n${word}\n`, 2);
+  }
+});
+
+test('refuses the remaining prohibited commands and unknown words', () => {
+  for (const word of ['G92', 'G28', 'G30', 'G53', 'G55', 'G56', 'G57', 'G58', 'G59', 'T2', 'Q1', 'G2', 'M4']) {
+    bad(`G0 Z5\n${word}\n`, 2);
+  }
+  for (const word of ['XInfinity', 'XNaN', `X${'9'.repeat(400)}`, 'X', 'X1.2.3', 'X1!']) {
+    bad(`G0 Z5\nG1 ${word} F500\n`, 2);
+  }
+});
+
+test('refuses conflicting motion words, duplicate coordinates and conflicting spindle commands', () => {
+  bad('G0 Z5\nG0 G1 X1 F500\n', 2);
+  bad('G0 Z5\nG1 X1 X70 F500\n', 2);
+  bad('M3 M5 S18000\nG0 Z5\n', 1, PP);
+});
+
+test('sender mode refuses spindle words; program mode needs M3 before a cut', () => {
+  bad('G0 Z5\nM3 S18000\n', 2);
+  bad('G0 Z5\nG0 X1\nG1 Z-1 F300\n', 3, PP);
+  good('M3 S18000\nG4 P3\nG0 Z5\nG0 X1\nG1 Z-1 F300\nG0 Z5\nM5\n', PP);
+});
+
+test('refuses M5 or S alone in sender mode, including on a motion line', () => {
+  bad('G0 Z5\nM5\n', 2);
+  bad('G0 Z5\nS18000\n', 2);
+  bad('G0 Z5\nG1 X1 F500 S18000\n', 2);
+});
+
+test('program mode requires the configured RPM and an active spindle for each cut', () => {
+  bad('M3\nG0 Z5\nG1 Z-1 F300\n', 3, PP);
+  bad('M3 S12000\nG0 Z5\nG1 Z-1 F300\n', 3, PP);
+  bad('M3 S18000\nG0 Z5\nG1 Z-1 F300\nM5\nX1\n', 5, PP);
+  bad('M3 S18000\nG0 Z5\nG1 Z-1 F300\nS0\nX1\n', 5, PP);
+  good('S18000\nM3\nG0 Z5\nG1 Z-1 F300\nG0 Z5\nM5\nM30\n', PP);
+});
+
+test('a custom-post word passes only when the profile lists it', () => {
+  good('G4 P1\nG0 Z5\n');
+  bad('M8\nG0 Z5\n', 1);
+  const coolant = { ...P, post: { ...P.post, extraWords: ['g4', 'M8', 'M9'] } };
+  good('M8\ng4p1\nG0 Z5\nM9\nM2\n', coolant);
+  const noExtras = { ...P, post: { ...P.post, extraWords: [] } };
+  bad('G4 P1\nG0 Z5\n', 1, noExtras);
+  good('M3 S18000\nG4 P3\nG0 Z5\nM5\n', { ...PP, post: noExtras.post });
+  bad('G0 Z5\nP1\n', 2);
+});
+
+test('extra words cannot re-enable expressly prohibited modes or sender spindle words', () => {
+  const profile = { ...P, post: { ...P.post, extraWords: ['G91', 'G20', 'M3', 'M5', 'S', 'T'] } };
+  for (const word of ['G91', 'G20', 'M3', 'M5', 'S18000', 'T2']) {
+    bad(`G0 Z5\n${word}\n`, 2, profile);
+  }
+});
+
+test('checks the motion in assembled start and end snippets', () => {
+  const profile = { ...P, post: { ...P.post, startGcode: 'G90 G94 G17 G54\nG0 X70 Z5', endGcode: 'G0 X80\nM30' } };
+  const { assembleProgram } = require('../src/gcode');
+  const gcode = assembleProgram(['G0 Z5\nG1 Z-1 F300\nG0 Z5\n'], profile.post, '2026-12-16');
+  refusesProgram(gcode, 4, profile);
+  refusesProgram(gcode, 9, profile);
 });

@@ -25,6 +25,63 @@ OpenBuilds CAM and licensed under AGPL-3.0.
   unimplemented interfaces, followed by 14 passing tests with the loaders
   and matcher implemented.
 
-CB-J1b will add `checkProgram` at the marked location in
-`engine/src/profile.js:125` after CB-E3. The program-check tests and the
-writer parity-program checks from Task 7 step 4 belong to that unit.
+## Full program checks (CB-J1b)
+
+- TRACED `engine/src/profile.js:125-252` implements `checkProgram` over the
+  assembled lines, including custom start and end snippets. Its initial
+  logical position is (0, 0, 0) in the jig's coordinate frame and it requires
+  an initial Z-only lift. Actual start position, work zero and clearance
+  require the human checks in Task 10.
+- MEASURED `engine/test/profile.test.js` passed all 35 tests (14 existing,
+  21 new). The initial RED was `checkProgram is not a function` for all 21
+  new tests. Coverage includes compact lowercase words, both comment forms,
+  modal motion and feed, both endpoints, clearance, spindle mode and custom
+  post words, with line-numbered refusals.
+
+### Task 7 step 4, writer parity programs
+
+MEASURED at base `df50817` with CB-J1b's check in the worktree. The square
+and tab-circle cases from `engine/test/gcode.test.js` were run on the real
+worker, the resulting bodies matched the original writer, and
+`assembleProgram` was called with the parity post (including its `M5` end
+snippet). All eight assembled programs were refused with the synthetic
+sender profile. Depth bounds were -3 mm for the square and -6 mm for the
+circle, matching their programmed depths. Line numbers below are one-based
+in the assembled file, inclusive ranges, and `/2` means every second line.
+
+| Case | hasSpindle | sNewline | Refused S lines | Refused M3 line | Refused M5 line |
+| --- | --- | --- | --- | --- | --- |
+| Square | false | false | 13–36, 38–61, 63–86 | | 90 |
+| Square | false | true | 13–59/2, 62–108/2, 111–157/2 | | 162 |
+| Square | true | false | 7, 15–38, 40–63, 65–88 | 7 | 92 |
+| Square | true | true | 7, 15–61/2, 64–110/2, 113–159/2 | 7 | 164 |
+| Tab circle | false | false | 13–192, 194–373, 375–554 | | 558 |
+| Tab circle | false | true | 13–371/2, 374–732/2, 735–1093/2 | | 1098 |
+| Tab circle | true | false | 7, 15–194, 196–375, 377–556 | 7 | 560 |
+| Tab circle | true | true | 7, 15–373/2, 376–734/2, 737–1095/2 | 7 | 1100 |
+
+With `hasSpindle: false`, both output forms emit `S250`. With
+`hasSpindle: true`, line 7 starts the spindle at `S12000` and adds repeated
+`S12000` inline or `S250` on separate lines. Line 8 in each true case is the
+fixed `G4 P8` dwell. The synthetic profile explicitly lists `G4`, so its
+parameter `P` and that dwell pass the word check. CB-J3's spindle mapping
+must eliminate the writer's spindle and power words in sender mode,
+including the parity end snippet's `M5`, and emit the profile's configured
+RPM and optional spin-up dwell in program mode. The writer remains at parity.
+
+MEASURED additional `gcode.test.js` cases on the same profile:
+
+- Assembly-only base post refuses `M5` at line 10. Empty snippets lack G90
+  at motion lines 4 and 6.
+- Drill refuses `M3` at line 7, S at 7, 15–16, 18–19, 21–22 and `M5` at 26.
+  Its fixed dwell is at 8. The laser case (outside phase 1) refuses S at
+  14–18, 30–34, 46–50, `M5` at 54 and Z below its zero-depth bound at
+  13–18, 20, 29–34, 36, 45–50, 52.
+- Both custom-post forms refuse unlisted Q at 13–59/2, 62–108/2, 111–157/2
+  and `M5` at 162. Leading-zero `G00`/`G01` are understood.
+- Both default-speed/post forms refuse `M3` at 5, S at 5, 13–36, 38–61,
+  63–86, and motion without G90 at 8–9, 11–86, 88. Their fixed dwell is at 6.
+
+The run directory's `check-parity.cjs` reproduces these diagnostics and
+`parity.log` lists every refused line. Task 2's tab defect is still a separate
+finding about the worker at this base.
