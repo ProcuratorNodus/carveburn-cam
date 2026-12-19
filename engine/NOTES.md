@@ -12,8 +12,8 @@ upstream commit `7369478`. Count-only evidence from
 js/basic-cad-text.js:2
 ```
 
-The engine never loads that file or uses the key. The renamed fork will
-remove the key before promotion.
+The engine never loads that file or uses the key. The key was removed
+from this fork on 2026-12-19 (see `MODIFICATIONS.md`).
 
 ## Task 2 worker findings at e0f6481 (historical baseline)
 
