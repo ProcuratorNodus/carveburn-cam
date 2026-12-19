@@ -5,35 +5,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { loadLegacy } = require('../src/legacy');
 const { pathsToToolpathObject } = require('../src/shapes');
-
-function inflatedVertices(out) {
-  const vertices = [];
-  const inflated = out.userData.inflated;
-  inflated.updateMatrixWorld(true);
-  inflated.traverse((object) => {
-    if (object.type === 'Line') {
-      for (const vertex of object.geometry.vertices) {
-        vertices.push(object.localToWorld(vertex.clone()));
-      }
-    }
-  });
-  return vertices;
-}
-
-function bboxOfInflated(out) {
-  const bbox = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  for (const { x, y } of inflatedVertices(out)) {
-    bbox.minX = Math.min(bbox.minX, x);
-    bbox.minY = Math.min(bbox.minY, y);
-    bbox.maxX = Math.max(bbox.maxX, x);
-    bbox.maxY = Math.max(bbox.maxY, y);
-  }
-  return bbox;
-}
-
-function zLevels(out) {
-  return [...new Set(inflatedVertices(out).map((vertex) => vertex.z))].sort((a, b) => b - a);
-}
+const { bboxOfInflated, zLevels } = require('./helpers');
 
 test('outside profile of a 10 mm square grows by the tool radius', async () => {
   const L = loadLegacy();

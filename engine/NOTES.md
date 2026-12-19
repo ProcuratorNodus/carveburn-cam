@@ -14,3 +14,47 @@ js/basic-cad-text.js:2
 
 The engine never loads that file or uses the key. The renamed fork will
 remove the key before promotion.
+
+## Task 2 worker findings (pending the driver's verification)
+
+The worker remains unchanged. `engine/test/operations.test.js` records both
+failures with the original acceptance thresholds.
+
+### Pocket with an island (`CNC: Pocket`)
+
+- TRACED `engine/test/operations.test.js:26-32`: closed 30 mm square from (0, 0) to (30, 30), clockwise
+  10 mm square hole from (10, 10) to (20, 20), 3.175 mm tool, 40 percent
+  stepover, `camUnion: "Yes"`, depth 2 mm and stepdown 1 mm from Z 0.
+- MEASURED output: 272 cutting segments. Minimum XY distance to the filled
+  island was 1.5674730026960615 mm (required at least 1.5775 mm). Minimum XY
+  distance to the outer edges was 1.5874999999999986 mm. There were 28
+  uncovered 0.5 mm grid points at a tool radius of 1.5875 mm. The island clearance assertion
+  fails even with the plan's 0.01 mm tolerance.
+- TRACED `workers/toolpath/worker/toolpathworker.js:343-354`: offsetting
+  uses round joins with an arc tolerance of 200 at a scale of 10000.
+  INFERRED: the chords around the island corners account for the clearance
+  shortfall, consistent with that approximately 0.02 mm arc tolerance.
+- INFERRED: the literal whole-region grid requirement includes sharp inside
+  corners of the outer square, which a round cutter cannot sweep while
+  maintaining the required clearance from both adjacent edges. A revised
+  coverage specification would need to account for unreachable corners
+  (the design document already defines `inside-corner-tighter-than-tool`).
+- Task 9 must refuse pocket layers with `operation-not-supported` until
+  the operation is fixed and the coverage requirement is resolved.
+
+### Outside profile with tabs (`CNC: Vector (path outside)`)
+
+- TRACED `engine/test/operations.test.js:12-23,44-47`: closed circle of radius 50 mm centered at (0, 0), 180
+  segments, 3.175 mm tool, 40 percent stepover, `camUnion: "Yes"`, depth
+  6 mm and stepdown 2 mm from Z 0. Disabled tabs use depth, width and space
+  all 0. Enabled tabs use height (`camTabDepth`) 2 mm, width 6 mm and
+  spacing 40 mm.
+- MEASURED output: the nonempty final pass with tabs disabled is entirely
+  Z -6 mm. With tabs enabled, its final pass is also entirely Z -6 mm.
+  No Z -4 mm tab top appears. The tab assertion fails.
+- TRACED `workers/toolpath/worker/toolpathworker.js:596-607,702-707`:
+  the worker attempts tabs only when a single contour edge is at least
+  the tool diameter plus tab width (9.175 mm here). INFERRED: the circle's
+  short edges prevent tab insertion.
+- Task 9 must refuse outside profiles requesting tabs with
+  `operation-not-supported` until tab behavior is fixed.
