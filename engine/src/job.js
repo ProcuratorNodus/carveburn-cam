@@ -64,6 +64,7 @@ function exists(path) {
 function refuseDestination(result) {
   report(result, 'destination-exists', 'The job directory already exists');
   result.ok = false;
+  delete result.holding;
   result.files = [];
   result.toolpaths = [];
   result.estimateMin = 0;
@@ -300,7 +301,7 @@ function cutSweep(job, plane, { strict = true, reserve = 2, inner = false } = {}
   const radii = new Map(), tapered = [];
   const form = isFormTool(job.tool) ? cutterGeometry(job.tool) : null;
   function radius(depth) {
-    const h = depth - plane;
+    const h = depth - plane - (job.tool.kind === 'roundover' ? job.tool.datum.tipBelowDatumMm : 0);
     if (form) return form.cuttingRadiusAtHeight(Math.min(h, job.tool.cutLengthMm));
     if (job.tool.kind === 'v') return Math.min(job.tool.diameterMm / 2,
       (job.tool.tipDiameterMm ?? 0) / 2 + h * Math.tan(job.tool.angleDeg * Math.PI / 360));
@@ -496,20 +497,21 @@ function toolClearance(doc, jobs, result) {
     if (job.bowl) continue;
     const {tool,layer}=job, id=job.parentId ?? layer.id;
     const reach=tool.kind==='v' ? Math.min(tool.cutLengthMm,(tool.diameterMm-(tool.tipDiameterMm ?? 0))/(2*Math.tan(tool.angleDeg*Math.PI/360))) : tool.cutLengthMm;
-    if(job.depth > tool.cutLengthMm+0.0001 || job.depth-(job.startDepth ?? 0) > reach+0.0001) report(result,'tool-reach-insufficient',`Tool ${tool.id} depth ${job.depth} mm exceeds cutting reach ${reach} mm`,id);
+    const datumOffset=tool.kind==='roundover' ? tool.datum.tipBelowDatumMm : 0;
+    if(job.depth-(job.startDepth ?? 0)-datumOffset > reach+0.0001) report(result,'tool-reach-insufficient',`Tool ${tool.id} depth ${job.depth} mm exceeds cutting reach ${reach} mm`,id);
     if(tool.usableReachMm !== undefined && job.depth > tool.usableReachMm) report(result,'tool-reach-insufficient',`Tool ${tool.id} exceeds installed usable reach`,id);
-    if(job.depth <= tool.cutLengthMm && !tool.envelope) continue;
+    if(job.depth <= tool.cutLengthMm+datumOffset && !tool.envelope) continue;
     const e=tool.envelope;
     const valid=s=>s && Number.isFinite(s.diameterMm) && s.diameterMm>0 && Number.isFinite(s.bottomMm) && s.bottomMm>=0 && Number.isFinite(s.topMm) && s.topMm>s.bottomMm;
     if(!valid(e?.shank) || !valid(e?.holder) || e.shank.bottomMm!==tool.cutLengthMm || e.holder.bottomMm!==e.shank.topMm || e.holder.diameterMm<e.shank.diameterMm) {
       report(result,'tool-geometry-incomplete',`Tool ${tool.id} needs a coherent installed shank and holder envelope`,id); continue;
     }
     for(const section of [e.shank,e.holder]) {
-      if(job.depth<=section.bottomMm) continue;
+      if(job.depth<=section.bottomMm+datumOffset) continue;
       // The bottom of a cylindrical section is its deepest contact. Use the
       // full segment at its deepest Z: a conservative bound on a sloping move.
       for(const [a,b] of job.cuts ?? []) {
-        const plane=Math.max(-a[2],-b[2])-section.bottomMm;
+        const plane=Math.max(-a[2],-b[2])-section.bottomMm-datumOffset;
         if(plane<=0) continue;
         const sweep=offsetPaths([[gridPoint({x:a[0],y:a[1]}),gridPoint({x:b[0]+0.0001,y:b[1]})]],Math.ceil(section.diameterMm/2*clipScale)+2,Clipper.EndType.etOpenRound);
         const parent=job.supportingPocketIds?.map(id=>jobs.get(id)).filter(Boolean) ?? [];
@@ -952,7 +954,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           const recipe = tool.materials[doc.blank.material];
           if (!tool.id || /[\\/\r\n\0]/.test(tool.id) || tools.filter(t => t.id === tool.id).length !== 1) throw Object.assign(new Error('Invalid roundover tool ID'), { code: 'field-invalid' });
           const roundover = planRoundover({ layer, tool, recipe, blank: doc.blank, toleranceMm: doc.geometryToleranceMm });
-          jobs.set(layer.id, { layer, tool, recipe, depth: tool.radiusMm, roundover });
+          jobs.set(layer.id, { layer, tool, recipe, depth: tool.radiusMm + tool.datum.tipBelowDatumMm, roundover });
         } catch (error) { report(result, generationErrorCode(error), error.message, layer.id); }
         continue;
       }
@@ -1207,6 +1209,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   if (result.ok) {
     result.estimateMin = result.files.reduce((sum, file) => sum + file.estimateMin, 0);
   } else {
+    delete result.holding;
     result.files = [];
     result.toolpaths = [];
     for (const layer of result.layers) layer.uses = [];

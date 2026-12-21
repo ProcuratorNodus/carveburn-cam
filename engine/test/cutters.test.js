@@ -194,3 +194,13 @@ test('a roundover cut length is checked against its own radius, not a stray corn
   tool.envelope.shank.bottomMm = 3;
   assert.throws(() => loadTools(write(t, [tool])), /cutLengthMm/);
 });
+
+test('roundover stock section converts physical tip Z to radius-bottom height',()=>{
+  const {stockCuttingRadius}=require('../src/cutters');
+  const tool=require('./support/cutter-data').cutter('roundover');
+  tool.datum.tipBelowDatumMm=3.5;
+  assert.equal(stockCuttingRadius(tool,-2),1); // only the projecting tip
+  assert.equal(stockCuttingRadius(tool,-3.5),1);
+  assert.ok(Math.abs(stockCuttingRadius(tool,-5.5)-(5-Math.sqrt(12)))<1e-12);
+  assert.equal(stockCuttingRadius(tool,-7.5),5);
+});
