@@ -102,9 +102,9 @@ function fail(code, message) {
 // Explicit 0.01 mm geometric tolerance includes integer and arc chord error.
 // Unlike the ordinary pocket warning, substantial inaccessible corners refuse.
 function floorCovered(floor, centrePaths, radius, contour, tipRadius) {
-  const sweep = offset(centrePaths, radius + 0.0002, Clipper.EndType.etOpenRound);
-  if (tipRadius > 0) sweep.push(...offset(contour, tipRadius + 0.0002, Clipper.EndType.etClosedLine));
-  return difference(offset(floor, -0.01), sweep).length === 0;
+  const sweep = offset(centrePaths, radius + 0.01, Clipper.EndType.etOpenRound);
+  for (const path of offset(contour, tipRadius + 0.01, Clipper.EndType.etClosedLine)) sweep.push(path);
+  return difference(floor, sweep).length === 0;
 }
 
 function verifyFloor(flatPocket, lines, tipDiameterMm) {
@@ -143,6 +143,53 @@ function inside(points, p) {
   return result;
 }
 
+// Distance to a fixed segment is convex along a moving centre. Subtracting
+// the linearly varying cone radius stays convex, so ternary bracketing finds
+// its minimum, including endpoint/projection transitions. Reserve grid error.
+function edgeDistance(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / (dx * dx + dy * dy) || 0));
+  return Math.hypot(p.x - a[0] - t * dx, p.y - a[1] - t * dy);
+}
+function clearSegments(lines, outlines, tan, tip) {
+  const edges = outlines.flatMap(o => o.points.map((p, i) => [p, o.points[(i + 1) % o.points.length]]));
+  const clearance = p => edges.reduce((d, [a, b]) => Math.min(d, edgeDistance(p, a, b)), Infinity);
+  const cap = p => {
+    const distance = clearance(p);
+    if (tip - p.z * tan <= distance + 0.0002) return p;
+    return { ...p, z: Math.max(p.z, -Math.max(0, (distance - tip) / tan)) };
+  };
+  const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+  function safe(a, b) {
+    if (a.z === 0 && b.z === 0) return true;
+    for (const [u, v] of edges) {
+      const gap = t => { const p = lerp(a, b, t); return edgeDistance(p, u, v) - tip + p.z * tan; };
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 48; i++) {
+        const l = (2 * lo + hi) / 3, r = (lo + 2 * hi) / 3;
+        if (gap(l) < gap(r)) hi = r; else lo = l;
+      }
+      // Lipschitz bound on the unsearched interval makes this a whole-segment
+      // check rather than a finite set of samples.
+      const error = (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * (hi - lo) / 2;
+      if (Math.min(gap(0), gap(1), gap((lo + hi) / 2) - error) < -0.0005) return false;
+    }
+    return true;
+  }
+  function append(result, a, b, level = 0) {
+    if (safe(a, b)) { result.push(b); return; }
+    if (level >= 24) fail('program-unsafe', 'Cannot certify V cutter segment clearance');
+    const mid = cap(lerp(a, b, 0.5));
+    append(result, a, mid, level + 1);
+    append(result, mid, b, level + 1);
+  }
+  return lines.map(line => {
+    const result = [cap(line[0])];
+    for (let i = 1; i < line.length; i++) append(result, result.at(-1), cap(line[i]));
+    return result;
+  });
+}
+
 function vCarveJob(outlines, options) {
   const { angleDeg, bitDiameterMm, tipDiameterMm = 0, cutLengthMm,
     depthLimitMm, stockThicknessMm, minFloorMm, passDepthMm, flatToolDiameterMm } = options;
@@ -155,18 +202,38 @@ function vCarveJob(outlines, options) {
   }
   const tan = Math.tan(angleDeg * Math.PI / 360);
   const reach = Math.min(cutLengthMm, (bitDiameterMm - tipDiameterMm) / (2 * tan));
-  const limits = [[depthLimitMm ?? Infinity, 'look'], [stockThicknessMm - minFloorMm, 'stock'], [reach, 'bit']];
+  // Normalise decimal arithmetic noise before comparing, without rounding reach to the writer grid.
+  const decimal = n => Number(n.toPrecision(15));
+  const limits = [[depthLimitMm === undefined ? Infinity : decimal(depthLimitMm), 'look'], [decimal(stockThicknessMm - minFloorMm), 'stock'], [decimal(reach), 'bit']];
   const [limitMm, limitedBy] = limits.reduce((a, b) => b[0] < a[0] ? b : a);
   if (limitMm < 0.0001) fail('field-invalid', 'V-carve limit is below writer depth resolution');
   const points = outlines.flatMap(path => path.points);
   if (!points.length || points.some(p => p.length !== 2 || p.some(n => !Number.isFinite(n) || Math.abs(n) * units > 1e9))) {
     fail('field-invalid', 'V-carve outlines exceed the bundled coordinate range');
   }
-  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
-  const maxDepth = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / tan + 1;
+  const bounds = points.reduce((b, [x, y]) => [Math.min(b[0], x), Math.max(b[1], x), Math.min(b[2], y), Math.max(b[3], y)], [Infinity, -Infinity, Infinity, -Infinity]);
+  const maxDepth = Math.hypot(bounds[1] - bounds[0], bounds[3] - bounds[2]) / tan + 1;
   if (maxDepth * units > 2e9) fail('field-invalid', 'V-carve angle and size exceed the bundled depth range');
   const raw = bundledVCarve(outlines.map(p => p.points), angleDeg, maxDepth);
   if (raw.flat().some(p => ![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0)) fail('program-unsafe', 'Invalid bundle XYZ');
+  // Inspect the medial graph before tip clamping: a positive local ridge
+  // maximum below the tip radius is a vanished stroke, even within a letter.
+  const neighbours = new Map();
+  const key = p => `${p.x.toFixed(5)},${p.y.toFixed(5)}`;
+  for (const line of raw) for (let i = 0; i < line.length; i++) {
+    const p = line[i], k = key(p);
+    const node = neighbours.get(k) ?? { p, adjacent: [] };
+    if (i) node.adjacent.push(line[i - 1]);
+    if (i + 1 < line.length) node.adjacent.push(line[i + 1]);
+    neighbours.set(k, node);
+  }
+  for (const { p, adjacent } of neighbours.values()) {
+    const radius = -p.z * tan;
+    if (radius > 0.0001 && radius < tipDiameterMm / 2 - 0.0001 &&
+        adjacent.every(q => q.z >= p.z - 0.00001)) {
+      fail('stroke-narrower-than-tip', 'A medial stroke vanishes under the V tip');
+    }
+  }
   const tipRaise = tipDiameterMm / (2 * tan);
   const corrected = raw.map(line => splitAtZ(line, -tipRaise)
     .map(p => ({ ...p, z: Math.min(0, p.z + tipRaise) })));
@@ -178,31 +245,33 @@ function vCarveJob(outlines, options) {
       fail('stroke-narrower-than-tip', 'A filled contour produces no cut below stock top');
     }
   }
-  const floor = offset(toGrid(outlines), -(limitMm * tan + tipDiameterMm / 2));
+  const floorDepth = Math.floor(limitMm * 1e4 + 1e-7) / 1e4;
+  const floor = offset(toGrid(outlines), -(floorDepth * tan + tipDiameterMm / 2));
   let flatPocket;
-  if (floor.length) {
-    if (!flatToolDiameterMm) fail('needs-flat-bit', 'A flat tool is required to clear the V-carve floor');
+  if (floor.length && !flatToolDiameterMm) fail('needs-flat-bit', 'A flat tool is required to clear the V-carve floor');
+  if (floor.length && !floorCovered(floor, [], 0, floor, tipDiameterMm / 2)) {
     const centres = offset(floor, -flatToolDiameterMm / 2);
-    const idealSweep = offset(centres, flatToolDiameterMm / 2);
-    if (tipDiameterMm > 0) idealSweep.push(...offset(floor, tipDiameterMm / 2, Clipper.EndType.etClosedLine));
-    if (difference(offset(floor, -0.01), idealSweep).length) fail('floor-not-cleared', 'Flat tool and V tip cannot reach the whole floor');
-    flatPocket = { geometry: fromGrid(floor), depthMm: Math.floor(limitMm * 1e4) / 1e4, diameterMm: flatToolDiameterMm };
+    const idealSweep = offset(centres, flatToolDiameterMm / 2 + 0.01);
+    for (const path of offset(floor, tipDiameterMm / 2 + 0.01, Clipper.EndType.etClosedLine)) idealSweep.push(path);
+    if (difference(floor, idealSweep).length) fail('floor-not-cleared', 'Flat tool and V tip cannot reach the whole floor');
+    flatPocket = { geometry: fromGrid(floor), depthMm: floorDepth, diameterMm: flatToolDiameterMm };
   }
   // Split at each crossing before clamping so sloping edges keep their XY.
-  const clipped = corrected.map(line => splitAtZ(line, -limitMm)
-    .map(p => ({ ...p, z: Math.max(p.z, -limitMm) })));
+  const clipped = corrected.map(line => splitAtZ(line, -floorDepth)
+    .map(p => ({ ...p, z: Math.max(p.z, -floorDepth) })));
   for (const path of fromGrid(floor)) {
-    const line = path.points.map(([x, y]) => ({ x, y, z: -limitMm }));
+    const line = path.points.map(([x, y]) => ({ x, y, z: -floorDepth }));
     clipped.push([...line, { ...line[0] }]);
   }
-  const deepest = -Math.min(...clipped.flat().map(p => p.z));
+  const cleared = clearSegments(clipped, outlines, tan, tipDiameterMm / 2);
+  const deepest = cleared.reduce((d, line) => line.reduce((m, p) => Math.max(m, -p.z), d), 0);
   const step = Math.floor(passDepthMm * 1e4) / 1e4;
   const passes = Math.ceil(deepest / step);
   if (passes > 10000) fail('field-invalid', 'Too many V-carve passes');
   const vPaths = [];
   for (let pass = 1; pass <= passes; pass++) {
     const depth = Math.min(pass * step, deepest);
-    for (const line of clipped) vPaths.push(line.map(p => ({ ...p,
+    for (const line of cleared) vPaths.push(line.map(p => ({ ...p,
       z: -Math.floor(Math.min(-p.z, depth) * 1e4 + 1e-7) / 1e4 })));
   }
   return { vPaths, ...(flatPocket ? { flatPocket } : {}), limitMm, limitedBy };

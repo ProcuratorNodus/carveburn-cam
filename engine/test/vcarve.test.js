@@ -341,3 +341,109 @@ test('Task 11 bar floor: round flat cutter and sharp V contour leave floor mater
     flatSweepGapMm: clearance, bestPossibleFlatGapMm: bestPossibleFlatGap,
     vContourDistanceMm: contourDistance, vCentrelineDistanceMm: vDistance }));
 });
+
+const reviewOutline = points => ({ closed: true, points: points.map(p => p.map(n => +n.toFixed(4))) });
+const reviewA = [reviewOutline([[-9,0],[-2,0],[-2,.4],[-4,.4],[-3,4],[3,4],[4,.4],[2,.4],[2,0],[9,0],[9,.4],[7,.4],[2,18],[-2,18],[-7,.4],[-9,.4]]),
+  reviewOutline([[0,14],[2,7],[-2,7]])];
+function programSegments(text) {
+  let p = [0,0,0], mode;
+  const segments = [];
+  for (const line of text.split('\n')) {
+    const next = [...p]; let moved = false;
+    for (const [,word,value] of line.split(';')[0].matchAll(/([GXYZ])\s*(-?[.\d]+)/g)) {
+      if (word === 'G' && [0,1].includes(+value)) mode = +value;
+      if ('XYZ'.includes(word)) { next['XYZ'.indexOf(word)] = +value; moved = true; }
+    }
+    if (moved && mode === 1) segments.push([p,next]);
+    p = next;
+  }
+  return segments;
+}
+async function reviewJob(t, change) {
+  const job = await runV(t, (doc, tools) => {
+    doc.layers = [doc.layers[0]]; doc.layers[0].id = 'Ava';
+    // Distinct material objects allow independently testing both tools' recipes.
+    tools[1].materials = structuredClone(tools[1].materials);
+    change(doc, tools);
+  });
+  job.programs = job.result.files.map(f => programSegments(fs.readFileSync(path.join(job.dir,f.name),'utf8')));
+  return job;
+}
+test('R1 notch cutter clears the outline throughout written segments', async t => {
+  const geometry = [reviewOutline([[-30,-27],[30,-27],[30,-1.5],[.15,0],[30,1.5],[30,27],[-30,27],[-30,1.5],[-.15,0],[-30,-1.5]])];
+  const {result,programs} = await reviewJob(t, (d,tools) => {
+    d.layers[0].geometry = geometry; delete d.layers[0].depthLimitMm;
+    d.layers[0].tool.angleDeg = tools[0].angleDeg = 90; tools[0].diameterMm = 38.1;
+  });
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  let max = -Infinity;
+  for (const [a,b] of programs[0]) for (let i=0;i<=20;i++) {
+    const p = {x:a[0]+(b[0]-a[0])*i/20,y:a[1]+(b[1]-a[1])*i/20,z:a[2]+(b[2]-a[2])*i/20};
+    if (p.z >= 0) continue;
+    const edges = geometry[0].points;
+    const clearance = Math.min(...edges.map(([x,y],j) => distanceToSegment(p,{x,y},{x:edges[(j+1)%edges.length][0],y:edges[(j+1)%edges.length][1]})));
+    max = Math.max(max,-p.z-clearance);
+  }
+  assert.ok(max<=.01,`radial gouge ${max}`);
+});
+test('R3 attached serif narrower than tip refuses the whole letter', async t => {
+  const {result,dir} = await reviewJob(t,(d,tools) => { d.layers[0].geometry=reviewA; delete d.layers[0].depthLimitMm; tools[0].tipDiameterMm=.6; });
+  assert.equal(result.ok,false);
+  assert.ok(result.checks.some(c=>c.code==='stroke-narrower-than-tip'));
+  assert.deepEqual(fs.readdirSync(dir),['result.json']);
+});
+test('R4 every written V and flat pass respects 0.40006 mm stepdown', async t => {
+  for (const narrow of [true,false]) {
+    const {result,programs} = await reviewJob(t,(d,tools)=>{
+      if(narrow)d.layers[0].geometry=stroke;
+      for(const tool of tools)tool.materials.maple.stepdownMm=.40006;
+    });
+    assert.equal(result.ok,true,JSON.stringify(result.checks));
+    for(const segments of programs){
+      const seen=new Map();
+      for(const [,b] of segments){
+        if(b[2]>=0)continue;
+        const key=b.slice(0,2).join(',');
+        assert.ok((seen.get(key)??0)-b[2]<=.40006+1e-9,`step at ${b}`);
+        seen.set(key,Math.min(seen.get(key)??0,b[2]));
+      }
+    }
+  }
+});
+test('R5 decimal tie selects look without warning and writes a shared floor',async t=>{
+  const {result,programs}=await reviewJob(t,d=>{d.blank.thicknessMm=4.6;d.limits.minFloorMm=1.6;});
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  assert.equal(result.layers[0].limitedBy,'look');
+  assert.ok(!result.checks.some(c=>c.code==='depth-limited'));
+  assert.deepEqual(programs.map(s=>s.reduce((z,[,b])=>Math.min(z,b[2]),0)),[-3,-3]);
+});
+test('R6 rounded bar with 500 passes publishes',async t=>{
+  const {result}=await reviewJob(t,(d,tools)=>{tools[0].materials.maple.stepdownMm=.006;});
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  assert.equal(result.files.length,2);
+});
+test('R7 tip-only floor publishes without an empty flat file',async t=>{
+  const {result}=await reviewJob(t,(d,tools)=>{
+    d.layers[0].geometry=stroke; d.layers[0].depthLimitMm=.5;
+    d.layers[0].tool.angleDeg=tools[0].angleDeg=90;tools[0].tipDiameterMm=.8;
+  });
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  assert.deepEqual(result.files.map(f=>f.tool.kind),['v']);
+});
+test('R2 rim residue below 0.01 mm publishes; larger corner residue refuses',async t=>{
+  const {result}=await reviewJob(t,d=>{
+    d.geometryToleranceMm=.0001;
+    d.layers[0].geometry=[reviewOutline(Array.from({length:48},(_,i)=>[12*Math.cos(i*2*Math.PI/48),12*Math.sin(i*2*Math.PI/48)]))];
+  });
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  // A 12-gon's corner has a larger residue: this interior witness is
+  // >0.01 from even the ideal flat sweep, the contour and the radial V line.
+  const halfExterior = Math.PI / 12, radius = 6.35 / 2;
+  assert.ok(Math.hypot(radius / Math.cos(halfExterior) - .05, .04) - radius > .01);
+  assert.ok(.05 * Math.cos(halfExterior) - .04 * Math.sin(halfExterior) > .01);
+  const {result:bad}=await reviewJob(t,d=>{
+    d.geometryToleranceMm=.0001;
+    d.layers[0].geometry=[reviewOutline(Array.from({length:12},(_,i)=>[12*Math.cos(i*2*Math.PI/12),12*Math.sin(i*2*Math.PI/12)]))];
+  });
+  assert.equal(bad.ok,false);assert.ok(bad.checks.some(c=>c.code==='floor-not-cleared'));
+});

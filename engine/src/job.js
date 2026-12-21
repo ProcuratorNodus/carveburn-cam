@@ -507,7 +507,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       if (layer.operation === 'v-carve') {
         try {
           const material = tool.materials[doc.blank.material];
-          const recipe = { ...material, stepdownMm: round4(material.stepdownMm) };
+          const recipe = { ...material, stepdownMm: Math.floor(material.stepdownMm * 1e4 + 1e-7) / 1e4 };
           const floorTool = layer.floorTool ? matchTool(layer.floorTool, tools, doc.blank.material) : undefined;
           if (layer.floorTool && !floorTool) {
             report(result, 'no-matching-tool', 'No flat floor tool meets the requirement', layer.id);
@@ -515,7 +515,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           }
           for (const candidate of [tool, floorTool].filter(Boolean)) {
             const r = candidate.materials[doc.blank.material];
-            if (![candidate.diameterMm, candidate.cutLengthMm, r.feed, r.plunge, round4(r.stepdownMm)].every(n => Number.isFinite(n) && n > 0) ||
+            if (![candidate.diameterMm, candidate.cutLengthMm, r.feed, r.plunge, Math.floor(r.stepdownMm * 1e4 + 1e-7) / 1e4].every(n => Number.isFinite(n) && n > 0) ||
                 !candidate.id || /[\\/\r\n\0]/.test(candidate.id) || tools.filter(t => t.id === candidate.id).length !== 1) {
               throw Object.assign(new Error('Invalid V-carve tool or recipe'), { code: 'field-invalid' });
             }
@@ -529,7 +529,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           const summary = result.layers.find(l => l.id === layer.id);
           Object.assign(summary, { limitMm: carved.limitMm, limitedBy: carved.limitedBy });
           if (carved.limitedBy !== 'look') report(result, 'depth-limited', 'V-carve depth is limited by ' + carved.limitedBy, layer.id, 'warning');
-          const depth = -Math.min(...carved.vPaths.flat().map(p => p.z));
+          const depth = carved.vPaths.reduce((d, line) => line.reduce((m, p) => Math.max(m, -p.z), d), 0);
           jobs.set(layer.id, { layer, tool, recipe, depth, vPaths: carved.vPaths, parentId: layer.id, role: 'v' });
           if (carved.flatPocket) {
             const floor = carved.flatPocket;
@@ -538,7 +538,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             while (doc.layers.some(l => l.id === floorId) || jobs.has(floorId)) floorId = 'floor:' + floorId;
             const floorLayer = { id: floorId, operation: 'pocket', geometry: floor.geometry };
             const r = floorTool.materials[doc.blank.material];
-            jobs.set(floorLayer.id, { layer: floorLayer, tool: floorTool, recipe: { ...r, stepdownMm: round4(r.stepdownMm) },
+            jobs.set(floorLayer.id, { layer: floorLayer, tool: floorTool, recipe: { ...r, stepdownMm: Math.floor(r.stepdownMm * 1e4 + 1e-7) / 1e4 },
               depth: floor.depthMm, flatPocket: floor, tipDiameterMm: tool.tipDiameterMm ?? 0, parentId: layer.id, role: 'floor' });
           }
         } catch (error) {

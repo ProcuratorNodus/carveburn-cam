@@ -217,7 +217,7 @@ with `missing production V-carve adapter`; job tests failed with
 `operation-not-supported`. Final-program wedge tests check interpolated
 cut segments as well as the completed program's checker result.
 
-TRACED `engine/src/vcarve.js:146` (`vCarveJob`): select look, stock, then bit
+TRACED `engine/src/vcarve.js` (`vCarveJob`): select look, stock, then bit
 reach, retaining look then stock on ties. `cutLengthMm` is an explicit
 option because the reach calculation requires the matched tool's cutting
 length (omitted from the plan's shorthand option list). Tip correction
@@ -256,3 +256,38 @@ MEASURED Node 24 emits the bundle's legacy `Invalid asm.js: Invalid member
 of stdlib` warning while successfully executing its JavaScript fallback.
 No runtime service or machine contact is involved. Physical scrap cutting
 and the coaster template change remain Joel's step 5.
+
+
+### V-carve review fixes: one tolerance rule
+
+V-carve uses **0.01 mm everywhere**: the cutter may cross the outline by
+at most 0.01 mm anywhere along a written segment, and floor residue up to
+0.01 mm counts as cleared. This is independent of curve-flattening tolerance.
+Coverage checks expand the actual sweeps by 0.01 mm and test the entire
+floor, including its boundary. The 48-sided rim witness (0.0038 mm residue)
+publishes; a new 12-sided rim witness (over 0.06 mm beyond the ideal flat
+sweep), and the square-floor witness (over 1 mm residue), still refuse.
+
+TRACED `engine/src/vcarve.js`: certify segment clearance against every
+outline edge using convex distance minus the linearly varying cone radius.
+A Lipschitz bound covers the remaining numerical search interval. Subdivide
+and raise intermediate depths where needed; refuse if certification cannot
+converge. The internal 0.0005 mm bound reserves room for writer XY rounding.
+Certifying the deepest pass also covers shallower passes. Sub-tip local
+maxima in the medial graph refuse attached vanished strokes, including the
+serif A, before tip correction can hide them.
+
+Decimal limits are normalised to 15 significant digits before comparison,
+retaining look then stock on ties. One depth rounded toward zero on the
+0.0001 mm writer grid drives both tools and the floor contour. Both recipes'
+stepdowns are quantized toward zero before path generation. Reductions
+compute depth/bounds without spreading input-sized arrays into calls.
+A floor wholly within the V contour tip sweep needs no flat program; a
+supplied floor tool remains required by the document contract when a floor
+exists. Final-program regressions cover both tools at 0.40006 mm stepdown,
+the 4.6/1.6/3 decimal tie, and the rounded bar with 500 passes.
+
+MEASURED historical review-fix RED at `ee3e408`: R1, R3, R4, R5, R6 and R7
+all fail before production changes. R2 already publishes under the accepted
+tolerance rule. R8's original green ABI feasibility probes were accepted by
+the driver; production adapter and wiring RED evidence remains unchanged.
