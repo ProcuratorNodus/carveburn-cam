@@ -2,7 +2,7 @@
 // based on OpenBuilds CAM
 
 const fs = require('node:fs');
-const { isFormTool, validateCutter, validateCutterRecipe } = require('./cutters');
+const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe } = require('./cutters');
 
 function readJson(path) {
   return JSON.parse(fs.readFileSync(path, 'utf8'));
@@ -147,6 +147,7 @@ function loadTools(path, { allowIncomplete = false } = {}) {
       }
       continue;
     }
+    if (tool.model !== undefined) validateToolModel(tool, `${field}.model`);
     requireFinite(tool.diameterMm, `${field}.diameterMm`);
     requireFinite(tool.cutLengthMm, `${field}.cutLengthMm`);
     if (tool.angleDeg !== undefined) requireFinite(tool.angleDeg, `${field}.angleDeg`);
