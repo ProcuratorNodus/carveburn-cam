@@ -18,7 +18,8 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const round4 = value => Math.round(value * 1e4) / 1e4;
 const hasErrors = result => result.checks.some(check => check.severity === 'error');
 const vCarveErrors = new Set(['field-invalid', 'program-unsafe', 'needs-flat-bit',
-  'floor-not-cleared', 'stroke-narrower-than-tip', 'depth-beyond-tool-reach']);
+  'floor-not-cleared', 'stroke-narrower-than-tip', 'depth-beyond-tool-reach', 'depth-beyond-stock',
+  'start-depth-outside-pocket', 'start-depth-mismatch', 'start-depth-order']);
 const generationErrorCode = error => vCarveErrors.has(error.code) ? error.code : 'program-unsafe';
 
 function report(result, code, message, layer, severity = 'error', at) {
@@ -250,6 +251,44 @@ function clipRegions(subject, clip, type, output = new Clipper.Paths()) {
   clipper.AddPaths(clip, Clipper.PolyType.ptClip, true);
   clipper.Execute(type, output, Clipper.PolyFillType.pftNonZero, Clipper.PolyFillType.pftNonZero);
   return output;
+}
+
+// Filled-region booleans include holes and whole edges, not just vertices.
+function regionGrid(geometry) {
+  return geometry.map(path => path.points.map(([x, y]) => gridPoint({ x, y })));
+}
+
+function startPocket(doc, layer) {
+  if (!(layer.startDepthMm > 0)) return [];
+  const region = regionGrid(layer.geometry);
+  const containing = doc.layers.filter(pocket => pocket.operation === 'pocket' && pocket.tool.kind === 'flat' &&
+    clipRegions(region, regionGrid(pocket.geometry), Clipper.ClipType.ctDifference).length === 0);
+  const matched = containing.filter(pocket =>
+    Number(Math.abs(pocket.depthMm - layer.startDepthMm).toPrecision(15)) <= doc.geometryToleranceMm);
+  const earlier = matched.filter(pocket => doc.layers.indexOf(pocket) < doc.layers.indexOf(layer));
+  if (earlier.length) return earlier.map(pocket => pocket.id);
+  const code = matched.length ? 'start-depth-order' : containing.length ? 'start-depth-mismatch' : 'start-depth-outside-pocket';
+  const message = matched.length ? 'The supporting pocket must precede the V-carve layer' : containing.length ?
+    'Start depth must equal the supporting pocket depth within geometryToleranceMm' :
+    'The entire V-carve region must lie in one flat pocket floor';
+  throw Object.assign(new Error(message), { code });
+}
+
+function pocketSweep(group, depth, radius) {
+  const runs = [];
+  group.updateMatrixWorld(true);
+  for (const line of cuttingLines(group)) {
+    let run = [];
+    const flush = () => { if (run.length >= 2) runs.push(run); run = []; };
+    for (const vertex of line.geometry.vertices) {
+      const p = line.localToWorld(vertex.clone());
+      if (Math.abs(p.z + depth) < 0.00001) run.push(gridPoint(p));
+      else flush();
+    }
+    flush();
+  }
+  // Same 0.01 mm lateral tolerance used by V floor coverage.
+  return offsetPaths(runs, (radius + 0.01) * clipScale, Clipper.EndType.etOpenRound);
 }
 
 function deepCenterRuns(lines, tabTop) {
@@ -512,6 +551,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
       if (layer.operation === 'v-carve') {
         try {
+          const supportingPocketIds = startPocket(doc, layer);
+          // Round toward the floor: no written V point may be above the requested start.
+          const startDepth = Math.ceil((layer.startDepthMm ?? 0) * 1e4) / 1e4;
           const material = tool.materials[doc.blank.material];
           const recipe = { ...material, stepdownMm: Math.floor(material.stepdownMm * 1e4 + 1e-7) / 1e4 };
           const floorTool = layer.floorTool ? matchTool(layer.floorTool, tools, doc.blank.material) : undefined;
@@ -536,16 +578,21 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           Object.assign(summary, { limitMm: carved.limitMm, limitedBy: carved.limitedBy });
           if (carved.limitedBy !== 'look') report(result, 'depth-limited', 'V-carve depth is limited by ' + carved.limitedBy, layer.id, 'warning');
           const depth = carved.vPaths.reduce((d, line) => line.reduce((m, p) => Math.max(m, -p.z), d), 0);
-          jobs.set(layer.id, { layer, tool, recipe, depth, vPaths: carved.vPaths, parentId: layer.id, role: 'v' });
+          const totalDepth = round4(startDepth + Math.max(depth, carved.flatPocket?.depthMm ?? 0));
+          if (startDepth > 0 && Number((totalDepth + (doc.limits?.minFloorMm ?? 3)).toPrecision(15)) > doc.blank.thicknessMm) {
+            throw Object.assign(new Error('Start depth plus V-carve and flat floor depth exceeds stock thickness minus minimum floor'), { code: 'depth-beyond-stock' });
+          }
+          jobs.set(layer.id, { layer, tool, recipe, depth: round4(startDepth + depth), startDepth, supportingPocketIds,
+            vPaths: carved.vPaths, parentId: layer.id, role: 'v' });
           if (carved.flatPocket) {
             const floor = carved.flatPocket;
-            if (floor.depthMm > floorTool.cutLengthMm) throw Object.assign(new Error('Floor exceeds flat tool cutting length'), { code: 'depth-beyond-tool-reach' });
+            if (round4(startDepth + floor.depthMm) > floorTool.cutLengthMm) throw Object.assign(new Error('Floor exceeds flat tool cutting length'), { code: 'depth-beyond-tool-reach' });
             let floorId = 'floor:' + layer.id;
             while (doc.layers.some(l => l.id === floorId) || jobs.has(floorId)) floorId = 'floor:' + floorId;
             const floorLayer = { id: floorId, operation: 'pocket', geometry: floor.geometry };
             const r = floorTool.materials[doc.blank.material];
             jobs.set(floorLayer.id, { layer: floorLayer, tool: floorTool, recipe: { ...r, stepdownMm: Math.floor(r.stepdownMm * 1e4 + 1e-7) / 1e4 },
-              depth: floor.depthMm, flatPocket: floor, tipDiameterMm: tool.tipDiameterMm ?? 0, parentId: layer.id, role: 'floor' });
+              depth: round4(startDepth + floor.depthMm), startDepth, supportingPocketIds, flatPocket: floor, tipDiameterMm: tool.tipDiameterMm ?? 0, parentId: layer.id, role: 'floor' });
           }
         } catch (error) {
           report(result, generationErrorCode(error), error.message, layer.id);
@@ -570,6 +617,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     }
     if (!hasErrors(result) && jobs.size) {
       const legacy = loadLegacy();
+      const clearedPockets = new Map();
+      const supportingPockets = new Set([...jobs.values()].flatMap(job => job.supportingPocketIds ?? []));
       const post = { rapidSpeed, hasSpindle: true, startGcode: profile.post.startGcode, endGcode: profile.post.endGcode };
       for (const file of schedule([...jobs.values()].map(({ layer, tool }) => ({ ...layer, toolId: tool.id })))) {
         const parts = [];
@@ -578,21 +627,34 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         const fileHasErrors = () => result.checks.slice(firstCheck).some(check => check.severity === 'error');
         let minZ = 0;
         for (const id of file.layerIds) {
-          const { layer, tool, recipe, depth, vPaths, flatPocket, tipDiameterMm, parentId } = jobs.get(id);
+          const { layer, tool, recipe, depth, vPaths, flatPocket, tipDiameterMm, parentId, startDepth = 0, supportingPocketIds } = jobs.get(id);
           minZ = Math.min(minZ, -depth);
           const index = doc.layers.findIndex(l => l.id === (parentId ?? id));
           try {
+            if (supportingPocketIds?.length) {
+              const region = regionGrid(jobs.get(parentId).layer.geometry);
+              const covered = supportingPocketIds.some(pocketId => {
+                const sweep = clearedPockets.get(pocketId);
+                return sweep && clipRegions(region, sweep, Clipper.ClipType.ctDifference).length === 0;
+              });
+              if (!covered) {
+                report(result, 'start-depth-outside-pocket', 'V-carve region leaves the actual cleared flat pocket floor', parentId);
+                continue;
+              }
+            }
+            // Generate floor clearing relative to its own surface, then translate.
+            const relativeDepth = flatPocket ? flatPocket.depthMm : depth;
             const tabTop = layer.tabs ? tabTopFor(layer, doc.blank.thicknessMm) : 0;
             if (!validateTabs(result, layer, doc.blank.thicknessMm, depth, tabTop)) continue;
             const paths = layer.operation === 'drill' ? layer.geometry.map(drillSquare) : layer.geometry;
-            const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, depth, tabTop), legacy.THREE);
+            const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, relativeDepth, tabTop), legacy.THREE);
             let output;
             if (vPaths) {
               const group = new legacy.THREE.Group();
               group.userData.toolDia = tool.diameterMm;
               for (const points of vPaths) {
                 const geometry = new legacy.THREE.Geometry();
-                geometry.vertices = points.map(p => new legacy.THREE.Vector3(p.x, p.y, p.z));
+                geometry.vertices = points.map(p => new legacy.THREE.Vector3(p.x, p.y, round4(p.z - startDepth)));
                 group.add(new legacy.THREE.Line(geometry, new legacy.THREE.LineBasicMaterial()));
               }
               request.userData.inflated = group;
@@ -604,14 +666,14 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
                 if (layer.operation !== 'pocket' || error.message !==
                   'Pocket has a reachable centre region that collapses at the tool radius') throw error;
                 request.userData.inflated = require('./pocket').collapsedPocket(paths,
-                  tool.diameterMm / 2, recipe.stepover, depth, recipe.stepdownMm, legacy.THREE);
+                  tool.diameterMm / 2, recipe.stepover, relativeDepth, recipe.stepdownMm, legacy.THREE);
                 output = request;
               }
               // The worker returns normally when its very first inset vanishes.
               // Use the same reserved erosion as the collapsed-region remedy.
               if (layer.operation === 'pocket' && !cuttingLines(output.userData.inflated).length) {
                 request.userData.inflated = require('./pocket').collapsedPocket(paths,
-                  tool.diameterMm / 2, recipe.stepover, depth, recipe.stepdownMm, legacy.THREE);
+                  tool.diameterMm / 2, recipe.stepover, relativeDepth, recipe.stepdownMm, legacy.THREE);
                 output = request;
               }
             }
@@ -638,6 +700,14 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             if (layer.through && layer.tabs && !holdingTabsRemain(group, layer, tool, depth, tabTop, doc.geometryToleranceMm)) {
               report(result, 'feature-narrower-than-tool', 'Full-depth cutter sweep leaves no adequate holding tab', id);
               continue;
+            }
+            if (supportingPockets.has(id)) {
+              clearedPockets.set(id, pocketSweep(group, depth, tool.diameterMm / 2));
+            }
+            if (flatPocket && startDepth > 0) {
+              for (const line of cuttingLines(group)) {
+                for (const p of line.geometry.vertices) p.z = round4(p.z - startDepth);
+              }
             }
             writtenIds.push(id);
             parts.push(adaptBody(toolpathGcode(output, index, post), recipe,

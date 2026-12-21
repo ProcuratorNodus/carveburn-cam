@@ -378,7 +378,7 @@ function checkLayer(layer, index, ids, withinStock, region, tolerance, addCheck)
     required.side = oneOf('inside', 'outside', 'on');
     optional.tabs = object;
   }
-  if (layer?.operation === 'v-carve') Object.assign(optional, { depthLimitMm: positive, floorTool: object, startDepthMm: value => value === 0 });
+  if (layer?.operation === 'v-carve') Object.assign(optional, { depthLimitMm: positive, floorTool: object, startDepthMm: value => Number.isFinite(value) && value >= 0 });
   if (!fields(layer, label, required, optional, invalid)) return;
   if (ids.has(id)) invalid('Layer id must be unique');
   ids.add(id);

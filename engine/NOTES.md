@@ -368,3 +368,30 @@ checks final emitted coverage/clearance; both layout cases check complete
 segment clearance). Curved Ava with 2 mm still refuses because one contour
 produces no toolpath, now precisely `feature-narrower-than-tool`. No refusal
 of a genuinely missing component is removed. No golden file changes.
+
+### CB-E4: V-carving on a flat pocket floor
+
+A V-carve's optional `startDepthMm` accepts finite nonnegative depths.
+Omitted or zero keeps the surface behavior. A positive start requires one
+flat-tool pocket earlier in document order whose depth matches within
+`geometryToleranceMm`. The entire filled label region, including its edges,
+must fit that pocket and its actual final-depth cutter sweep (the existing
+0.01 mm lateral tolerance); islands and uncleared rounded corners are excluded.
+Refusals are `start-depth-outside-pocket`, `start-depth-mismatch`, and
+`start-depth-order`. Existing stage ordering cuts the supporting pocket,
+then any label flat-floor clearance, then the V passes.
+
+V geometry, flat-floor clearing and V corner cleanup are generated relative
+to the floor and translated by the start depth. Start depth rounds down in Z
+on the writer's 0.0001 mm grid. `depthLimitMm` and result `limitMm` remain
+relative to that floor. Start depth plus the deeper of the V cut and flat
+clearance must leave `minFloorMm`; otherwise `depth-beyond-stock` refuses
+publication. Flat-tool reach includes the start depth. Positive-start jobs
+refuse excessive total depth rather than silently reducing the label depth.
+
+MEASURED regressions: `engine/test/start-depth.test.js` covers the synthetic
+6-inch maple tray with a 6 mm pocket, publication/tool order, every written
+V Z at or below the start, flat and corner cleanup at absolute depth, whole
+region containment, stock floor, tolerance and invalid fields. Surface zero
+and omitted start produce identical programs and toolpaths. Pending the
+driver's verification; bowl bits remain a later unit.

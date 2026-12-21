@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// based on OpenBuilds CAM
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { tmpdir } = require('node:os');
+const { runDesign } = require('../src/job');
+
+const box = (x, y, w, h) => ({ closed: true, points: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] });
+async function run(t, change = () => {}) {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-start-depth-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fixtures = path.join(__dirname, 'fixtures');
+  const doc = JSON.parse(fs.readFileSync(path.join(fixtures, 'accept-0.1.json')));
+  doc.blank = { shape: 'rect', widthMm: 152.4, heightMm: 152.4, thicknessMm: 19.05, material: 'maple', origin: 'center' };
+  // Synthetic label strokes for Ava; no font or machine data.
+  doc.layers = [
+    { id: 'bowl', operation: 'pocket', tool: { kind: 'flat', diameterMm: 6.35 }, depthMm: 6, geometry: [box(-30, -30, 60, 60)] },
+    { id: 'name', operation: 'v-carve', tool: { kind: 'v', angleDeg: 60 }, startDepthMm: 6,
+      geometry: [box(-10, -5, 2, 10), box(-4, -5, 2, 10), box(2, -5, 2, 10)] }
+  ];
+  const materials = { maple: { feed: 900, plunge: 250, stepdownMm: 1, stepover: 0.4 } };
+  const tools = [
+    { id: 'flat-6.35', kind: 'flat', diameterMm: 6.35, cutLengthMm: 25, materials },
+    { id: 'v-60', kind: 'v', diameterMm: 12.7, angleDeg: 60, tipDiameterMm: 0, cutLengthMm: 25, materials }
+  ];
+  change(doc, tools);
+  const designPath = path.join(root, 'design.json'), toolsPath = path.join(root, 'tools.json');
+  fs.writeFileSync(designPath, JSON.stringify(doc));
+  fs.writeFileSync(toolsPath, JSON.stringify(tools));
+  const result = await runDesign({ designPath, toolsPath, profilePath: path.join(fixtures, 'profile-test.json'), outDir: path.join(root, 'out') });
+  const dir = path.join(root, 'out', doc.id.slice(0, 8));
+  return { result, dir, doc };
+}
+function refused(result, code) {
+  assert.equal(result.ok, false);
+  assert.ok(result.checks.some(c => c.code === code && c.layer === 'name'), JSON.stringify(result.checks));
+  assert.deepEqual(result.files, []);
+  assert.deepEqual(result.toolpaths, []);
+}
+
+test('6 inch maple tray publishes a label starting on its 6 mm pocket floor', async t => {
+  const { result, dir } = await run(t);
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  assert.deepEqual(result.files.map(f => f.tool.id), ['flat-6.35', 'v-60']);
+  assert.equal(result.layers[0].uses[0].file, 1);
+  assert.equal(result.layers[1].uses[0].file, 2);
+  assert.ok(fs.existsSync(path.join(dir, '2-v-60.nc')));
+  const text = fs.readFileSync(path.join(dir, '2-v-60.nc'), 'utf8');
+  const zs = [...text.matchAll(/^G1[^;\n]*Z(-?[\d.]+)/gm)].map(m => Number(m[1]));
+  assert.ok(zs.length > 0);
+  assert.ok(zs.every(z => z <= -6));
+  assert.ok(Math.abs(Math.min(...zs) + 7.732) < 0.01);
+});
+
+test('label partly outside pocket is refused', async t => {
+  const { result } = await run(t, d => { d.layers[1].geometry = [box(29, -5, 2, 10)]; });
+  refused(result, 'start-depth-outside-pocket');
+});
+test('start depth must match pocket depth', async t => {
+  const { result } = await run(t, d => { d.layers[1].startDepthMm = 5; });
+  refused(result, 'start-depth-mismatch');
+});
+test('supporting pocket must be earlier in document order', async t => {
+  const { result } = await run(t, d => { d.layers.reverse(); });
+  refused(result, 'start-depth-order');
+});
+test('deep label plus start depth must leave minimum stock floor', async t => {
+  const { result } = await run(t, d => { d.blank.thicknessMm = 10; });
+  refused(result, 'depth-beyond-stock');
+});
+test('deep flat clearance floor plus start depth must leave minimum stock floor', async t => {
+  const { result } = await run(t, d => {
+    d.blank.thicknessMm = 10;
+    Object.assign(d.layers[1], { depthLimitMm: 2, floorTool: { kind: 'flat', diameterMm: 6.35 }, geometry: [box(-10, -10, 20, 20)] });
+  });
+  refused(result, 'depth-beyond-stock');
+});
+test('label over a pocket island is refused even when all vertices surround it', async t => {
+  const { result } = await run(t, d => {
+    d.layers[0].geometry.push({ ...box(-1, -1, 2, 2), points: box(-1, -1, 2, 2).points.reverse() });
+    d.layers[1].geometry = [box(-5, -5, 10, 10)];
+  });
+  refused(result, 'start-depth-outside-pocket');
+});
+test('label in an uncleared rounded pocket corner is refused', async t => {
+  const { result } = await run(t, d => { d.layers[1].geometry = [box(-29.9, -29.9, 0.2, 0.2)]; });
+  refused(result, 'start-depth-outside-pocket');
+});
+test('flat floor and V cleanup passes are offset from the pocket floor', async t => {
+  const { result, dir } = await run(t, d => {
+    Object.assign(d.layers[1], { depthLimitMm: 2, floorTool: { kind: 'flat', diameterMm: 6.35 }, geometry: [box(-10, -10, 20, 20)] });
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  for (const use of result.layers[1].uses) {
+    const text = fs.readFileSync(path.join(dir, result.files[use.file - 1].name), 'utf8');
+    const zs = [...text.matchAll(/^G1[^;\n]*Z(-?[\d.]+)/gm)].map(m => Number(m[1]));
+    // The flat tool shares the earlier pocket file, which also has surface passes.
+    assert.ok(zs.some(z => z === -8));
+    if (use.role === 'v') assert.ok(zs.every(z => z <= -6 && z >= -8));
+  }
+});
+test('zero start depth is byte identical to omitted start depth', async t => {
+  const a = await run(t, d => { d.layers = [d.layers[1]]; delete d.layers[0].startDepthMm; });
+  const b = await run(t, d => { d.layers = [d.layers[1]]; d.layers[0].startDepthMm = 0; });
+  assert.equal(a.result.ok, true, JSON.stringify(a.result.checks));
+  assert.deepEqual(a.result.files, b.result.files);
+  assert.deepEqual(a.result.toolpaths, b.result.toolpaths);
+});
+
+test('start-depth matching uses the document tolerance', async t => {
+  const { result } = await run(t, d => { d.layers[0].depthMm = 6.02; });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+});
+test('non-grid start depths never round a written V point above the requested start', async t => {
+  const { result, dir } = await run(t, d => { d.layers[1].startDepthMm = 6.00001; });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  const text = fs.readFileSync(path.join(dir, '2-v-60.nc'), 'utf8');
+  const zs = [...text.matchAll(/^G1[^;\n]*Z(-?[\d.]+)/gm)].map(m => Number(m[1]));
+  assert.ok(zs.length && zs.every(z => z <= -6.00001));
+});
+test('floor tool reach includes start depth', async t => {
+  const { result } = await run(t, (d, tools) => {
+    Object.assign(d.layers[1], { depthLimitMm: 2, floorTool: { kind: 'flat', diameterMm: 6.35 }, geometry: [box(-10, -10, 20, 20)] });
+    tools[0].cutLengthMm = 7;
+  });
+  refused(result, 'depth-beyond-tool-reach');
+});
+test('whole label edges must stay in a concave pocket even when vertices are inside', async t => {
+  const { result } = await run(t, d => {
+    d.layers[0].geometry = [{ closed: true, points: [[-30, -30], [30, -30], [30, 30], [10, 30], [10, 0], [-10, 0], [-10, 30], [-30, 30]] }];
+    d.layers[1].geometry = [box(-20, 10, 40, 2)];
+  });
+  refused(result, 'start-depth-outside-pocket');
+});
+test('a distinct floor tool is scheduled after the supporting pocket tool and before V', async t => {
+  const { result } = await run(t, (d, tools) => {
+    tools.push({ ...tools[0], id: 'flat-3.175', diameterMm: 3.175 });
+    Object.assign(d.layers[1], { depthLimitMm: 2, floorTool: { kind: 'flat', diameterMm: 3.175 }, geometry: [box(-10, -10, 20, 20)] });
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  assert.deepEqual(result.files.map(f => f.tool.id), ['flat-6.35', 'flat-3.175', 'v-60']);
+});
+test('negative and nonnumeric start depths are refused as invalid fields', async t => {
+  for (const value of [-1, '6', null]) {
+    const { result } = await run(t, d => { d.layers[1].startDepthMm = value; });
+    refused(result, 'field-invalid');
+  }
+});
+
+test('any matching earlier pocket may supply the complete cleared floor', async t => {
+  const { result } = await run(t, (d, tools) => {
+    d.layers[0].geometry = [box(-5, -5, 10, 10)];
+    const smallPocket = { ...d.layers[0], id: 'fine-pocket', tool: { kind: 'flat', diameterMm: 0.5 } };
+    d.layers.splice(1, 0, smallPocket);
+    d.layers[2].geometry = [box(-4.9, -4.9, 0.2, 0.2)];
+    tools.push({ ...tools[0], id: 'flat-0.5', diameterMm: 0.5 });
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+});
