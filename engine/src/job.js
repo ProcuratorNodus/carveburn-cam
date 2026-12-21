@@ -293,8 +293,8 @@ function emittedCuts(body) {
 // segment in Z first: a deep cut elsewhere cannot widen a shallow crossing.
 // Variable-radius pieces reserve at most 0.001 mm radial excess plus the
 // Clipper grid reserve. Constant-depth runs retain their exact tool radius.
-function cutSweep(job, plane, { strict = true, reserve = 2 } = {}) {
-  const cacheKey = `${plane}:${strict}:${reserve}`;
+function cutSweep(job, plane, { strict = true, reserve = 2, inner = false } = {}) {
+  const cacheKey = `${plane}:${strict}:${reserve}:${inner}`;
   job.sweeps ??= new Map();
   if (job.sweeps.has(cacheKey)) return job.sweeps.get(cacheKey);
   const radii = new Map(), tapered = [];
@@ -313,6 +313,8 @@ function cutSweep(job, plane, { strict = true, reserve = 2 } = {}) {
   const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
   function add(a, b, level = 0) {
     const ra = radius(-a[2]), rb = radius(-b[2]);
+    // Inner sweeps use inscribed endpoint discs. Their convex hull is
+    // contained in the linear cone sweep (and concave bowl sections).
     if ((a[0] !== b[0] || a[1] !== b[1]) && Math.abs(ra - rb) > 0.001) {
       const mid = mix(a, b, 0.5), rm = radius(-mid[2]);
       // Curved tool sections are concave. Reserve the chord error by
@@ -321,11 +323,13 @@ function cutSweep(job, plane, { strict = true, reserve = 2 } = {}) {
         add(a, mid, level + 1); add(mid, b, level + 1); return;
       }
       // The convex hull of endpoint discs is the exact linear-radius sweep.
-      // Circumscribed circles and a grid reserve bound chord/rounding error.
+      // Collision bounds circumscribe; eligibility bounds inscribe and reserve
+      // four grid units for coordinate/boolean rounding.
       const n = Math.max(16, Math.ceil(Math.PI / Math.acos(1 - 0.0001 / Math.max(ra, rb))));
       const pts = [];
       for (const [p, radius] of [[a, ra], [b, rb]]) {
-        const r = (radius + 0.0002) / Math.cos(Math.PI / n);
+        if (inner && radius <= 0.0004) continue;
+        const r = inner ? Math.max(0, radius - 0.0004) : (radius + 0.0002) / Math.cos(Math.PI / n);
         for (let i = 0; i < n; i++) {
           const theta = 2 * Math.PI * i / n;
           pts.push(gridPoint({ x: p[0] + r * Math.cos(theta), y: p[1] + r * Math.sin(theta) }));
@@ -344,7 +348,8 @@ function cutSweep(job, plane, { strict = true, reserve = 2 } = {}) {
       tapered.push([...hull(pts), ...hull([...pts].reverse())]);
       return;
     }
-    const r = Math.ceil(Math.max(ra, rb) * clipScale) + reserve;
+    const innerRadius = a[0] === b[0] && a[1] === b[1] ? Math.max(ra, rb) : Math.min(ra, rb);
+    const r = inner ? Math.floor(innerRadius * clipScale) - 4 : Math.ceil(Math.max(ra, rb) * clipScale) + reserve;
     if (r <= 0) return;
     const points = [a, b].map(([x, y]) => gridPoint({ x, y }));
     // Clipper drops zero-length open paths; represent a stationary plunge
@@ -373,6 +378,31 @@ function cutSweep(job, plane, { strict = true, reserve = 2 } = {}) {
   const sweep = clipRegions(regions, [], Clipper.ClipType.ctUnion);
   job.sweeps.set(cacheKey, sweep);
   return sweep;
+}
+
+// Each selected outer owns only its immediate holes; nested islands are
+// independent carve components. Other layers cannot supply this fill's depth.
+function checkFillDepths(doc, profile, jobs, result) {
+  for (const fill of doc.fills ?? []) {
+    if (fill.kind === 'none') continue;
+    const layer = doc.layers.find(l => l.id === fill.layerId);
+    const outer = layer.geometry[fill.outerPathIndex];
+    const holes = layer.geometry.filter(p => area(p.points) < 0 &&
+      contains(outer.points, { x: p.points[0][0], y: p.points[0][1] }) &&
+      !layer.geometry.some(q => q !== outer && area(q.points) > 0 &&
+        Math.abs(area(q.points)) < Math.abs(area(outer.points)) &&
+        contains(q.points, { x: p.points[0][0], y: p.points[0][1] })));
+    const minimum = Math.max(fill.minCarveDepthMm, profile.fillPolicy[fill.kind + 'MinDepthMm']);
+    const plane = (layer.startDepthMm ?? 0) + minimum;
+    const sweeps = [...jobs.values()].filter(j => j.layer.id === layer.id || j.parentId === layer.id)
+      .flatMap(j => cutSweep(j, plane, { strict: false, inner: true }));
+    const removed = clipRegions(sweeps, [], Clipper.ClipType.ctUnion);
+    const qualified = clipRegions(removed, regionGrid([outer, ...holes]), Clipper.ClipType.ctIntersection);
+    const eroded = offsetPaths(qualified, -Math.ceil(doc.geometryToleranceMm * clipScale), Clipper.EndType.etClosedPolygon);
+    if (!eroded.some(p => Math.abs(Clipper.Clipper.Area(p)) > 0)) {
+      report(result, 'fill-depth-insufficient', `Fill ${fill.id} component ${fill.outerPathIndex} has no tolerance-eroded recess at least ${minimum} mm below its starting surface`, layer.id, 'error', outer.points[0]);
+    }
+  }
 }
 
 // Euclidean boundary distance over complete polygon edges, including holes.
@@ -837,7 +867,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       if (!fixture) report(result, 'holding-unverified', 'Required fixture has no verified profile record');
       else result.holding = { mode: 'precut-jig', fixtureRecordId: fixture.id, verified: true };
     } else if (doc.holding) report(result, 'operation-not-supported', 'Not implemented: channel-skin holding');
-    for (const part of ['fills', 'finish']) if (doc[part] !== undefined && !(part === 'fills' && Array.isArray(doc.fills) && !doc.fills.length)) report(result, 'operation-not-supported', 'Not implemented: ' + part);
+    if (profile && !profile.fillPolicy && doc.fills?.some(f => f.kind !== 'none')) {
+      report(result, 'fill-policy-missing', 'Epoxy and paint fills require the maker fillPolicy');
+    }
   }
   const programs = [];
   if (!hasErrors(result)) {
@@ -1159,6 +1191,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         }
       }
       if (!hasErrors(result) && doc.version === '0.2') {
+        checkFillDepths(doc,profile,jobs,result);
         toolClearance(doc,jobs,result);
         result.checks.push(...checkClearanceWebs(doc,profile,jobs));
         for (const { layer, other } of floorConflicts(doc, jobs)) {

@@ -59,6 +59,14 @@ function validateProfile(profile) {
   requireObject(profile, 'profile');
   refuseTodo(profile);
   if (profile.minWebMm !== undefined && !(Number.isFinite(profile.minWebMm) && profile.minWebMm > 0)) throw new Error('minWebMm must be positive mm');
+  if (profile.fillPolicy !== undefined) {
+    const policy = requireObject(profile.fillPolicy, 'fillPolicy');
+    if (Object.keys(policy).some(k => !['id', 'epoxyMinDepthMm', 'paintMinDepthMm'].includes(k)) ||
+        typeof policy.id !== 'string' || !/^[^@\s]+@[^@\s]+$/.test(policy.id)) throw new Error('fillPolicy requires a versioned id');
+    for (const field of ['epoxyMinDepthMm', 'paintMinDepthMm']) {
+      if (!(Number.isFinite(policy[field]) && policy[field] > 0)) throw new Error('fillPolicy.' + field + ' must be positive mm');
+    }
+  }
   requireString(profile.id, 'id');
   if (typeof profile.verified !== 'boolean') throw new Error('verified must be a boolean');
   requireString(profile.owner, 'owner');
