@@ -272,8 +272,24 @@ function vCarveJob(outlines, options) {
   const bounds = points.reduce((b, [x, y]) => [Math.min(b[0], x), Math.max(b[1], x), Math.min(b[2], y), Math.max(b[3], y)], [Infinity, -Infinity, Infinity, -Infinity]);
   const maxDepth = Math.hypot(bounds[1] - bounds[0], bounds[3] - bounds[2]) / tan + 1;
   if (maxDepth * units > 2e9) fail('field-invalid', 'V-carve angle and size exceed the bundled depth range');
-  const raw = bundledVCarve(outlines.map(p => p.points), angleDeg, maxDepth);
-  if (raw.flat().some(p => ![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0)) fail('program-unsafe', 'Invalid bundle XYZ');
+  // Distant sites in the bundled Voronoi parabola linearizer can overflow
+  // its signed integer XYZ intermediates. Disjoint filled components do not
+  // share a medial graph: call the bundle separately, retaining each hole
+  // with its nearest enclosing outer (including nested filled islands).
+  const outers = outlines.filter(p => signedArea(p.points) > 0);
+  const groups = outers.map(outer => [outer]);
+  for (const hole of outlines.filter(p => signedArea(p.points) < 0)) {
+    const p = { x: hole.points[0][0], y: hole.points[0][1] };
+    const owner = outers.reduce((best, outer, i) => inside(outer.points, p) &&
+      (best < 0 || signedArea(outer.points) < signedArea(outers[best].points)) ? i : best, -1);
+    if (owner < 0) fail('program-unsafe', 'V-carve hole has no enclosing filled contour');
+    groups[owner].push(hole);
+  }
+  const raw = groups.flatMap(group => bundledVCarve(group.map(p => p.points), angleDeg, maxDepth));
+  for (const [i, line] of raw.entries()) for (const [j, p] of line.entries()) {
+    if (![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0)
+      fail('program-unsafe', `Invalid bundle XYZ at path ${i} point ${j}: x=${p.x}, y=${p.y}, z=${p.z} mm`);
+  }
   // Inspect the medial graph before tip clamping: a positive local ridge
   // maximum below the tip radius is a vanished stroke, even within a letter.
   const neighbours = new Map();

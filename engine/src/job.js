@@ -594,7 +594,15 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               request.userData.inflated = group;
               output = request;
             } else {
-              output = await legacy.runWorker(JSON.stringify(request.toJSON()), index);
+              try {
+                output = await legacy.runWorker(JSON.stringify(request.toJSON()), index);
+              } catch (error) {
+                if (layer.operation !== 'pocket' || error.message !==
+                  'Pocket has a reachable centre region that collapses at the tool radius') throw error;
+                request.userData.inflated = require('./pocket').collapsedPocket(paths,
+                  tool.diameterMm / 2, recipe.stepover, depth, recipe.stepdownMm, legacy.THREE);
+                output = request;
+              }
             }
             const group = output.userData.inflated;
             if (group.userData.profileOffsetFailed) {

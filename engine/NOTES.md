@@ -328,3 +328,43 @@ shrink their allowed reach and require refusal. Both 60-degree sharp and
 90-degree finite-tip spacing are checked. No golden files change.
 The **0.05 mm ridge is provisional, to be confirmed or changed by Joel's
 scrap cut**. Implementation remains pending the driver's verification.
+
+### CB-V3: disjoint sign glyphs and collapsed pocket centres
+
+TRACED `engine/src/vcarve.js`: run the bundled medial-graph calculation
+separately for each filled component, keeping holes with their nearest
+containing outer. Nested filled islands remain separate components. Distant
+unrelated sites are unnecessary for a component's medial graph.
+MEASURED: a four-component reduction of sign glyphs fails the old adapter
+with positive Z thousands of mm above stock; each component alone succeeds.
+The values are already in the bundle's XYZ memory before decoding; this is
+not unit conversion or floating-point surface noise. INFERRED from the
+reference `vCarve.cpp::linearizeParabola`: distant Voronoi parabolas overflow
+signed integer intermediates. Component isolation avoids these interactions.
+The 390,625 units/mm ABI and decoder are unchanged. No positive-Z tolerance
+or clamp is added: actual positive/nonfinite output still refuses, naming
+its path, point and decoded XYZ in mm.
+
+TRACED `engine/src/job.js` and `engine/src/pocket.js`: only the worker's
+specific collapsed-centre refusal invokes an engine-owned offset fallback;
+the worker source and other failures are unchanged. The initial erosion
+reserves two 0.0001-mm grid units (0.0002 mm) to preserve thin/exact-fit
+branches. Arc tolerance is 0.0001 mm. Ring spacing is at most the tool radius
+and the requested stepover, so the final nonempty ring sweeps the residual
+centre when the next erosion vanishes. Clipped horizontal/vertical centre
+cleanup strokes finish the terminal region; clips retract separately and
+retain islands. All rings and cleanup strokes repeat at recipe stepdowns,
+including the final depth. The existing 0.01-mm lateral tolerance remains.
+MEASURED tests check complete-segment clearance within 0.003 mm and reachable
+0.5-mm-grid coverage of the reduced curved annulus and an exact-fit arm;
+final job publication also passes the program checker. The fallback keeps
+ordinary worker output and golden files unchanged. Synthetic fixture labels
+use Ava; they contain only reduced contour coordinates, no font/name metadata.
+Pending the driver's verification; no machine or runtime service contact.
+
+CB-V3 updates four historical refusal expectations: arched Ava with 2 mm,
+side Ava with 1/16 inch, and the exact-fit arm now publish (the arm test
+checks final emitted coverage/clearance; both layout cases check complete
+segment clearance). Curved Ava with 2 mm still refuses because one contour
+produces no toolpath, now precisely `feature-narrower-than-tool`. No refusal
+of a genuinely missing component is removed. No golden file changes.

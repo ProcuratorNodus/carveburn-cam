@@ -89,15 +89,18 @@ test('R-04: CLI maximum stepover covers all reachable points at depth 2', t => {
   assert.ok(minDistanceToPolygonEdge(segs, outer.points) >= 1.5875 - 0.01);
 });
 
-test('R-04: CLI refuses a pocket with an exact-fit arm lost by polygon offset', t => {
+test('R-04: CLI clears the exact-fit arm previously lost by polygon offset', t => {
   const outer = { closed: true, points: [[0, 0], [8, 0], [8, 4], [12, 4], [12, 8], [0, 8]] };
   const library = structuredClone(tools);
   library[1].diameterMm = 4;
   library[1].materials.maple.stepover = 1;
   const output = run(t, { id: 'pocket', operation: 'pocket', depthMm: 2,
     tool: { kind: 'flat', diameterMm: 4 }, geometry: [outer] }, library);
-  refusal(output, 'program-unsafe');
-  assert.ok(output.result.checks.some(check => /reachable centre region/.test(check.message)));
+  assert.equal(output.result.ok, true, JSON.stringify(output.result.checks));
+  const segments = cutSegmentsAt(output.result, -2);
+  assert.equal(uncoveredGridPoints(segments, outer, { points: [] }, 2, .5), 0);
+  assert.ok(minDistanceToPolygonEdge(segments, outer.points) >= 2 - .003);
+  assert.ok(segments.some(([a, b]) => a.x > 8 && b.x > 8));
 });
 
 test('R-04: CLI refuses stepover below the worker coordinate resolution', t => {

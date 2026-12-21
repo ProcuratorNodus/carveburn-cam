@@ -380,7 +380,7 @@ test('curved ACCEPT publishes checked programs with the name on the top arc', t 
 });
 
 for (const [label, library, code] of [
-  ['2 mm', tools, 'program-unsafe'],
+  ['2 mm', tools, 'feature-narrower-than-tool'],
   ['3.175 mm', originalTools, 'feature-narrower-than-tool']
 ]) {
   test(`curved ACCEPT refuses the ${label} bit on the name with ${code}`, t => {
@@ -406,12 +406,12 @@ const fineTools = join(fixtures, 'tools-fine-test.json');
 for (const [layout, libraryPath, toolId, diameterMm, refusalCode] of [
   ['monogram', originalTools, 'flat-3.175', 3.175],
   ['arched', sixteenthTools, 'flat-1-16in', 1.5875],
-  ['arched', tools, 'flat-2', 2, 'program-unsafe'],
+  ['arched', tools, 'flat-2', 2],
   ['arched', originalTools, 'flat-3.175', 3.175, 'feature-narrower-than-tool'],
   ['ring', fineTools, 'flat-1.2', 1.2],
   ['ring', sixteenthTools, 'flat-1-16in', 1.5875, 'feature-narrower-than-tool'],
   ['side', fineTools, 'flat-1.2', 1.2],
-  ['side', sixteenthTools, 'flat-1-16in', 1.5875, 'program-unsafe']
+  ['side', sixteenthTools, 'flat-1-16in', 1.5875]
 ]) {
   test(`layout ${layout} with ${toolId}: ${refusalCode || 'publishes checked programs at the letters'}`, t => {
     const root = sandbox(t);
@@ -464,6 +464,18 @@ for (const [layout, libraryPath, toolId, diameterMm, refusalCode] of [
       const toolpath = result.toolpaths[i];
       assert.equal(toolpath.file, i + 1);
       assert.equal(Math.min(...toolpath.moves.flatMap(move => move.points.map(point => point[2]))), depths[i]);
+    }
+    // Former collapsed-centre refusals must now clear reachable material,
+    // including at final written depth, without crossing any outline/hole.
+    if ((layout === 'arched' && toolId === 'flat-2') ||
+        (layout === 'side' && toolId === 'flat-1-16in')) {
+      const { minDistanceToPolygonEdge } = require('./helpers');
+      const segments = result.toolpaths[0].moves.filter(m => m.kind === 'cut').flatMap(m =>
+        m.points.slice(1).flatMap((p, i) => p[2] === depths[0] && m.points[i][2] === depths[0] ?
+          [[m.points[i], p].map(([x, y]) => ({ x, y }))] : []));
+      assert.ok(segments.length);
+      for (const contour of nameLayer.geometry)
+        assert.ok(minDistanceToPolygonEdge(segments, contour.points) >= diameterMm / 2 - .01);
     }
     const points = nameLayer.geometry.flatMap(contour => contour.points);
     const radius = diameterMm / 2;
