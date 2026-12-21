@@ -11,7 +11,7 @@ const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
 const { schedule } = require('./schedule');
-const { vCarveJob, floorCorners } = require('./vcarve');
+const { vCarveJob, floorCorners, linkFloorRows } = require('./vcarve');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 // Written Z has 4 decimals, so the checker's bound must use the same value.
@@ -707,7 +707,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
                 angleDeg: parent.tool.angleDeg, tipDiameterMm, passDepthMm: parent.recipe.stepdownMm
               });
               // Floor jobs run before their V job, so append after its contours.
-              for (const line of corners) parent.vPaths.push(line);
+              const spacing = 0.1 * Math.tan(parent.tool.angleDeg * Math.PI / 360) + tipDiameterMm;
+              for (const line of linkFloorRows(corners, flatPocket, spacing)) parent.vPaths.push(line);
               if (!cuttingLines(group).length) continue;
             } else if (!cuttingLines(group).length) {
               report(result, 'feature-narrower-than-tool', 'Layer produced no toolpath', parentId ?? id);
