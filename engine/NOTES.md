@@ -675,3 +675,38 @@ and collet size before comparisons, preventing numeric strings winning admission
 MEASURED regression evidence is recorded in the run directory; tests in
 `test/review-03.test.js` cover B1/B2/B3/B4/B7/F3 and rounding notes B5/B6.
 Pending the driver's verification.
+
+## Floor conflicts from emitted cuts (CB-ENG03-FF2)
+
+Pending the driver's verification.
+
+TRACED `engine/src/job.js`: `emittedCuts` reads the adapted writer body at
+NC precision. `cutSweep` clips cutting segments at a requested Z plane and
+uses flat/drill cylinders, pointed/truncated V sides, ball sections, or the
+bowl cutter model. Variable V radii use tapered capsules; curved sections
+subdivide with a conservative radial/grid reserve. Rapids do not remove stock.
+Contiguous equal-radius segments share an offset run; sweeps are cached per
+actor and plane. No document/result interface or golden fixture changed.
+
+TRACED `floorConflicts`: publication waits until every actor has emitted cuts.
+The child's in-stock envelope (including its wider sides above the floor)
+is supported by the named parent's emitted flat sweep. Other layers conflict
+only where their cuts remove material below the parent's actual written floor,
+including internal flat-floor jobs. A remote deep V stroke cannot make its
+shallow crossing deep. The earlier full installed-diameter wall-clearance
+proof remains an additional conservative requirement. Bowl parents with floor
+children defer pocket/V outline overlap checks to this depth-resolved proof;
+ordinary bowl overlap rules, including bowl/bowl overlap, remain in place.
+This supersedes the filled-region removal-footprint description in CB-BOWLV.
+
+TRACED stock limits: the reported budget uses the exact declared start depth;
+planning uses the representable written start to keep absolute emitted cuts
+within the stock budget. Floor-conflict comparisons use the parent's written
+surface, with no upward-rounded child-start tolerance.
+
+MEASURED `engine/test/floor-sweeps.test.js` pins F1a nearby-pocket refusal,
+F1b compensated-profile clearance, F1c a shallow crossing with a remote deep
+stroke, F2 a 0.0001 mm deeper emitted cut, exact-surface controls, exact budget
+reporting and safe fractional caps, for pocket and bowl parents. The base's
+bowl outline gate already refused overlapping pocket/V actors; those RED
+cases expose that earlier gate rather than the pocket review's publication.

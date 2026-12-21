@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const { createHash } = require('node:crypto');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { readDesign } = require('./design');
-const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, stockCuttingRadius } = require('./cutters');
+const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, stockCuttingRadius, cutterGeometry } = require('./cutters');
 const { validateProfile, loadTools, matchTool, checkProgram } = require('./profile');
 const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
@@ -278,58 +278,124 @@ function startPocket(doc, layer) {
   return [pocket.id];
 }
 
-// Removal footprint of one layer, conservative: a stroke or outline band is
-// padded by the cutter radius (diameter off the line), a filled layer is its region.
-function removalFootprint(layer, tool) {
-  const closed = layer.geometry.filter(p => p.closed), open = layer.geometry.filter(p => !p.closed);
-  const radius = tool.diameterMm / 2;
-  const regions = [];
-  if (layer.operation === 'pocket' || layer.operation === 'bowl-pocket' || layer.operation === 'v-carve') return regionGrid(closed);
-  if (layer.operation === 'drill') {
-    return offsetPaths(regionGrid(layer.geometry.map(drillSquare)), radius * clipScale, Clipper.EndType.etClosedPolygon);
+// Cutting segments at writer precision, including vertical plunges and tab lifts.
+function emittedCuts(body) {
+  const read = motionState(), cuts = [];
+  for (const line of body.split('\n')) {
+    const move = read(line);
+    if (move?.motion === 1) cuts.push([move.from, move.to]);
   }
-  const reach = (layer.operation === 'profile' && layer.side !== 'on' ? 2 * radius : radius) * clipScale;
-  if (closed.length) regions.push(...offsetPaths(regionGrid(closed), reach, Clipper.EndType.etClosedLine));
-  if (open.length) regions.push(...offsetPaths(regionGrid(open), reach, Clipper.EndType.etOpenRound));
-  return regions;
+  return cuts;
 }
 
-// A floor label is proved on its parent's own sweep only. Any other layer that
-// reaches below that floor and meets the label invalidates it (design 0.2 section 5).
+// Cross-section of the removed volume at a horizontal plane. Clip each
+// segment in Z first: a deep cut elsewhere cannot widen a shallow crossing.
+// Variable-radius pieces reserve at most 0.001 mm radial excess plus the
+// Clipper grid reserve. Constant-depth runs retain their exact tool radius.
+function cutSweep(job, plane, { strict = true, reserve = 2 } = {}) {
+  const cacheKey = `${plane}:${strict}:${reserve}`;
+  job.sweeps ??= new Map();
+  if (job.sweeps.has(cacheKey)) return job.sweeps.get(cacheKey);
+  const radii = new Map(), tapered = [];
+  const form = isFormTool(job.tool) ? cutterGeometry(job.tool) : null;
+  function radius(depth) {
+    const h = depth - plane;
+    if (form) return form.cuttingRadiusAtHeight(Math.min(h, job.tool.cutLengthMm));
+    if (job.tool.kind === 'v') return Math.min(job.tool.diameterMm / 2,
+      (job.tool.tipDiameterMm ?? 0) / 2 + h * Math.tan(job.tool.angleDeg * Math.PI / 360));
+    if (job.tool.kind === 'ball') {
+      const r = job.tool.diameterMm / 2;
+      return h >= r ? r : Math.sqrt(Math.max(0, 2 * r * h - h * h));
+    }
+    return job.tool.diameterMm / 2;
+  }
+  const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
+  function add(a, b, level = 0) {
+    const ra = radius(-a[2]), rb = radius(-b[2]);
+    if ((a[0] !== b[0] || a[1] !== b[1]) && Math.abs(ra - rb) > 0.001) {
+      const mid = mix(a, b, 0.5), rm = radius(-mid[2]);
+      // Curved tool sections are concave. Reserve the chord error by
+      // subdivision; a V section is linear and needs no subdivision.
+      if (rm - (ra + rb) / 2 > 0.0001 && level < 24) {
+        add(a, mid, level + 1); add(mid, b, level + 1); return;
+      }
+      // The convex hull of endpoint discs is the exact linear-radius sweep.
+      // Circumscribed circles and a grid reserve bound chord/rounding error.
+      const n = Math.max(16, Math.ceil(Math.PI / Math.acos(1 - 0.0001 / Math.max(ra, rb))));
+      const pts = [];
+      for (const [p, radius] of [[a, ra], [b, rb]]) {
+        const r = (radius + 0.0002) / Math.cos(Math.PI / n);
+        for (let i = 0; i < n; i++) {
+          const theta = 2 * Math.PI * i / n;
+          pts.push(gridPoint({ x: p[0] + r * Math.cos(theta), y: p[1] + r * Math.sin(theta) }));
+        }
+      }
+      pts.sort((p, q) => p.X - q.X || p.Y - q.Y);
+      const turn = (a, b, c) => (b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X);
+      const hull = list => {
+        const h = [];
+        for (const p of list) {
+          while (h.length > 1 && turn(h.at(-2), h.at(-1), p) <= 0) h.pop();
+          h.push(p);
+        }
+        h.pop(); return h;
+      };
+      tapered.push([...hull(pts), ...hull([...pts].reverse())]);
+      return;
+    }
+    const r = Math.ceil(Math.max(ra, rb) * clipScale) + reserve;
+    if (r <= 0) return;
+    const points = [a, b].map(([x, y]) => gridPoint({ x, y }));
+    // Clipper drops zero-length open paths; represent a stationary plunge
+    // by a one-grid segment, covered by the conservative grid reserve.
+    if (points[0].X === points[1].X && points[0].Y === points[1].Y) points[1].X++;
+    if (!radii.has(r)) radii.set(r, new Map());
+    radii.get(r).set(JSON.stringify(points), points);
+  }
+  for (let [a, b] of job.cuts ?? []) {
+    const deepest = Math.max(-a[2], -b[2]);
+    if (strict ? deepest <= plane : deepest < plane) continue;
+    if (-a[2] < plane) a = mix(a, b, (-plane - a[2]) / (b[2] - a[2]));
+    if (-b[2] < plane) b = mix(b, a, (-plane - b[2]) / (a[2] - b[2]));
+    add(a, b);
+  }
+  const regions = tapered;
+  for (const [r, paths] of radii) {
+    const runs = [];
+    for (const points of paths.values()) {
+      const last = runs.at(-1);
+      if (last && last.at(-1).X === points[0].X && last.at(-1).Y === points[0].Y) last.push(points[1]);
+      else runs.push([...points]);
+    }
+    regions.push(...offsetPaths(runs, r, Clipper.EndType.etOpenRound));
+  }
+  const sweep = clipRegions(regions, [], Clipper.ClipType.ctUnion);
+  job.sweeps.set(cacheKey, sweep);
+  return sweep;
+}
+
 function floorConflicts(doc, jobs) {
   const conflicts = [];
   for (const job of jobs.values()) {
     if (job.role !== 'v' || !job.supportingPocketIds?.length) continue;
-    const region = regionGrid(job.layer.geometry);
-    for (const other of doc.layers) {
-      if (other.id === job.layer.id || job.supportingPocketIds.includes(other.id)) continue;
-      const depth = [...jobs.entries()].filter(([id, j]) => (j.parentId ?? id) === other.id)
-        .reduce((m, [, j]) => Math.max(m, j.depth), 0);
-      if (!(depth > job.startDepth + 0.00001)) continue;
-      const tool = jobs.get(other.id)?.tool;
-      if (tool && clipRegions(region, removalFootprint(other, tool), Clipper.ClipType.ctIntersection).length) {
+    // The parent surface is the emitted floor, never the upward-rounded V start.
+    const surface = jobs.get(job.supportingPocketIds[0]).depth;
+    const others = doc.layers.filter(other => other.id !== job.layer.id && !job.supportingPocketIds.includes(other.id));
+    if (!others.length) continue;
+    const children = [...jobs.values()].filter(j => j.parentId === job.layer.id);
+    // Protect the floor under the child's entire in-stock cutting envelope,
+    // including the wider V sides above the floor. Other actors must actually
+    // remove material below the supporting surface to invalidate that support.
+    const region = children.flatMap(j => cutSweep(j, 0));
+    for (const other of others) {
+      const removal = [...jobs.values()].filter(j => (j.parentId ?? j.layer.id) === other.id)
+        .flatMap(j => cutSweep(j, surface));
+      if (region.length && removal.length && clipRegions(region, removal, Clipper.ClipType.ctIntersection).length) {
         conflicts.push({ layer: job.layer.id, other: other.id });
       }
     }
   }
   return conflicts;
-}
-
-function pocketSweep(group, depth, radius) {
-  const runs = [];
-  group.updateMatrixWorld(true);
-  for (const line of cuttingLines(group)) {
-    let run = [];
-    const flush = () => { if (run.length >= 2) runs.push(run); run = []; };
-    for (const vertex of line.geometry.vertices) {
-      const p = line.localToWorld(vertex.clone());
-      if (Math.abs(p.z + depth) < 0.00001) run.push(gridPoint(p));
-      else flush();
-    }
-    flush();
-  }
-  // Reserve two grid units for rounding; never inflate the proved flat floor.
-  return offsetPaths(runs, radius * clipScale - 2, Clipper.EndType.etOpenRound);
 }
 
 function deepCenterRuns(lines, tabTop) {
@@ -563,6 +629,8 @@ function layerConflicts(doc, result) {
     for (const other of doc.layers) {
       if (other === bowl || other.operation === 'bowl-pocket' && doc.layers.indexOf(other) < doc.layers.indexOf(bowl)) continue;
       if (!['bowl-pocket', 'pocket', 'v-carve'].includes(other.operation) || other.floorLayerId === bowl.id) continue;
+      // Floor parents use the emitted, depth-resolved proof below.
+      if (other.operation !== 'bowl-pocket' && doc.layers.some(l => l.floorLayerId === bowl.id)) continue;
       const shared = clipRegions(regionGrid(bowl.geometry), regionGrid(other.geometry), Clipper.ClipType.ctIntersection);
       if (offsetPaths(shared, -2, Clipper.EndType.etClosedPolygon).length) {
         report(result, 'layer-conflict', `Layers ${bowl.id} and ${other.id} remove the same material`, bowl.id);
@@ -677,6 +745,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               throw Object.assign(new Error('Invalid V-carve tool or recipe'), { code: 'field-invalid' });
             }
           }
+          const declaredStockBudget = doc.blank.thicknessMm - (layer.startDepthMm ?? 0);
+          // Planning uses the representable start; reporting uses the declaration.
           const stockBudget = doc.blank.thicknessMm - startDepth;
           if (startDepth > 0 && !(Number((stockBudget - (doc.limits?.minFloorMm ?? 3)).toPrecision(15)) > 0)) {
             throw Object.assign(new Error('Start depth leaves no stock above the minimum floor'), { code: 'depth-beyond-stock' });
@@ -688,7 +758,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             passDepthMm: recipe.stepdownMm, flatToolDiameterMm: floorTool?.diameterMm
           });
           const summary = result.layers.find(l => l.id === layer.id);
-          Object.assign(summary, { limitMm: carved.limitMm, limitedBy: carved.limitedBy });
+          Object.assign(summary, { limitMm: carved.limitedBy === 'stock'
+            ? Number((declaredStockBudget - (doc.limits?.minFloorMm ?? 3)).toPrecision(15))
+            : carved.limitMm, limitedBy: carved.limitedBy });
           if (carved.limitedBy !== 'look') report(result, 'depth-limited', 'V-carve depth is limited by ' + carved.limitedBy, layer.id, 'warning');
           const depth = carved.vPaths.reduce((d, line) => line.reduce((m, p) => Math.max(m, -p.z), d), 0);
           const totalDepth = round4(startDepth + Math.max(depth, carved.flatPocket?.depthMm ?? 0));
@@ -748,11 +820,6 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         } catch (error) {
           report(result, error.code, `Tool ${tool.id}: ${error.message}`, parentId ?? layer.id);
         }
-      }
-    }
-    if (!hasErrors(result) && doc.version === '0.2') {
-      for (const { layer, other } of floorConflicts(doc, jobs)) {
-        report(result, 'layer-conflict', 'Layer ' + other + ' removes material the floor label depends on', layer);
       }
     }
     if (!hasErrors(result) && jobs.size) {
@@ -894,20 +961,23 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               report(result, 'feature-narrower-than-tool', 'Full-depth cutter sweep leaves no adequate holding tab', id);
               continue;
             }
-            if (supportingPockets.has(id)) {
-              // The bowl planner proves coverage of its reachable centre region
-              // dilated by the flat radius, clear of the wall fillet. A full
-              // diameter sweep would incorrectly promise the fillet as flat.
-              clearedPockets.set(id, bowl ? regionGrid(bowl.flatFloor) : pocketSweep(group, depth, tool.diameterMm / 2));
-            }
             if (flatPocket && startDepth > 0) {
               for (const line of cuttingLines(group)) {
                 for (const p of line.geometry.vertices) p.z = round4(p.z - startDepth);
               }
             }
             writtenIds.push(id);
-            parts.push(adaptBody(toolpathGcode(output, index, post), recipe,
-              vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined));
+            const body = adaptBody(toolpathGcode(output, index, post), recipe,
+              vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined);
+            const emitted = jobs.get(id);
+            emitted.cuts = emittedCuts(body);
+            if (supportingPockets.has(id)) {
+              // Prove only the physical flat cross-section of emitted parent
+              // cuts. The bowl's published floor additionally excludes fillets.
+              const sweep = cutSweep(emitted, depth, { strict: false, reserve: -2 });
+              clearedPockets.set(id, bowl ? clipRegions(sweep, regionGrid(bowl.flatFloor), Clipper.ClipType.ctIntersection) : sweep);
+            }
+            parts.push(body);
           } catch (error) {
             report(result, generationErrorCode(error), 'Toolpath generation failed: ' + error.message, parentId ?? id);
           }
@@ -943,6 +1013,11 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         for (const id of writtenIds) {
           const job = jobs.get(id);
           result.layers.find(layer => layer.id === (job.parentId ?? id)).uses.push({ file: fileNumber, toolId: file.toolId, role: job.role ?? 'cut' });
+        }
+      }
+      if (!hasErrors(result) && doc.version === '0.2') {
+        for (const { layer, other } of floorConflicts(doc, jobs)) {
+          report(result, 'layer-conflict', 'Layer ' + other + ' removes material the floor label depends on', layer);
         }
       }
     }
