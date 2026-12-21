@@ -870,3 +870,76 @@ MEASURED by `engine/test/fills.test.js`: epoxy/paint policy, thin and bold Ava
 strokes, local bowl-floor depth, cap/floor-tool proof, per-component checks,
 tolerance erosion, holes/islands, exact metadata and program-byte invariance.
 Pending the driver's verification.
+
+## CB-HOLD1: perimeter channel, skin and final release
+
+Pending the driver's verification. This section supersedes earlier notes
+that defer channel-skin execution and EDGE3-FF's inside-through admission.
+
+TRACED `src/profile.js:58`, `validateProfile`: fixture records now optionally
+carry positive finite `minSkinMm` and boolean `retainsAfterRelease`. Old
+`{id, verified}` records still admit pre-cut jig work. Channel mode requires
+the named verified record, its maker skin minimum and affirmative retention
+of the product after release; missing capabilities refuse `holding-unverified`.
+The declared skin must be below stock thickness and at least that minimum
+(`holding-region-removed`). Fixture and policy records stay in the exact
+profile snapshot covered by `inputs.profileSha256`; no separate execution
+input is introduced. All checked-in values and tooling are synthetic Ava data.
+
+TRACED `src/profile.js:73`: the existing fixture record contract has no
+registered support/remaining-stock polygons or extruded keep-out volumes.
+Those additional execution-context requirements in design 0.2 section 7
+cannot be geometrically verified by the two fixture fields authorized here.
+Their interface expansion is escalated in the run handoff for the shop
+profile follow-up. `holding.verified` identifies the verified maker record
+and the checks implemented here; it is not a fixture-volume collision proof.
+
+TRACED `src/design.js:407`, `checkV02`: channel, edge and flat outside through
+release references must resolve; their whole contours match symmetrically
+within geometry tolerance. Wrong references refuse `holding-reference-invalid`,
+different contours `edge-boundary-mismatch`. Inside through cuts (including
+drills), retained slugs/extra release contours, tabs-only holding, release
+tabs and multiple releases refuse `operation-not-supported`. They need a
+later holding contract; this closes the EDGE3-FF inside-through escalation.
+0.1 retains its original schema, scheduling, tabs and programs.
+
+TRACED `src/holding.js:24`: the channel is the annulus outward from the sharp
+retained contour by `widthMm`. Flat tracks use rounded offsets, reserve
+0.0005 mm at either boundary and overlap by the recipe stepover (at most
+90% of diameter). Width must exceed cutter diameter by 0.001 mm to reserve
+rounding. Every track retracts to clearance and plunges with the recipe feed.
+Written depth rounds toward thicker skin from T-skin; only this linked
+waste-side removal bypasses the product minFloor rule. The complete outer
+region and emitted cutting envelope must fit the blank. Emitted upper/lower
+disc sweeps prove no product removal and full annulus coverage within the
+document tolerance, else `holding-region-removed` / `edge-inaccessible`.
+
+TRACED `src/roundover.js:44`, `src/holding.js:76`: channel mode keeps the same
+fixed tip compensation and radius-bottom datum as pre-cut mode. Its plunge
+lies just beyond the product's supporting X plane by the full cutter radius;
+it must fit wholly inside the emitted channel's cleared space. A conservative
+full-radius sweep proves entry and links at all reached depths, excluding
+only intentional edge engagement within geometry tolerance. Physical tip
+extension must remain strictly above the skin. All pre-release cutting
+segments also preserve the skin plane. Noncutting shank/holder sections
+remain above stock in the admitted roundover configurations. The existing
+convex-contour restriction remains (`edge-inaccessible` for concave access).
+
+TRACED `src/job.js:1034`: 0.2 keeps six stages, stable document order and tightening
+`after` prerequisites. Mandatory earlier-stage prerequisites also appear in
+each file's `dependsOn`. Returning to a bit or crossing a stage produces a
+new numbered program. The last outside flat profile uses actual cutter
+compensation with a 0.0005 mm outward reserve, fine arc chords and the profile
+breakthrough. This avoids compounding the legacy profile's 0.02 mm arc error
+with a permitted reference mismatch. Its emitted through sweep must
+sever a complete band around the product within geometry tolerance without
+overcutting retained product. Every program still passes the machine check;
+any refusal publishes diagnostics alone, never partial NC files.
+
+MEASURED `test/holding.test.js`: RED at ae8648a names unsupported channel and
+holding. Synthetic Ava coverage/skin/release oracles, fixture/reference and
+sequence refusals, six-stage repeated-bit order, finite tips/extensions,
+rounding and the complete unscaled section 10 tray exercise execution.
+The worked tray uses a larger synthetic test window and publishes five
+programs: bowls, labels, channel, roundover, release. Existing pre-cut and
+0.1 golden tests remain in the suite. No physical trial is asserted.

@@ -411,6 +411,11 @@ function checkV02(doc, report) {
   const edges = byOp('edge-roundover'), channels = byOp('perimeter-channel');
   const releases = doc.layers.filter(l => l.through);
   const h = doc.holding;
+  for (const layer of releases) {
+    if (layer.operation !== 'profile' || layer.side !== 'outside' || layer.tool.kind !== 'flat' ||
+        layer.geometry.length !== 1 || layer.tabs) report('operation-not-supported', 'Only one flat outside release is supported; inside through cuts, slugs and tabs need a later holding contract', layer.id);
+  }
+  if (releases.length > 1) report('operation-not-supported', 'Multiple releases need a later holding contract');
   if ((edges.length || channels.length || releases.length) && !h) report('holding-required', 'Holding is required for edge, channel or release work');
   const dependencies = new Map();
   for (const layer of doc.layers) {
@@ -466,6 +471,13 @@ function checkV02(doc, report) {
     if (h.skinMm >= doc.blank.thicknessMm) report('holding-region-removed', 'Skin must be thinner than stock');
     if (c?.operation !== 'perimeter-channel' || e?.operation !== 'edge-roundover' || r?.operation !== 'profile' || r.side !== 'outside' || !r.through || r.tool.kind !== 'flat' || channels.length !== 1 || edges.length !== 1 || releases.length !== 1) report('holding-reference-invalid', 'Invalid channel, edge or release reference');
     if (r?.tabs) report('operation-not-supported', 'channel-skin holding cannot use release tabs');
+    if (c?.operation === 'perimeter-channel' && e?.operation === 'edge-roundover' && r?.operation === 'profile') {
+      const { contoursMatch } = require('./roundover');
+      const edge = e.geometry[0].points;
+      if (!contoursMatch(c.geometry[0].points, edge, doc.geometryToleranceMm) ||
+          r.geometry.length !== 1 || !contoursMatch(r.geometry[0].points, edge, doc.geometryToleranceMm))
+        report('edge-boundary-mismatch', 'Channel, edge and release must follow the same retained contour');
+    }
   }
 }
 

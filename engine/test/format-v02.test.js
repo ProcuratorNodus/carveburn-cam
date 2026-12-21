@@ -53,22 +53,22 @@ for (const fixture of require('./fixtures/manifest.json').filter(f => f.schema =
     } else if (fixture.file === 'accept-precut-jig-0.2.json') {
       // Fills/finish are admitted; this fixture still lacks its required jig.
       assert.deepEqual(result.checks.map(c => c.code), ['holding-unverified']);
-    } else assert.ok(result.checks.some(c => c.code === 'operation-not-supported'), JSON.stringify(result.checks));
+    } else assert.ok(result.checks.some(c => c.code === 'holding-unverified'), JSON.stringify(result.checks));
     assert.ok(!fs.readdirSync(root, { recursive: true }).some(p => p.endsWith('.nc')));
   });
 }
 
-test('each unsupported production part is named before publication', async t => {
-  // bowl-pocket is planned since CB-BOWL1 (test/bowl-pocket.test.js).
-  for (const part of ['perimeter-channel', 'holding']) {
+test('channel production still requires the named fixture before publication', async t => {
     const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-v02-part-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const toolsPath = path.join(root, 'tools.json');
     fs.writeFileSync(toolsPath, JSON.stringify(toolsFor(JSON.parse(fs.readFileSync(path.join(fixtures, 'accept-key-tray-0.2.json'))))));
     const result = await runDesign({ designPath: path.join(fixtures, 'accept-key-tray-0.2.json'),
       toolsPath, profilePath: path.join(fixtures, 'profile-test.json'), outDir: root });
-    assert.ok(result.checks.some(c => c.code === 'operation-not-supported' && c.message.includes(part)), part);
-  }
+    assert.ok(result.checks.some(c => c.code === 'holding-unverified'), JSON.stringify(result.checks));
+    assert.deepEqual(result.files, []);
+    assert.deepEqual(result.toolpaths, []);
+    assert.ok(!fs.readdirSync(root, { recursive: true }).some(p => p.endsWith('.nc')));
 });
 
 test('strict version-specific fields at every extended level', () => {
