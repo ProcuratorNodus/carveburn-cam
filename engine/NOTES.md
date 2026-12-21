@@ -414,7 +414,50 @@ Stable scheduling honors `after`, floor dependencies and mandatory stages;
 unsatisfiable prerequisites refuse `sequence-invalid`. Consecutive tool uses
 share a program only within a 0.2 stage, including internal V floor clearing.
 
-Bowl pockets, edge roundovers, perimeter channels, holding, fills and finish
-are strictly read and validated, then refuse `operation-not-supported` naming
-the part before toolpath generation. Manifest `engineRefusal` codes remain test
-data for later units; no form-tool, fixture, fill or finish admission is implied.
+Perimeter channels, holding, fills and finish are strictly read and validated,
+then refuse `operation-not-supported`. Form cutters now undergo the admission
+below; other manifest `engineRefusal` codes remain data for later units.
+
+
+## Bowl and roundover cutters
+
+TRACED `engine/src/cutters.js` supplies `cutterGeometry(tool)` for preview and
+future planners: `cuttingHeightAtRadius(r)`, `cuttingRadiusAtHeight(h)`,
+`envelopeRadiusAtHeight(h)`, installed `envelope` sections, `maxRadiusMm` and
+bowl `flatRadiusMm`. Dimensions are mm; bowl heights start at its bottom plane,
+roundover heights at `radius-bottom` (physical tip at negative
+`tipBelowDatumMm`). The roundover face spans tip radius a through a+R;
+its cylindrical tip core below the datum is included in the envelope.
+Outside the cutting radius, height is Infinity; outside installed height,
+envelope radius is zero. Invalid/nonfinite sample arguments throw RangeError.
+
+Maker tools add bowl D/R (0<R<D/2) or roundover radius/tip/datum, sourced
+`model:{id,version,source}`, positive `cutLengthMm`, `shankDiameterMm`,
+`usableReachMm`, boolean `plungeCapable`, and
+`spindle:{id,colletDiameterMm}` matching the shank. `envelope` requires
+`pilot:false`, `bearing:false`, plus `shank` and `holder` cylinders with
+`diameterMm,bottomMm,topMm` in the same datum. Cutting length ends where the
+shank starts; holder starts where the shank ends. Usable reach ends before the
+holder. Roundover maximum cutting diameter is derived; if supplied, it must
+agree. These are conservative installed sections, not collision clearance proof.
+See the entirely synthetic Ava configurations in `test/support/cutter-data.js`.
+
+Each material recipe names `operation`, exact `modelId`/`modelVersion`, `source`,
+positive `feed,plunge,rpm,stepdownMm,clearanceMm`, nonnegative
+`finishAllowanceMm`, and `entry` (`plunge` requires plunge capability;
+`cleared-space` requires later access proof). Bowl `stepover` is a positive
+fraction of D whose pitch cannot exceed D−2R. No fallback recipe is supplied.
+`loadTools(path)` throws named `tool-geometry-incomplete` or
+`tool-recipe-incomplete` errors. Job loading uses `{allowIncomplete:true}` to
+retain disabled candidates and report the admission reason against the exact
+matched layer. Legacy kinds retain their loader behavior. Form matching is
+exact before material admission; absent geometry matches are `no-matching-tool`.
+The first exact candidate determines admission, preserving library order.
+
+Matched form tools are recorded in `result.layers[].tool` with actual dimensions
+and model id/version, including refused jobs (no file tool record can exist yet).
+Fully admitted cutters still refuse `operation-not-supported`; there is no form
+toolpath or physical compatibility/clearance claim. MEASURED cutter and manifest
+tests cover analytic contacts, installed envelopes, missing/inconsistent data,
+recipe identity, saved result metadata and publication refusal. Pending the
+driver's verification. Shared fixture/schema bytes and golden programs stay fixed.

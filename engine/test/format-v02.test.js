@@ -28,17 +28,29 @@ for (const fixture of require('./fixtures/manifest.json')) {
 
 const { tmpdir } = require('node:os');
 const { runDesign } = require('../src/job');
-// engineRefusal remains future-unit data; today these intents are unsupported.
+const { toolsFor } = require('./support/cutter-data');
+// Geometry/recipe admission is implemented; other engineRefusal codes await later units.
 for (const fixture of require('./fixtures/manifest.json').filter(f => f.schema === 'accept')) {
-  test('unimplemented intent prevents publication: ' + fixture.file + (fixture.engineRefusal ? ' (future ' + fixture.engineRefusal + ')' : ''), async t => {
+  test('admission or unsupported intent prevents publication: ' + fixture.file, async t => {
     const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-v02-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const doc = JSON.parse(fs.readFileSync(path.join(fixtures, fixture.file)));
+    const tools = toolsFor(doc);
+    const owed = ['tool-geometry-incomplete', 'tool-recipe-incomplete'].includes(fixture.engineRefusal);
+    if (fixture.engineRefusal === 'tool-geometry-incomplete') for (const tool of tools) delete tool.envelope;
+    if (fixture.engineRefusal === 'tool-recipe-incomplete') for (const tool of tools) delete tool.materials.maple.plunge;
+    const toolsPath = path.join(root, 'tools.json');
+    fs.writeFileSync(toolsPath, JSON.stringify(tools));
     const result = await runDesign({ designPath: path.join(fixtures, fixture.file),
-      toolsPath: path.join(fixtures, 'tools-test.json'), profilePath: path.join(fixtures, 'profile-test.json'), outDir: root });
+      toolsPath, profilePath: path.join(fixtures, 'profile-test.json'), outDir: root });
     assert.equal(result.ok, false);
     assert.deepEqual(result.files, []);
     assert.deepEqual(result.toolpaths, []);
-    assert.ok(result.checks.some(c => c.code === 'operation-not-supported'), JSON.stringify(result.checks));
+    if (owed) {
+      for (const layer of doc.layers.filter(l => ['bowl', 'roundover'].includes(l.tool.kind))) {
+        assert.deepEqual(result.checks.filter(c => c.layer === layer.id).map(c => c.code), [fixture.engineRefusal]);
+      }
+    } else assert.ok(result.checks.some(c => c.code === 'operation-not-supported'), JSON.stringify(result.checks));
     assert.ok(!fs.readdirSync(root, { recursive: true }).some(p => p.endsWith('.nc')));
   });
 }
@@ -47,8 +59,10 @@ test('each unsupported production part is named before publication', async t => 
   for (const part of ['bowl-pocket', 'edge-roundover', 'perimeter-channel', 'holding', 'fills', 'finish']) {
     const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-v02-part-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const toolsPath = path.join(root, 'tools.json');
+    fs.writeFileSync(toolsPath, JSON.stringify(toolsFor(JSON.parse(fs.readFileSync(path.join(fixtures, 'accept-key-tray-0.2.json'))))));
     const result = await runDesign({ designPath: path.join(fixtures, 'accept-key-tray-0.2.json'),
-      toolsPath: path.join(fixtures, 'tools-test.json'), profilePath: path.join(fixtures, 'profile-test.json'), outDir: root });
+      toolsPath, profilePath: path.join(fixtures, 'profile-test.json'), outDir: root });
     assert.ok(result.checks.some(c => c.code === 'operation-not-supported' && c.message.includes(part)), part);
   }
 });

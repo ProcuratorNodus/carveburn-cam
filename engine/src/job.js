@@ -6,6 +6,7 @@ const { join } = require('node:path');
 const { createHash } = require('node:crypto');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { readDesign } = require('./design');
+const { isFormTool, validateCutter, validateCutterRecipe } = require('./cutters');
 const { validateProfile, loadTools, matchTool, checkProgram } = require('./profile');
 const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
@@ -497,8 +498,16 @@ function preview(toolpaths) {
 
 function toolSummary(tool) {
   const { id, kind, diameterMm, angleDeg, tipDiameterMm } = tool;
-  return { id, kind, diameterMm, ...(angleDeg === undefined ? {} : { angleDeg }),
-    ...(tipDiameterMm === undefined ? {} : { tipDiameterMm }) };
+  const summary = { id, kind,
+    diameterMm: kind === 'roundover' ? 2 * tool.radiusMm + tipDiameterMm : diameterMm };
+  if (angleDeg !== undefined) summary.angleDeg = angleDeg;
+  if (tipDiameterMm !== undefined) summary.tipDiameterMm = tipDiameterMm;
+  if (isFormTool(tool)) {
+    summary.model = { id: tool.model?.id, version: tool.model?.version };
+    if (kind === 'bowl') summary.cornerRadiusMm = tool.cornerRadiusMm;
+    else Object.assign(summary, { radiusMm: tool.radiusMm, datum: tool.datum });
+  }
+  return summary;
 }
 
 async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) {
@@ -520,7 +529,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     const snapshot = JSON.parse(profileBytes);
     unverified = snapshot.verified === false;
     profile = validateProfile(snapshot);
-    tools = loadTools(toolsPath);
+    tools = loadTools(toolsPath, { allowIncomplete: true });
     if (!toolsBytes.equals(fs.readFileSync(toolsPath))) {
       throw new Error('Tools changed while being read');
     }
@@ -531,14 +540,29 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');
     return refuseDestination(result);
   }
+  if (doc) result.layers = doc.layers.map(({ id }) => ({ id, uses: [] }));
   if (doc?.version === '0.2') {
     for (const layer of doc.layers) if (['bowl-pocket', 'edge-roundover', 'perimeter-channel'].includes(layer.operation)) {
+      if (isFormTool(layer.tool) && tools) {
+        const tool = matchTool(layer.tool, tools, doc.blank.material);
+        if (!tool) {
+          report(result, 'no-matching-tool', 'No tool meets the requirement', layer.id);
+          continue;
+        }
+        result.layers.find(l => l.id === layer.id).tool = toolSummary(tool);
+        try {
+          validateCutter(tool);
+          validateCutterRecipe(tool, doc.blank.material);
+        } catch (error) {
+          report(result, error.code, error.message, layer.id);
+          continue;
+        }
+      }
       report(result, 'operation-not-supported', 'Not implemented: ' + layer.operation, layer.id);
     }
     for (const part of ['holding', 'fills', 'finish']) if (doc[part] !== undefined) report(result, 'operation-not-supported', 'Not implemented: ' + part);
   }
   const programs = [];
-  if (doc) result.layers = doc.layers.map(({ id }) => ({ id, uses: [] }));
   if (!hasErrors(result)) {
     const rapidSpeed = profile.post.rapidSpeed ?? 1000; // parity writer default
     if (!Number.isFinite(rapidSpeed) || rapidSpeed <= 0) report(result, 'field-invalid', 'post.rapidSpeed must be positive');

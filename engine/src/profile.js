@@ -2,6 +2,7 @@
 // based on OpenBuilds CAM
 
 const fs = require('node:fs');
+const { isFormTool, validateCutter, validateCutterRecipe } = require('./cutters');
 
 function readJson(path) {
   return JSON.parse(fs.readFileSync(path, 'utf8'));
@@ -125,14 +126,27 @@ function validateProfile(profile) {
   return profile;
 }
 
-function loadTools(path) {
+function loadTools(path, { allowIncomplete = false } = {}) {
   const tools = readJson(path);
   if (!Array.isArray(tools)) throw new Error('tools must be an array');
   for (const [index, tool] of tools.entries()) {
     requireObject(tool, `tools.${index}`);
     const field = `tools.${index}`;
     requireString(tool.id, `${field}.id`);
-    requireChoice(tool.kind, `${field}.kind`, ['flat', 'v', 'ball', 'drill']);
+    requireChoice(tool.kind, `${field}.kind`, ['flat', 'v', 'ball', 'drill', 'bowl', 'roundover']);
+    if (isFormTool(tool)) {
+      try {
+        validateCutter(tool);
+        if (!tool.materials || typeof tool.materials !== 'object' || Array.isArray(tool.materials) || !Object.keys(tool.materials).length) {
+          throw Object.assign(new Error(`${field}.materials is missing or inconsistent`), { code: 'tool-recipe-incomplete' });
+        }
+        for (const material of Object.keys(tool.materials)) validateCutterRecipe(tool, material);
+      } catch (error) {
+        // Jobs retain incomplete candidates so admission can name the layer and reason.
+        if (!allowIncomplete || !['tool-geometry-incomplete', 'tool-recipe-incomplete'].includes(error.code)) throw error;
+      }
+      continue;
+    }
     requireFinite(tool.diameterMm, `${field}.diameterMm`);
     requireFinite(tool.cutLengthMm, `${field}.cutLengthMm`);
     if (tool.angleDeg !== undefined) requireFinite(tool.angleDeg, `${field}.angleDeg`);
@@ -160,7 +174,11 @@ function matchTool(req, tools, material) {
     (req.maxDiameterMm === undefined || tool.diameterMm <= req.maxDiameterMm) &&
     (req.minDiameterMm === undefined || tool.diameterMm >= req.minDiameterMm) &&
     (req.angleDeg === undefined || tool.angleDeg === req.angleDeg) &&
-    Object.hasOwn(tool.materials, material)
+    (req.cornerRadiusMm === undefined || tool.cornerRadiusMm === req.cornerRadiusMm) &&
+    (req.radiusMm === undefined || tool.radiusMm === req.radiusMm) &&
+    (req.tipDiameterMm === undefined || tool.tipDiameterMm === req.tipDiameterMm) &&
+    (req.datum === undefined || (tool.datum?.kind === req.datum.kind && tool.datum?.tipBelowDatumMm === req.datum.tipBelowDatumMm)) &&
+    (isFormTool(tool) || Object.hasOwn(tool.materials, material))
   ) ?? null;
 }
 
