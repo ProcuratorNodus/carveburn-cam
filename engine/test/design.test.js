@@ -65,11 +65,20 @@ test('a duplicate layer id, and depth with through, are refused', () => {
 });
 test('a blind drill deeper than the stock limit is refused', () => assert.ok(codes(readDesign(withDrillDepth(17))).includes('depth-beyond-stock')));
 
-test('schema and fixtures match the frozen shop bytes at 2aabc71', () => {
+test('the long-point fixture is refused with field-invalid', () => {
+  const json = readFileSync(join(__dirname, 'fixtures/refuse-long-point-0.1.json'), 'utf8');
+  const result = readDesign(json);
+  assert.equal(result.doc, null);
+  assert.ok(errors(result).some(check => check.code === 'field-invalid' &&
+    check.message === 'A point must be a pair of finite numbers'));
+});
+
+test('schema and fixtures match the frozen shop bytes at 33af6ca', () => {
   const hashes = {
-    '../schema/design.schema.json': '14c3f67808c44d5b831711aa0fe3c9f65d04d6cd013c3ee1f39fa34773a4470e',
+    '../schema/design.schema.json': '814d89873a9b0d6fefdd283c5affb3d1620e5a4ad33f867e24f7d568d118f2a6',
     'fixtures/accept-0.1.json': 'b594f0a0fd00fe56d79e5422331a0fc7610147aab252623cb10ca46f891b432d',
-    'fixtures/refuse-0.2.json': '7fa714e5ba79644991543402dc29b692e0029c7d9845fb15eb112a07bbe817f6'
+    'fixtures/refuse-0.2.json': '7fa714e5ba79644991543402dc29b692e0029c7d9845fb15eb112a07bbe817f6',
+    'fixtures/refuse-long-point-0.1.json': '7cd473c18cb84e266425ccef51d2e0b78cbe796f3d6b94773739fa0eae18a796'
   };
   for (const [file, hash] of Object.entries(hashes)) {
     assert.equal(createHash('sha256').update(readFileSync(join(__dirname, file))).digest('hex'), hash, file);

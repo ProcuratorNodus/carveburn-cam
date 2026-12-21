@@ -220,7 +220,10 @@
                         "type": "number",
                         "multipleOf": 0.0001
                       }
-                    ]
+                    ],
+                    "items": false,
+                    "minItems": 2,
+                    "maxItems": 2
                   }
                 }
               },
@@ -359,7 +362,10 @@
                             "type": "number",
                             "multipleOf": 0.0001
                           }
-                        ]
+                        ],
+                        "items": false,
+                        "minItems": 2,
+                        "maxItems": 2
                       }
                     }
                   },
@@ -449,7 +455,10 @@
                             "type": "number",
                             "multipleOf": 0.0001
                           }
-                        ]
+                        ],
+                        "items": false,
+                        "minItems": 2,
+                        "maxItems": 2
                       }
                     }
                   },
@@ -630,7 +639,10 @@
                             "type": "number",
                             "multipleOf": 0.0001
                           }
-                        ]
+                        ],
+                        "items": false,
+                        "minItems": 2,
+                        "maxItems": 2
                       }
                     }
                   },
@@ -784,7 +796,10 @@
                             "type": "number",
                             "multipleOf": 0.0001
                           }
-                        ]
+                        ],
+                        "items": false,
+                        "minItems": 2,
+                        "maxItems": 2
                       }
                     }
                   },
@@ -937,7 +952,10 @@
                                 "type": "number",
                                 "multipleOf": 0.0001
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
                           }
                         }
                       },
@@ -968,7 +986,10 @@
                                 "type": "number",
                                 "multipleOf": 0.0001
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
                           }
                         }
                       },
@@ -1123,7 +1144,10 @@
                                 "type": "number",
                                 "multipleOf": 0.0001
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
                           }
                         }
                       },
@@ -1154,7 +1178,10 @@
                                 "type": "number",
                                 "multipleOf": 0.0001
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
                           }
                         }
                       },
@@ -1270,7 +1297,10 @@
                       "type": "number",
                       "multipleOf": 0.0001
                     }
-                  ]
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
                 }
               },
               "depthMm": {
@@ -1375,7 +1405,10 @@
                       "type": "number",
                       "multipleOf": 0.0001
                     }
-                  ]
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
                 }
               },
               "through": {
@@ -1492,7 +1525,10 @@
                                 "type": "number",
                                 "multipleOf": 0.0001
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
                           }
                         }
                       },
@@ -1523,7 +1559,10 @@
                                 "type": "number",
                                 "multipleOf": 0.0001
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
                           }
                         }
                       },
