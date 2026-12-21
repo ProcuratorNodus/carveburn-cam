@@ -11,7 +11,7 @@ const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
 const { schedule } = require('./schedule');
-const { vCarveJob, verifyFloor } = require('./vcarve');
+const { vCarveJob, floorCorners } = require('./vcarve');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 // Written Z has 4 decimals, so the checker's bound must use the same value.
@@ -569,6 +569,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       const post = { rapidSpeed, hasSpindle: true, startGcode: profile.post.startGcode, endGcode: profile.post.endGcode };
       for (const file of schedule([...jobs.values()].map(({ layer, tool }) => ({ ...layer, toolId: tool.id })))) {
         const parts = [];
+        const writtenIds = [];
         const firstCheck = result.checks.length;
         const fileHasErrors = () => result.checks.slice(firstCheck).some(check => check.severity === 'error');
         let minZ = 0;
@@ -600,25 +601,33 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               report(result, 'feature-narrower-than-tool', 'Profile boundaries interfere at the tool radius', id);
               continue;
             }
-            if (!cuttingLines(group).length) {
-              report(result, flatPocket ? 'floor-not-cleared' : 'feature-narrower-than-tool', 'Layer produced no toolpath', parentId ?? id);
+            if (flatPocket) {
+              const parent = jobs.get(parentId);
+              const corners = floorCorners(flatPocket, cuttingLines(group).map(l => l.geometry.vertices), {
+                angleDeg: parent.tool.angleDeg, tipDiameterMm, passDepthMm: parent.recipe.stepdownMm
+              });
+              // Floor jobs run before their V job, so append after its contours.
+              for (const line of corners) parent.vPaths.push(line);
+              if (!cuttingLines(group).length) continue;
+            } else if (!cuttingLines(group).length) {
+              report(result, 'feature-narrower-than-tool', 'Layer produced no toolpath', parentId ?? id);
               continue;
             }
-            if (flatPocket) verifyFloor(flatPocket, cuttingLines(group).map(l => l.geometry.vertices), tipDiameterMm);
-            if (layer.operation === 'pocket') pocketChecks(result, parentId ? { ...layer, id: parentId } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
-            else if (!vPaths) contourChecks(result, layer, group, tabTop, tool);
+            if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
+            else if (!vPaths && !flatPocket) contourChecks(result, layer, group, tabTop, tool);
             if (fileHasErrors()) continue;
             if (layer.through && layer.tabs && !holdingTabsRemain(group, layer, tool, depth, tabTop, doc.geometryToleranceMm)) {
               report(result, 'feature-narrower-than-tool', 'Full-depth cutter sweep leaves no adequate holding tab', id);
               continue;
             }
+            writtenIds.push(id);
             parts.push(adaptBody(toolpathGcode(output, index, post), recipe,
               vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined));
           } catch (error) {
             report(result, generationErrorCode(error), 'Toolpath generation failed: ' + error.message, parentId ?? id);
           }
         }
-        if (fileHasErrors()) continue;
+        if (fileHasErrors() || !parts.length) continue;
         if (profile.spindle.mode === 'program') {
           let start = 'M3 S' + profile.spindle.rpm + '\n';
           if (profile.spindle.spinUpSec !== undefined) start += 'G4 P' + profile.spindle.spinUpSec + '\n';
@@ -636,7 +645,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         programs.push({ name, text });
         result.files.push({ name, tool: toolSummary(jobs.get(file.layerIds[0]).tool), estimateMin, sha256: sha256(text) });
         result.toolpaths.push({ file: file.file, moves });
-        for (const id of file.layerIds) {
+        for (const id of writtenIds) {
           const job = jobs.get(id);
           result.layers.find(layer => layer.id === (job.parentId ?? id)).uses.push({ file: file.file, toolId: file.toolId, role: job.role ?? 'cut' });
         }

@@ -291,3 +291,40 @@ MEASURED historical review-fix RED at `ee3e408`: R1, R3, R4, R5, R6 and R7
 all fail before production changes. R2 already publishes under the accepted
 tolerance rule. R8's original green ABI feasibility probes were accepted by
 the driver; production adapter and wiring RED evidence remains unchanged.
+
+### CB-V2: V-bit floor corner clearing
+
+TRACED `engine/src/vcarve.js` (`floorCorners`, `verifyFloor`) and
+`engine/src/job.js`: the actual final-depth flat-tool centre paths are
+rounded to the writer grid and swept by the flat radius plus the unchanged
+**0.01 mm lateral tolerance**. Subtract that sweep from the floor using
+the bundled Clipper booleans. The remaining floor receives parallel V-bit
+passes clipped to that residue at **Z = -limit** (the shared representable
+floor depth). Residue boundary traces seal row ends and narrow slivers;
+separate clips always retract between them. Every centre lies in the floor,
+which is already inset by the cone's radius at that depth, including the tip.
+
+The maximum spacing is **2 × 0.05 × tan(angle / 2) + tip diameter**, giving
+at most **0.05 mm ridge height** between passes. Pitch rounds down with
+0.0002 mm reserved for the writer grid. The whole floor must lie in the
+flat/contour sweeps or within half this maximum spacing of a final-depth
+V clearing pass; otherwise `floor-not-cleared` still refuses publication.
+No larger lateral tolerance is added to the flat sweep. This supersedes the
+historical square-bar, narrow-lobe and 12-gon refusals recorded above.
+
+Corner passes follow the contour paths in the same V file and use the V
+recipe's quantized stepdown, feed and plunge limits. The schedule remains
+flat, V, flat when a later cut-out uses the floor bit. When no flat path
+fits at all, the V-bit clears the complete residue and the empty flat file
+is omitted. Combined floor coverage replaces the ordinary pocket-only
+missing-component diagnostic and corner warnings for these synthetic floor
+jobs, so a small separate floor can be cleared by V passes. Ordinary pocket
+checks stay intact. The supplied floor-tool requirement remains in force.
+
+MEASURED regressions in `engine/test/vcarve.test.js`: square-ended bar and
+square O publish; final written passes preserve depth/stepdown/feed limits
+and cutter clearance within 0.01 mm. Coverage controls remove passes or
+shrink their allowed reach and require refusal. Both 60-degree sharp and
+90-degree finite-tip spacing are checked. No golden files change.
+The **0.05 mm ridge is provisional, to be confirmed or changed by Joel's
+scrap cut**. Implementation remains pending the driver's verification.

@@ -99,21 +99,79 @@ function fail(code, message) {
   throw Object.assign(new Error(message), { code });
 }
 
-// Explicit 0.01 mm geometric tolerance includes integer and arc chord error.
-// Unlike the ordinary pocket warning, substantial inaccessible corners refuse.
-function floorCovered(floor, centrePaths, radius, contour, tipRadius) {
+// Explicit 0.01 mm lateral tolerance for the flat sweep is unchanged.
+function floorCovered(floor, centrePaths, radius, contour, tipRadius, corners = [], spacing = 0) {
   const sweep = offset(centrePaths, radius + 0.01, Clipper.EndType.etOpenRound);
   for (const path of offset(contour, tipRadius + 0.01, Clipper.EndType.etClosedLine)) sweep.push(path);
+  if (corners.length) {
+    for (const path of offset(corners, spacing / 2, Clipper.EndType.etOpenRound)) sweep.push(path);
+  }
   return difference(floor, sweep).length === 0;
 }
 
-function verifyFloor(flatPocket, lines, tipDiameterMm) {
-  const floor = toGrid(flatPocket.geometry);
-  const paths = lines.map(line => line.filter(p => Math.abs(p.z + flatPocket.depthMm) < 0.0001)
-    .map(p => ({ X: Math.round(p.x * scale), Y: Math.round(p.y * scale) }))).filter(p => p.length >= 2);
-  if (!floorCovered(floor, paths, flatPocket.diameterMm / 2, floor, tipDiameterMm / 2)) {
-    fail('floor-not-cleared', 'The emitted flat paths and V tip leave floor material');
+// Only consecutive, final-depth segments count. Match the writer's XY grid.
+function floorLines(lines, depth) {
+  const paths = [];
+  for (const line of lines) {
+    let run = [];
+    const flush = () => { if (run.length >= 2) paths.push(run); run = []; };
+    for (const p of line) {
+      if (Math.abs(p.z + depth) < 0.00001) {
+        const point = { X: Math.round(p.x * scale), Y: Math.round(p.y * scale) };
+        if (!run.length || point.X !== run.at(-1).X || point.Y !== run.at(-1).Y) run.push(point);
+      } else flush();
+    }
+    flush();
   }
+  return paths;
+}
+
+function verifyFloor(flatPocket, lines, tipDiameterMm, cornerPaths = [], spacing = 0) {
+  const floor = toGrid(flatPocket.geometry);
+  if (!floorCovered(floor, floorLines(lines, flatPocket.depthMm), flatPocket.diameterMm / 2,
+    floor, tipDiameterMm / 2, floorLines(cornerPaths, flatPocket.depthMm), spacing)) {
+    fail('floor-not-cleared', 'The emitted flat paths and V passes leave floor material');
+  }
+}
+
+// The cone leaves at most 0.05 mm of ridge between adjacent floor passes.
+function floorCorners(flatPocket, lines, { angleDeg, tipDiameterMm = 0, passDepthMm }) {
+  const spacing = 2 * 0.05 * Math.tan(angleDeg * Math.PI / 360) + tipDiameterMm;
+  const floor = toGrid(flatPocket.geometry);
+  const sweep = offset(floorLines(lines, flatPocket.depthMm), flatPocket.diameterMm / 2 + 0.01,
+    Clipper.EndType.etOpenRound);
+  const residue = difference(floor, sweep);
+  if (!residue.length) return [];
+  // Trace residue boundaries too: these seal row ends and slivers narrower
+  // than a row. Never connect disjoint clips across a hole or a flat sweep.
+  const paths = residue.map(p => [...p, p[0]]);
+  const bounds = residue.flat().reduce((b, p) => [Math.min(b[0], p.X), Math.min(b[1], p.Y),
+    Math.max(b[2], p.X), Math.max(b[3], p.Y)], [Infinity, Infinity, -Infinity, -Infinity]);
+  // Reserve two writer-grid units so rounding cannot increase the ridge.
+  const pitch = Math.floor(spacing * scale) - 2;
+  if (pitch < 1) fail('floor-not-cleared', 'V floor spacing is below writer resolution');
+  const rows = [];
+  for (let y = bounds[1]; y <= bounds[3]; y += pitch) {
+    rows.push([{ X: bounds[0] - 1, Y: y }, { X: bounds[2] + 1, Y: y }]);
+  }
+  const clip = new Clipper.Clipper();
+  clip.AddPaths(rows, Clipper.PolyType.ptSubject, false);
+  clip.AddPaths(residue, Clipper.PolyType.ptClip, true);
+  const tree = new Clipper.PolyTree();
+  clip.Execute(Clipper.ClipType.ctIntersection, tree, Clipper.PolyFillType.pftNonZero, Clipper.PolyFillType.pftNonZero);
+  for (const path of Clipper.Clipper.OpenPathsFromPolyTree(tree)) paths.push(path);
+  const deepest = paths.filter(p => p.length >= 2).map(line => line.map(p =>
+    ({ x: p.X / scale, y: p.Y / scale, z: -flatPocket.depthMm })));
+  verifyFloor(flatPocket, lines, tipDiameterMm, deepest, spacing);
+  const step = Math.floor(passDepthMm * scale + 1e-7) / scale;
+  const passes = Math.ceil(flatPocket.depthMm / step);
+  if (!(step > 0) || passes > 10000) fail('field-invalid', 'Too many V floor passes');
+  const result = [];
+  for (let pass = 1; pass <= passes; pass++) {
+    const z = -Math.floor(Math.min(pass * step, flatPocket.depthMm) * scale + 1e-7) / scale;
+    for (const line of deepest) result.push(line.map(p => ({ ...p, z })));
+  }
+  return result;
 }
 
 function splitAtZ(line, z) {
@@ -250,10 +308,6 @@ function vCarveJob(outlines, options) {
   let flatPocket;
   if (floor.length && !flatToolDiameterMm) fail('needs-flat-bit', 'A flat tool is required to clear the V-carve floor');
   if (floor.length && !floorCovered(floor, [], 0, floor, tipDiameterMm / 2)) {
-    const centres = offset(floor, -flatToolDiameterMm / 2);
-    const idealSweep = offset(centres, flatToolDiameterMm / 2 + 0.01);
-    for (const path of offset(floor, tipDiameterMm / 2 + 0.01, Clipper.EndType.etClosedLine)) idealSweep.push(path);
-    if (difference(floor, idealSweep).length) fail('floor-not-cleared', 'Flat tool and V tip cannot reach the whole floor');
     flatPocket = { geometry: fromGrid(floor), depthMm: floorDepth, diameterMm: flatToolDiameterMm };
   }
   // Split at each crossing before clamping so sloping edges keep their XY.
@@ -277,4 +331,4 @@ function vCarveJob(outlines, options) {
   return { vPaths, ...(flatPocket ? { flatPocket } : {}), limitMm, limitedBy };
 }
 
-module.exports = { bundledVCarve, vCarveJob, verifyFloor };
+module.exports = { bundledVCarve, vCarveJob, verifyFloor, floorCorners };

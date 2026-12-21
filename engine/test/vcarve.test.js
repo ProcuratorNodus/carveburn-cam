@@ -91,13 +91,13 @@ test('V-carve adapter selects look, stock and bit limits with deterministic ties
   }
 });
 
-test('V-carve adapter refuses missing floor tools, square floor corners and narrow floor lobes', () => {
+test('V-carve adapter requires floor tools and accepts floors needing V cleanup', () => {
   assert.throws(() => vCarveJob(roundedBar(), { ...options, flatToolDiameterMm: undefined }), { code: 'needs-flat-bit' });
   const squareBar = [{ closed: true, points: [[0, 0], [20, 0], [20, 40], [0, 40]] }];
-  assert.throws(() => vCarveJob(squareBar, options), { code: 'floor-not-cleared' });
+  assert.ok(vCarveJob(squareBar, options).flatPocket);
   // Two rooms joined by a floor neck too narrow for the clearance bit.
   const lobe = [{ closed: true, points: [[0, 0], [20, 0], [20, 7], [30, 7], [30, 13], [20, 13], [20, 20], [0, 20]] }];
-  assert.throws(() => vCarveJob(lobe, options), { code: 'floor-not-cleared' });
+  assert.ok(vCarveJob(lobe, options).flatPocket);
 });
 
 test('V-carve adapter steps every point down by at most pass depth and never above stock', () => {
@@ -222,17 +222,14 @@ test('V wedge keeps changing Z in the checked final program moves', async t => {
   }
 });
 
-test('V-carve job refuses missing floor bit and unreachable floor without publishing code', async t => {
-  for (const mode of ['missing', 'unreachable']) {
-    const { result, dir } = await runV(t, doc => {
-      doc.layers = [doc.layers[0]];
-      if (mode === 'missing') delete doc.layers[0].floorTool;
-      else doc.layers[0].geometry = [{ closed: true, points: [[0, 0], [20, 0], [20, 40], [0, 40]] }];
-    });
-    assert.equal(result.ok, false);
-    assert.ok(result.checks.some(c => c.code === (mode === 'missing' ? 'needs-flat-bit' : 'floor-not-cleared')));
-    assert.deepEqual(fs.readdirSync(dir), ['result.json']);
-  }
+test('V-carve job refuses a missing floor bit without publishing code', async t => {
+  const { result, dir } = await runV(t, doc => {
+    doc.layers = [doc.layers[0]];
+    delete doc.layers[0].floorTool;
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.checks.some(c => c.code === 'needs-flat-bit'));
+  assert.deepEqual(fs.readdirSync(dir), ['result.json']);
 });
 
 // Probe the shipped ABI directly, without enabling the job operation. A wrong
@@ -430,7 +427,7 @@ test('R7 tip-only floor publishes without an empty flat file',async t=>{
   assert.equal(result.ok,true,JSON.stringify(result.checks));
   assert.deepEqual(result.files.map(f=>f.tool.kind),['v']);
 });
-test('R2 rim residue below 0.01 mm publishes; larger corner residue refuses',async t=>{
+test('R2 flat tolerance stays 0.01 mm; larger corners get V cleanup',async t=>{
   const {result}=await reviewJob(t,d=>{
     d.geometryToleranceMm=.0001;
     d.layers[0].geometry=[reviewOutline(Array.from({length:48},(_,i)=>[12*Math.cos(i*2*Math.PI/48),12*Math.sin(i*2*Math.PI/48)]))];
@@ -445,5 +442,121 @@ test('R2 rim residue below 0.01 mm publishes; larger corner residue refuses',asy
     d.geometryToleranceMm=.0001;
     d.layers[0].geometry=[reviewOutline(Array.from({length:12},(_,i)=>[12*Math.cos(i*2*Math.PI/12),12*Math.sin(i*2*Math.PI/12)]))];
   });
-  assert.equal(bad.ok,false);assert.ok(bad.checks.some(c=>c.code==='floor-not-cleared'));
+  assert.equal(bad.ok,true,JSON.stringify(bad.checks));
+});
+
+
+const squareBar = [{closed:true, points:[[0,0],[20,0],[20,40],[0,40]]}];
+const squareO = [reviewOutline([[-20,-20],[20,-20],[20,20],[-20,20]]),
+  reviewOutline([[-8,-8],[-8,8],[8,8],[8,-8]])];
+for (const [name, geometry] of [['square bar', squareBar], ['square O', squareO]]) {
+  test(`CB-V2 ${name} publishes cleared floor corners in flat, V, flat order`, async t => {
+    const {result,dir,profile} = await runV(t, (doc,tools) => {
+      doc.layers[0].geometry = geometry;
+      tools[0].materials = structuredClone(tools[0].materials);
+      tools[0].materials.maple.stepdownMm = .40006;
+    });
+    assert.equal(result.ok,true,JSON.stringify(result.checks));
+    assert.deepEqual(result.files.map(f=>f.tool.kind),['flat','v','flat']);
+    const text = fs.readFileSync(path.join(dir,result.files[1].name),'utf8');
+    assert.equal(checkProgram(text,profile,{minZ:-3}).ok,true);
+    let position=[0,0,0],feed=0;
+    for(const block of text.split('\n')) {
+      if(!/^G[01]\b/.test(block))continue;
+      const next=[...position];
+      for(const [,axis,value] of block.split(';')[0].matchAll(/([XYZF])(-?[\d.]+)/g)) {
+        if(axis==='F')feed=+value;else next['XYZ'.indexOf(axis)]=+value;
+      }
+      const length=Math.hypot(...next.map((v,i)=>v-position[i]));
+      if(/^G1\b/.test(block)&&length) {
+        assert.ok(feed*Math.abs(next[2]-position[2])/length<=300.01,'V Z feed exceeds plunge');
+        assert.ok(feed*Math.hypot(next[0]-position[0],next[1]-position[1])/length<=1000.01,'V XY feed exceeds recipe');
+      }
+      position=next;
+    }
+    const segments = programSegments(text);
+    const floorRuns = segments.filter(([a,b])=>a[2]===-3 && b[2]===-3);
+    const inset = 3*Math.tan(Math.PI/6);
+    const witness = name === 'square bar' ? {x:inset+.1,y:inset+.3} : {x:-20+inset+.1,y:-20+inset+.3};
+    const bottom=name==='square bar'?inset:-20+inset;
+    const contourIndex=segments.findLastIndex(([a,b])=>a[2]===-3&&b[2]===-3&&
+      Math.abs(a[1]-bottom)<.001&&Math.abs(b[1]-bottom)<.001&&Math.abs(a[0]-b[0])>10);
+    const cornerIndex=segments.findIndex(([a,b])=>a[2]===-3&&b[2]===-3&&a[1]===b[1]&&
+      a[1]>bottom+.01&&a[1]<bottom+.4);
+    assert.ok(contourIndex>=0&&cornerIndex>contourIndex,'corner rows must follow the contour');
+    const gap = Math.min(...floorRuns.map(([a,b])=>distanceToSegment(witness,{x:a[0],y:a[1]},{x:b[0],y:b[1]})));
+    assert.ok(gap<=.05*Math.tan(Math.PI/6),`uncleared witness: ${gap}`);
+    const seen = new Map();
+    for(const [a,b] of segments) {
+      if(b[2]>=0)continue;
+      const key=b.slice(0,2).join(',');
+      assert.ok((seen.get(key)??0)-b[2]<=.40006+1e-9);
+      seen.set(key,Math.min(seen.get(key)??0,b[2]));
+      for(let i=0;i<=10;i++) {
+        const p={x:a[0]+(b[0]-a[0])*i/10,y:a[1]+(b[1]-a[1])*i/10,z:a[2]+(b[2]-a[2])*i/10};
+        if(p.z>=0)continue;
+        assert.ok(name==='square bar' ? p.x>=-.01&&p.x<=20.01&&p.y>=-.01&&p.y<=40.01 :
+          Math.abs(p.x)<=20.01&&Math.abs(p.y)<=20.01&&(Math.abs(p.x)>=7.99||Math.abs(p.y)>=7.99));
+        const clearance=Math.min(...geometry.flatMap(o=>o.points.map(([x,y],j)=>{
+          const q=o.points[(j+1)%o.points.length];
+          return distanceToSegment(p,{x,y},{x:q[0],y:q[1]});
+        })));
+        assert.ok(-p.z*Math.tan(Math.PI/6)-clearance<=.01,`cutter crosses outline at ${JSON.stringify(p)}`);
+      }
+    }
+  });
+}
+
+test('CB-V2 residue coverage enforces half-spacing and keeps flat tolerance at 0.01 mm', () => {
+  const {floorCorners,verifyFloor} = require('../src/vcarve');
+  const pocket = {geometry:[{closed:true,points:[[0,0],[10,0],[10,10],[0,10]]}],depthMm:3,diameterMm:6.35};
+  const flat = [[{x:3.175,y:3.175,z:-3},{x:6.825,y:3.175,z:-3}],
+    [{x:6.825,y:3.175,z:-3},{x:6.825,y:6.825,z:-3}],
+    [{x:6.825,y:6.825,z:-3},{x:3.175,y:6.825,z:-3}],
+    [{x:3.175,y:6.825,z:-3},{x:3.175,y:3.175,z:-3}]];
+  for(const [angleDeg,tipDiameterMm] of [[60,0],[90,.2]]) {
+    const spacing=.1*Math.tan(angleDeg*Math.PI/360)+tipDiameterMm;
+    const corners=floorCorners(pocket,flat,{angleDeg,tipDiameterMm,passDepthMm:.40006});
+    const final=corners.filter(l=>l.every(p=>p.z===-3));
+    assert.ok(final.length>10);
+    for(const line of final)for(let i=1;i<line.length;i++) {
+      const a=line[i-1],b=line[i],mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+      const flatDistance=Math.min(...flat.map(([u,v])=>distanceToSegment(mid,u,v)));
+      assert.ok(flatDistance>=pocket.diameterMm/2+.01-.0002,'V pass leaves the residue');
+    }
+    verifyFloor(pocket,flat,tipDiameterMm,final,spacing);
+    assert.throws(()=>verifyFloor(pocket,flat,tipDiameterMm,[],spacing),{code:'floor-not-cleared'});
+    assert.throws(()=>verifyFloor(pocket,flat,tipDiameterMm,final,spacing/10),{code:'floor-not-cleared'});
+    const ys=[...new Set(final.filter(l=>l.length===2&&l[0].y===l[1].y).map(l=>l[0].y))].sort((a,b)=>a-b);
+    assert.ok(ys.length>2);
+    const pitch=(Math.floor(spacing*10000)-2)/10000;
+    assert.ok(pitch<=spacing);
+    // Empty rows through already flat-cleared material do not become V paths.
+    for(const y of ys)assert.ok(Math.abs(y/pitch-Math.round(y/pitch))<.0001);
+    assert.ok(corners.flat().every(p=>p.x>=0&&p.x<=10&&p.y>=0&&p.y<=10&&p.z>=-3&&p.z<0));
+  }
+  const strip={geometry:[{closed:true,points:[[-5,-.5],[5,-.5],[5,.5],[-5,.5]]}],depthMm:3,diameterMm:.98};
+  const line=[[{x:-5,y:0,z:-3},{x:5,y:0,z:-3}]];
+  verifyFloor(strip,line,0);
+  assert.throws(()=>verifyFloor({...strip,diameterMm:.94},line,0),{code:'floor-not-cleared'});
+});
+
+test('CB-V2 a floor narrower than the flat bit is cleared by V passes alone',async t=>{
+  const {result,programs}=await reviewJob(t,d=>{
+    d.layers[0].geometry=[reviewOutline([[-10,-10],[10,-10],[10,10],[-10,10]]),
+      reviewOutline([[-8,-8],[-8,8],[8,8],[8,-8]])];
+    d.layers[0].depthLimitMm=.6;
+  });
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  assert.deepEqual(result.files.map(f=>f.tool.kind),['v']);
+  assert.equal(programs[0].reduce((z,[,b])=>Math.min(z,b[2]),0),-.6);
+  assert.deepEqual(result.layers[0].uses.map(u=>u.role),['v']);
+});
+
+test('CB-V2 V clearing covers a small separate floor the flat worker cannot enter',async t=>{
+  const {result}=await reviewJob(t,d=>{
+    d.layers[0].geometry=[...squareBar,{closed:true,points:[[25,0],[30,0],[30,20],[25,20]]}];
+  });
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  assert.deepEqual(result.files.map(f=>f.tool.kind),['flat','v']);
 });
