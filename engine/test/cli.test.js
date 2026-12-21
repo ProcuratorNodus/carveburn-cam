@@ -12,6 +12,8 @@ const { checkProgram, loadProfile } = require('../src/profile');
 
 const fixtures = join(__dirname, 'fixtures');
 const accept = join(fixtures, 'accept-0.1.json');
+const curved = join(fixtures, 'accept-curved-0.1.json');
+const curvedTools = join(fixtures, 'tools-curved-test.json');
 const sender = join(fixtures, 'profile-test.json');
 const program = join(fixtures, 'profile-program-test.json');
 const originalTools = join(fixtures, 'tools-test.json');
@@ -338,3 +340,55 @@ test('an existing empty destination is also refused', t => {
   error => error.status === 1 && error.stdout.includes('destination-exists'));
   assert.deepEqual(fs.readdirSync(dir), []);
 });
+
+test('curved ACCEPT publishes checked programs with the name on the top arc', t => {
+  const root = sandbox(t);
+  // Verify the new library changes only the small bit's id and diameter.
+  const library = edit(root, curvedTools, 'curved-tools.json', actual => {
+    const expected = readJson(tools);
+    const bit = expected.find(tool => tool.id === 'flat-2');
+    bit.id = 'flat-1.5';
+    bit.diameterMm = 1.5;
+    assert.deepEqual(actual, expected);
+  });
+  const { dir, result } = run(join(root, 'out'), { design: curved, library });
+  const names = ['1-flat-1.5.nc', '2-flat-6.35.nc'];
+  assert.equal(result.ok, true);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [...names, 'preview.svg', 'result.json']);
+  assert.match(nc(dir, 'preview.svg').toString(), /<svg\b/);
+  assert.deepEqual(result.files.map(file => file.name), names);
+  assert.deepEqual(result.layers, [
+    { id: 'name', uses: [{ file: 1, toolId: 'flat-1.5', role: 'cut' }] },
+    { id: 'cutout', uses: [{ file: 2, toolId: 'flat-6.35', role: 'cut' }] }
+  ]);
+  assert.equal(result.toolpaths.length, 2);
+  for (const [i, file] of result.files.entries()) {
+    const text = nc(dir, file.name).toString();
+    const checked = checkProgram(text, loadProfile(sender), { minZ: minZ[i] });
+    assert.ok(checked.ok, JSON.stringify(checked));
+    assert.ok(body(text).every(line => !/\b(?:S[\d.+-]|M[35]\b)/.test(line)));
+    const toolpath = result.toolpaths[i];
+    assert.equal(toolpath.file, i + 1);
+    assert.equal(Math.min(...toolpath.moves.flatMap(move => move.points.map(point => point[2]))), minZ[i]);
+  }
+  const cuts = result.toolpaths[0].moves.filter(move => move.kind === 'cut').flatMap(move => move.points);
+  assert.ok(cuts.length > 0);
+  for (const [x, y] of cuts) {
+    const radius = Math.hypot(x, y);
+    assert.ok(radius >= 33 && radius <= 45 && y > 30, `name cut point: ${x}, ${y}`);
+  }
+});
+
+for (const [label, library, code] of [
+  ['2 mm', tools, 'program-unsafe'],
+  ['3.175 mm', originalTools, 'feature-narrower-than-tool']
+]) {
+  test(`curved ACCEPT refuses the ${label} bit on the name with ${code}`, t => {
+    const { dir, result } = run(join(sandbox(t), 'out'), { design: curved, library, refused: true });
+    assert.equal(result.ok, false);
+    assert.ok(result.checks.some(check => check.code === code && check.layer === 'name' && check.severity === 'error'));
+    assert.deepEqual(fs.readdirSync(dir), ['result.json']);
+    assert.deepEqual(result.files, []);
+    assert.deepEqual(result.toolpaths, []);
+  });
+}
