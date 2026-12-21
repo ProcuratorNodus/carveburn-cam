@@ -464,7 +464,8 @@ fraction of D whose pitch cannot exceed D−2R. No fallback recipe is supplied.
 retain disabled candidates and report the admission reason against the exact
 matched layer. Legacy kinds retain their loader behavior. Form matching is
 exact before material admission; absent geometry matches are `no-matching-tool`.
-The first exact candidate determines admission, preserving library order.
+The first complete exact candidate wins admission; an incomplete exact candidate
+is retained for a named refusal only when no complete candidate matches.
 
 Matched form tools are recorded in each result file's `tool` with actual
 dimensions and model id/version (CB-BOWL1 removed the interim `layers[].tool`,
@@ -488,7 +489,7 @@ the last exactly the full depth; every depth cuts the same tracks (no flat
 rougher; `finishAllowanceMm` has nothing to leave and is not applied).
 
 Floor coverage is computed, not assumed: the centre region must lie within a
-(+ the geometry tolerance) of some track, which is what makes the promised flat
+(less the geometry tolerance and grid reserves) of some track, which is what makes the promised flat
 floor (centre region grown by a) fully machined. Nested offsets alone leave the
 middle of a circle, or a pocket between lobes; `coverFloor` adds a track along
 each remainder until the proof is empty, else `floor-coverage-insufficient`.
@@ -510,7 +511,7 @@ so mixed designs carry the same model identity (see below).
 Test oracle: `test/support/bowl-data.js` sweeps the cutter's own profile along
 the emitted moves into a height grid and compares it with an analytic wall.
 
-Bowl pockets, edge roundovers, perimeter channels, holding, fills and finish
+Edge roundovers, perimeter channels, holding, nonempty fills and finish
 are strictly read and validated, then refuse `operation-not-supported` naming
 the part before toolpath generation. Manifest `engineRefusal` codes remain test
 data for later units; no form-tool, fixture, fill or finish admission is implied.
@@ -564,3 +565,36 @@ all four ordinary kinds, malformed models, absent models, floor tools, no
 partial publication and 0.1 compatibility. Existing start-depth tests now
 supply synthetic Ava models required by 0.2; shared fixtures and golden
 programs are unchanged. Pending the driver's verification.
+
+## REVIEW-ENGINE-03 fixes (CB-ENG03-FF1)
+
+TRACED `src/bowl.js`: floor coverage subtracts tolerance from the physical
+flat radius; grid sliver removal has an additional inward reserve. Wall
+centres reserve rounding inward. Requested bowl reach is checked before
+quantization; emitted bowl depths round toward retained stock.
+
+TRACED `src/job.js`: generated cutter sweeps of all unrelated removals,
+including open engraving and compensated profiles, are checked against bowl
+regions (`layer-conflict`). Intentional floor children retain their exemption.
+This does not replace the separate floor-child conflict proof (F1/F2).
+
+TRACED `src/profile.js`: 0.2 programs check cutting radius below the stock top
+against both jig and work-area windows (`tool-envelope-collision`). Radius
+varies with depth for form, V and ball tools; a sloped segment conservatively
+uses its deepest radius throughout its endpoint box. 0.1 checks are unchanged.
+
+TRACED `src/job.js`: form recipes use max(recipe clearance, profile minimum).
+Clearance above the profile ceiling and program RPM differing from the
+profile's single authorized RPM refuse `tool-recipe-incomplete`. The current
+profile has no spindle range; no range or new profile field is invented.
+Sender mode retains its external spindle convention. Roundover generation
+remains unsupported, with recipe compatibility checked during admission.
+
+TRACED `src/job.js`: reader refusals recover only a recognized wire version;
+an invalid document remains disabled. Refused 0.2 diagnostics include the
+production default. `src/cutters.js` requires finite numeric supplied diameter
+and collet size before comparisons, preventing numeric strings winning admission.
+
+MEASURED regression evidence is recorded in the run directory; tests in
+`test/review-03.test.js` cover B1/B2/B3/B4/B7/F3 and rounding notes B5/B6.
+Pending the driver's verification.

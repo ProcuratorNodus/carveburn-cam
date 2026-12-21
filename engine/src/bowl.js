@@ -16,8 +16,7 @@ const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { cutterGeometry } = require('./cutters');
 
 const scale = 10000;
-// A two-grid-unit erosion reserve (0.0002 mm, far inside the 0.01 mm cutter
-// tolerance) keeps an exact-fit region representable, as in pocket.js.
+// Two grid units reserve rounding error toward retained material.
 const reserve = 2;
 
 function fail(code, message, at) {
@@ -44,7 +43,7 @@ function difference(subject, clip) {
   return result;
 }
 
-const centreUnits = radiusMm => Math.max(0, Math.round(radiusMm * scale) - reserve);
+const centreUnits = radiusMm => Math.ceil(radiusMm * scale) + reserve;
 
 // Closed tracks, outermost first: the region eroded by the bit radius and then
 // again by each pitch until nothing is left. `region` is arrays of [x, y].
@@ -63,15 +62,16 @@ function bowlRings(region, { radiusMm, pitchMm }) {
 }
 
 // The part of the reachable centre region that no flat disc of radius
-// flatRadiusMm (plus the tolerance) around a track reaches. An empty list is
+// flatRadiusMm (less the tolerance and a grid reserve) around a track reaches. An empty list is
 // the proof that the promised flat floor, the centre region dilated by the
 // flat radius, is fully machined: its outer ring is a track.
 function coverageRemainder(region, rings, { radiusMm, flatRadiusMm, toleranceMm }) {
   const centre = offset(toGrid(region), -centreUnits(radiusMm));
   if (!centre.length) return [];
   const tracks = toGrid(rings);
-  const covered = tracks.length ? offset(tracks, Math.round((flatRadiusMm + toleranceMm) * scale), Clipper.EndType.etOpenRound) : new Clipper.Paths();
+  const covered = tracks.length ? offset(tracks, Math.max(0, Math.floor((flatRadiusMm - toleranceMm) * scale) - 2 * reserve), Clipper.EndType.etOpenRound) : new Clipper.Paths();
   const left = covered.length ? difference(centre, covered) : centre;
+  // Remove grid slivers only after reserving twice this distance in the disc.
   return offset(left, -reserve).map(toMm);
 }
 

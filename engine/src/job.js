@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const { createHash } = require('node:crypto');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { readDesign } = require('./design');
-const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe } = require('./cutters');
+const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, stockCuttingRadius } = require('./cutters');
 const { validateProfile, loadTools, matchTool, checkProgram } = require('./profile');
 const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
@@ -119,8 +119,8 @@ function camFor(layer, tool, recipe, profile, depth, tabTop) {
     camZDepth: depth, // The worker takes positive depth and emits negative Z.
     camFeedrate: recipe.feed,
     camPlungerate: recipe.plunge,
-    camZClearance: profile.clearanceMm.min,
-    camSpindleRpm: profile.spindle.rpm ?? 0,
+    camZClearance: isFormTool(tool) ? Math.max(profile.clearanceMm.min, recipe.clearanceMm) : profile.clearanceMm.min,
+    camSpindleRpm: isFormTool(tool) ? recipe.rpm : profile.spindle.rpm ?? 0,
     tRampPlunge: 'No',
     // The legacy worker measures tab depth upward from the final pass.
     camTabDepth: layer.tabs ? depth + tabTop : 0,
@@ -575,15 +575,20 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   const profileBytes = fs.readFileSync(profilePath);
   const toolsBytes = fs.readFileSync(toolsPath);
   const { doc, checks } = readDesign(designBytes.toString('utf8'));
+  // Invalid documents remain disabled; only a recognized wire version is recovered.
+  let wireVersion = doc?.version;
+  if (!wireVersion) {
+    try { const v = JSON.parse(designBytes).version; if (['0.1', '0.2'].includes(v)) wireVersion = v; } catch {}
+  }
   const result = {
-    format: 'carveburn.result', version: doc?.version === '0.2' ? '0.2' : '0.1',
+    format: 'carveburn.result', version: wireVersion === '0.2' ? '0.2' : '0.1',
     documentId: doc?.id ?? inputId(designBytes), profileId: inputId(profileBytes),
     engine: { name: 'cb-engine', version: '0.1.0' },
     inputs: { documentSha256: sha256(designBytes), profileSha256: sha256(profileBytes), toolsSha256: sha256(toolsBytes) },
     ok: false, checks, layers: [], files: [], toolpaths: [], estimateMin: 0
   };
   // The 0.2 result shape carries the document's own production metadata.
-  if (doc?.version === '0.2') result.production = { fills: structuredClone(doc.fills ?? []), ...(doc.finish ? { finish: structuredClone(doc.finish) } : {}) };
+  if (wireVersion === '0.2') result.production = { fills: structuredClone(doc?.fills ?? []), ...(doc?.finish ? { finish: structuredClone(doc.finish) } : {}) };
   const destination = destinationFor(outDir, result.documentId);
   let profile, tools, unverified = false;
   try {
@@ -615,6 +620,11 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         try {
           validateCutter(tool);
           admitted = validateCutterRecipe(tool, doc.blank.material);
+          // Profiles currently authorize one exact program RPM, not a range.
+          if (profile && (admitted.clearanceMm > profile.clearanceMm.max ||
+              (profile.spindle.mode === 'program' && admitted.rpm !== profile.spindle.rpm))) {
+            throw Object.assign(new Error('Recipe clearance or RPM conflicts with the machine profile'), { code: 'tool-recipe-incomplete' });
+          }
         } catch (error) {
           report(result, error.code, error.message, layer.id);
           continue;
@@ -701,7 +711,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         }
         continue;
       }
-      const depth = round4(layer.through ? doc.blank.thicknessMm + profile.breakthroughMm : layer.depthMm);
+      const requestedDepth = layer.through ? doc.blank.thicknessMm + profile.breakthroughMm : layer.depthMm;
+      const depth = layer.operation === 'bowl-pocket' ? Math.floor(requestedDepth * 1e4) / 1e4 : round4(requestedDepth);
       const material = tool.materials[doc.blank.material];
       const recipe = { ...material, stepdownMm: round4(material.stepdownMm) };
       const bowl = layer.operation === 'bowl-pocket';
@@ -714,6 +725,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
       if (bowl) {
         try {
+          if (requestedDepth > tool.usableReachMm) throw Object.assign(new Error('Requested bowl depth exceeds usable reach'), { code: 'tool-reach-insufficient' });
           const plan = planBowl({ layer: { ...layer, depthMm: depth }, tool, recipe, toleranceMm: doc.geometryToleranceMm });
           Object.assign(result.layers.find(l => l.id === layer.id), { flatFloor: plan.flatFloor });
           jobs.set(layer.id, { layer, tool, depth, recipe, bowl: plan });
@@ -854,6 +866,28 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
                 return sweep && !clipRegions(envelope, sweep, Clipper.ClipType.ctDifference).length;
               })) report(result, 'floor-carve-outside-flat', 'Cutter swept envelope leaves the proved flat floor', parentId);
             }
+            if (doc.version === '0.2') {
+              // Use generated paths for every removal, including open engraving,
+              // drilling and compensated profiles. A floor child is intentional.
+              group.updateMatrixWorld(true);
+              const owner = doc.layers.find(l => l.id === parentId) ?? layer;
+              const others = doc.layers.filter(b => b.operation === 'bowl-pocket' && b.id !== id && owner.floorLayerId !== b.id);
+              for (const b of others) {
+                let conflict = false;
+                for (const line of cuttingLines(group)) {
+                  const pts = line.geometry.vertices.map(v => line.localToWorld(v.clone()));
+                  for (let k = 1; k < pts.length && !conflict; k++) {
+                    const a = pts[k - 1], c = pts[k];
+                    const radius = stockCuttingRadius(tool, Math.min(a.z, c.z));
+                    if (!radius) continue;
+                    const sweep = offsetPaths([[gridPoint(a), gridPoint(c)]], Math.ceil(radius * clipScale) + 2, Clipper.EndType.etOpenRound);
+                    conflict = clipRegions(sweep, regionGrid(b.geometry), Clipper.ClipType.ctIntersection).length > 0;
+                  }
+                  if (conflict) break;
+                }
+                if (conflict) report(result, 'layer-conflict', `Layer ${id} cuts across bowl ${b.id}`, id);
+              }
+            }
             if (fileHasErrors()) continue;
             if (layer.through && layer.tabs && !holdingTabsRemain(group, layer, tool, depth, tabTop, doc.geometryToleranceMm)) {
               report(result, 'feature-narrower-than-tool', 'Full-depth cutter sweep leaves no adequate holding tab', id);
@@ -882,9 +916,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           parts.push('M5\n');
         }
         const text = assembleProgram(parts, post, stamp ?? doc.createdAt);
-        const checked = checkProgram(text, profile, { minZ });
+        const checked = checkProgram(text, profile, { minZ, ...(doc.version === '0.2' ? { tool: jobs.get(file.layerIds[0]).tool } : {}) });
         if (!checked.ok) {
-          for (const message of checked.errors) report(result, 'program-unsafe', 'File ' + file.file + ': ' + message);
+          for (const message of checked.errors) report(result, message.includes('Cutting envelope') ? 'tool-envelope-collision' : 'program-unsafe', 'File ' + file.file + ': ' + message);
           continue;
         }
         const { moves, estimateMin } = parseFinal(text, rapidSpeed);
