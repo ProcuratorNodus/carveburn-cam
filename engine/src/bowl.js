@@ -167,7 +167,7 @@ function planBowl({ layer, tool, recipe, toleranceMm }) {
   const levels = depthLevels(depth, recipe.stepdownMm);
   envelopeChecks(tool, geometry, levels);
   const flat = offset(centre, Math.max(0, Math.round(a * scale) - 2 * reserve));
-  return { rings, levels, pitchMm: pitch, flatFloor: areaPaths(flat), toolDiameterMm: D };
+  return { rings, levels, pitchMm: pitch, flatFloor: areaPaths(flat), centre: centre.map(toMm), toolDiameterMm: D };
 }
 
 // One THREE line per track and depth. Inner tracks first, so the wall contour
