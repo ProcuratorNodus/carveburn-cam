@@ -155,3 +155,40 @@ for (const id of ['sienci-longmill-mk2-30x30', 'foxalien-4040-xe']) {
     }
   });
 }
+
+
+test('profile verification, settings and digest use the captured snapshot', async t => {
+  const root = sandbox(t);
+  const profilePath = write(root, 'snapshot.json', read(sender));
+  const captured = fs.readFileSync(profilePath);
+  const alternate = read(sender);
+  alternate.verified = false;
+  alternate.clearanceMm.min = 7;
+  const changed = Buffer.from(JSON.stringify(alternate));
+  const original = fs.readFileSync;
+  let reads = 0;
+  t.mock.method(fs, 'readFileSync', function(file, encoding) {
+    if (file !== profilePath) return original.apply(this, arguments);
+    const bytes = ++reads === 2 ? changed : captured;
+    return encoding ? bytes.toString(encoding) : bytes;
+  });
+  const result = await run(root, profilePath);
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  assert.equal(result.inputs.profileSha256, require('node:crypto').createHash('sha256').update(captured).digest('hex'));
+  const firstRapid = result.toolpaths[0].moves.find(m => m.kind === 'rapid');
+  assert.equal(firstRapid.points[0][2], JSON.parse(captured).clearanceMm.min);
+  assert.equal(reads, 1);
+});
+
+test('retry retains profile-unverified and preserves the existing refusal bytes', async t => {
+  const root = sandbox(t);
+  const profile = write(root, 'unverified.json', { ...read(sender), verified: false });
+  const first = await run(root, profile);
+  assertRefused(root, first);
+  const file = join(root, 'out', first.documentId.slice(0, 8), 'result.json');
+  const before = fs.readFileSync(file);
+  const retry = await run(root, profile);
+  assertRefused(root, retry);
+  assert.ok(retry.checks.some(c => c.code === 'destination-exists'));
+  assert.deepEqual(fs.readFileSync(file), before);
+});

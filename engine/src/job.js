@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const { createHash } = require('node:crypto');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { readDesign } = require('./design');
-const { loadProfile, loadTools, matchTool, checkProgram } = require('./profile');
+const { validateProfile, loadTools, matchTool, checkProgram } = require('./profile');
 const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
@@ -478,18 +478,22 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     ok: false, checks, layers: [], files: [], toolpaths: [], estimateMin: 0
   };
   const destination = destinationFor(outDir, result.documentId);
-  if (destination && exists(destination)) return refuseDestination(result);
   let profile, tools, unverified = false;
   try {
     // Read the state even when TODO markers prevent loading the machine limits.
-    unverified = JSON.parse(profileBytes).verified === false;
-    profile = loadProfile(profilePath);
+    const snapshot = JSON.parse(profileBytes);
+    unverified = snapshot.verified === false;
+    profile = validateProfile(snapshot);
     tools = loadTools(toolsPath);
-    if (!profileBytes.equals(fs.readFileSync(profilePath)) || !toolsBytes.equals(fs.readFileSync(toolsPath))) {
-      throw new Error('Profile or tools changed while being read');
+    if (!toolsBytes.equals(fs.readFileSync(toolsPath))) {
+      throw new Error('Tools changed while being read');
     }
   } catch (error) {
     report(result, 'field-invalid', error.message);
+  }
+  if (destination && exists(destination)) {
+    if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');
+    return refuseDestination(result);
   }
   const programs = [];
   if (doc) result.layers = doc.layers.map(({ id }) => ({ id, uses: [] }));
@@ -603,6 +607,13 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
                   tool.diameterMm / 2, recipe.stepover, depth, recipe.stepdownMm, legacy.THREE);
                 output = request;
               }
+              // The worker returns normally when its very first inset vanishes.
+              // Use the same reserved erosion as the collapsed-region remedy.
+              if (layer.operation === 'pocket' && !cuttingLines(output.userData.inflated).length) {
+                request.userData.inflated = require('./pocket').collapsedPocket(paths,
+                  tool.diameterMm / 2, recipe.stepover, depth, recipe.stepdownMm, legacy.THREE);
+                output = request;
+              }
             }
             const group = output.userData.inflated;
             if (group.userData.profileOffsetFailed) {
@@ -649,13 +660,14 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           continue;
         }
         const { moves, estimateMin } = parseFinal(text, rapidSpeed);
-        const name = file.file + '-' + file.toolId + '.nc';
+        const fileNumber = result.files.length + 1;
+        const name = fileNumber + '-' + file.toolId + '.nc';
         programs.push({ name, text });
         result.files.push({ name, tool: toolSummary(jobs.get(file.layerIds[0]).tool), estimateMin, sha256: sha256(text) });
-        result.toolpaths.push({ file: file.file, moves });
+        result.toolpaths.push({ file: fileNumber, moves });
         for (const id of writtenIds) {
           const job = jobs.get(id);
-          result.layers.find(layer => layer.id === (job.parentId ?? id)).uses.push({ file: file.file, toolId: file.toolId, role: job.role ?? 'cut' });
+          result.layers.find(layer => layer.id === (job.parentId ?? id)).uses.push({ file: fileNumber, toolId: file.toolId, role: job.role ?? 'cut' });
         }
       }
     }

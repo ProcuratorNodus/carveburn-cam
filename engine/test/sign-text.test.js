@@ -92,3 +92,33 @@ test('real positive or nonfinite bundle Z still refuses with the decoded value',
       error => error.code === 'program-unsafe' && error.message.includes(`z=${badZ} mm`));
   }
 });
+
+
+for (const [name, width] of [['slot', 20], ['square', 4], ['undersized', 20]]) {
+  test(`fully collapsed ${name} pocket respects cutter clearance and depth`, async t => {
+    const height = name === 'undersized' ? 3.8 : 4;
+    const outer = { closed: true, points: [[-width/2,-height/2],[width/2,-height/2],
+      [width/2,height/2],[-width/2,height/2]] };
+    const result = await pocketJob(t, [outer], 4);
+    if (name === 'undersized') {
+      assert.equal(result.ok, false);
+      assert.ok(result.checks.some(c => c.code === 'feature-narrower-than-tool'));
+      assert.deepEqual(result.files, []);
+      return;
+    }
+    assert.equal(result.ok, true, JSON.stringify(result.checks));
+    assert.equal(result.files.length, 1);
+    // Every written cutting endpoint stays within the eroded rectangle;
+    // convexity proves the same bound between endpoints (0.01 mm rule).
+    const points = result.toolpaths[0].moves.filter(m => m.kind === 'cut').flatMap(m => m.points);
+    for (const [x,y,z] of points) {
+      assert.ok(Math.abs(x) <= width/2-2+.01);
+      assert.ok(Math.abs(y) <= .01);
+      assert.ok(z >= -1.5);
+    }
+    const floor = points.filter(p => p[2] === -1.5);
+    assert.ok(floor.length);
+    assert.ok(Math.min(...floor.map(p=>p[0])) <= -(width/2-2)+.01);
+    assert.ok(Math.max(...floor.map(p=>p[0])) >= width/2-2-.01);
+  });
+}

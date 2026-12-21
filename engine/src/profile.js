@@ -50,7 +50,12 @@ function normalizeWord(word) {
 }
 
 function loadProfile(path) {
-  const profile = requireObject(readJson(path), 'profile');
+  return validateProfile(readJson(path));
+}
+
+// Validate the exact snapshot whose digest the job records.
+function validateProfile(profile) {
+  requireObject(profile, 'profile');
   refuseTodo(profile);
   requireString(profile.id, 'id');
   if (typeof profile.verified !== 'boolean') throw new Error('verified must be a boolean');
@@ -303,4 +308,4 @@ function checkProgram(gcode, profile, bounds) {
   return { ok: errors.length === 0, errors };
 }
 
-module.exports = { loadProfile, loadTools, matchTool, checkProgram };
+module.exports = { loadProfile, validateProfile, loadTools, matchTool, checkProgram };

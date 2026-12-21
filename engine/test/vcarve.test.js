@@ -551,6 +551,9 @@ test('CB-V2 a floor narrower than the flat bit is cleared by V passes alone',asy
   assert.deepEqual(result.files.map(f=>f.tool.kind),['v']);
   assert.equal(programs[0].reduce((z,[,b])=>Math.min(z,b[2]),0),-.6);
   assert.deepEqual(result.layers[0].uses.map(u=>u.role),['v']);
+  assert.deepEqual(result.files.map(f=>f.name), ['1-v-60.nc']);
+  assert.equal(result.toolpaths[0].file, 1);
+  assert.equal(result.layers[0].uses[0].file, 1);
 });
 
 test('CB-V2 V clearing covers a small separate floor the flat worker cannot enter',async t=>{
