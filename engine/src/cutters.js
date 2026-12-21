@@ -7,6 +7,8 @@ const isFormTool = tool => ['bowl', 'roundover'].includes(tool.kind);
 function need(ok, field, code = 'tool-geometry-incomplete') {
   if (!ok) throw Object.assign(new Error(`${field} is missing or inconsistent`), { code });
 }
+// Floating-point slack for a declared roundover diameter against 2R + tip.
+const diameterToleranceMm = 1e-6;
 const positive = n => Number.isFinite(n) && n > 0;
 const nonnegative = n => Number.isFinite(n) && n >= 0;
 const text = s => typeof s === 'string' && s.trim().length > 0;
@@ -19,10 +21,10 @@ function validateCutter(tool) {
     need(positive(tool.radiusMm), 'radiusMm');
     need(nonnegative(tool.tipDiameterMm), 'tipDiameterMm');
     need(tool.datum?.kind === 'radius-bottom' && nonnegative(tool.datum.tipBelowDatumMm), 'datum');
-    need(tool.diameterMm === undefined || tool.diameterMm === 2 * tool.radiusMm + tool.tipDiameterMm, 'diameterMm');
+    need(tool.diameterMm === undefined || Math.abs(tool.diameterMm - (2 * tool.radiusMm + tool.tipDiameterMm)) <= diameterToleranceMm, 'diameterMm');
   }
   need(text(tool.model?.id) && text(tool.model?.version) && text(tool.model?.source), 'model');
-  need(positive(tool.cutLengthMm) && tool.cutLengthMm >= (tool.cornerRadiusMm ?? tool.radiusMm), 'cutLengthMm');
+  need(positive(tool.cutLengthMm) && tool.cutLengthMm >= (tool.kind === 'bowl' ? tool.cornerRadiusMm : tool.radiusMm), 'cutLengthMm');
   need(positive(tool.shankDiameterMm), 'shankDiameterMm');
   need(typeof tool.plungeCapable === 'boolean', 'plungeCapable');
   need(text(tool.spindle?.id) && tool.spindle.colletDiameterMm === tool.shankDiameterMm, 'spindle');

@@ -402,13 +402,25 @@ The reader dispatches literal versions 0.1 and 0.2. Schema and shared fixture
 bytes are frozen from shop d7870b3. Version 0.1 retains its original stages,
 render hints and zero-only `startDepthMm`; golden programs are unchanged.
 
-In 0.2, floor V-carves name `floorLayerId`: an earlier flat pocket at exactly
-the start depth. The region and the actual cutter swept discs, reserving the
-geometry tolerance, must fit its proved cleared floor (including islands and
-rounded corners). Only actual zero-tip V tools are supported on a floor.
-Depth limits remain relative to that floor; total depth must leave the stock's
-minimum floor. As in E4, a carve exceeding the remaining stock budget refuses
-`depth-beyond-stock` rather than silently reducing its intended depth.
+In 0.2, floor V-carves name `floorLayerId`: a flat pocket at exactly the start
+depth, in any document position (stage order runs it first). The region and the
+actual cutter swept discs, reserving the geometry tolerance, must fit its proved
+cleared floor (including islands and rounded corners). Only actual zero-tip V
+tools are supported on a floor; an omitted tip diameter is zero. Depth limits
+remain relative to that floor. The V-carve gets the stock budget T - minFloor -
+start, so `limitMm` and `limitedBy` report it and a label over the budget is
+capped with `depth-limited` (a floor tool then clears the rest); only a start
+that leaves no budget refuses `depth-beyond-stock`.
+
+R-01 (REVIEW-ENGINE-02): the floor is proved on the parent's own sweep, so any
+other layer (not the parent, not the label's own floor tool) that reaches below
+the start depth and whose removal footprint meets the label region refuses
+`layer-conflict` on the label, whether it runs before or after it, and nothing
+is published. Footprints are conservative: pocket, V and drill regions as
+filled; strokes padded by the cutter radius; a closed profile off the line as a
+band of one cutter diameter either side. Layers that do not touch the label, or
+do not reach below the start, still publish. Two overlapping floor labels
+conflict with each other. `fills: []` is the default, not a refusal.
 
 Stable scheduling honors `after`, floor dependencies and mandatory stages;
 unsatisfiable prerequisites refuse `sequence-invalid`. Consecutive tool uses
