@@ -1,0 +1,40 @@
+{
+  "id": "foxalien-4040-xe",
+  "verified": false,
+  "owner": "carveburn",
+  "controller": "TODO-from-gSender",
+  "workMm": {
+    "x": 381,
+    "y": 381,
+    "z": "TODO-from-gSender"
+  },
+  "maxFeed": {
+    "xy": "TODO-from-gSender",
+    "z": "TODO-from-gSender"
+  },
+  "jig": {
+    "originMm": "TODO-from-gSender",
+    "xyWindowMm": "TODO-from-gSender"
+  },
+  "clearanceMm": "TODO-from-gSender",
+  "spindle": {
+    "mode": "TODO-from-gSender"
+  },
+  "breakthroughMm": "TODO-from-gSender",
+  "post": {
+    "startGcode": "TODO-from-gSender",
+    "endGcode": "TODO-from-gSender",
+    "extraWords": "TODO-from-gSender"
+  },
+  "sources": {
+    "workMm.x": {
+      "measured": "Joel, 2026-12-21, owner: 15 in (381 mm)",
+      "date": "2026-12-21"
+    },
+    "workMm.y": {
+      "measured": "Joel, 2026-12-21, owner: 15 in (381 mm)",
+      "date": "2026-12-21"
+    }
+  },
+  "notes": "Reference profile. Research could not reach the 4040-XE specifications; all other machine values await confirmation. Do not substitute XE-PRO specifications."
+}

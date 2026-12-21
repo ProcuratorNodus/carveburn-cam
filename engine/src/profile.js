@@ -53,6 +53,21 @@ function loadProfile(path) {
   const profile = requireObject(readJson(path), 'profile');
   refuseTodo(profile);
   requireString(profile.id, 'id');
+  if (typeof profile.verified !== 'boolean') throw new Error('verified must be a boolean');
+  requireString(profile.owner, 'owner');
+  if (profile.sources !== undefined) {
+    requireObject(profile.sources, 'sources');
+    for (const [field, source] of Object.entries(profile.sources)) {
+      const name = `sources.${field}`;
+      requireObject(source, name);
+      requireString(source.date, `${name}.date`);
+      if (source.url === undefined && source.measured === undefined) {
+        throw new Error(`${name} must have a url or measured note`);
+      }
+      if (source.url !== undefined) requireString(source.url, `${name}.url`);
+      if (source.measured !== undefined) requireString(source.measured, `${name}.measured`);
+    }
+  }
   requireChoice(profile.controller, 'controller', ['grbl', 'grblHAL']);
 
   const work = requireObject(profile.workMm, 'workMm');

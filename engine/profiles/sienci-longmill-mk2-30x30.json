@@ -1,0 +1,60 @@
+{
+  "id": "sienci-longmill-mk2-30x30",
+  "verified": false,
+  "owner": "carveburn",
+  "controller": "grblHAL",
+  "workMm": {
+    "x": 820,
+    "y": 868,
+    "z": 126
+  },
+  "maxFeed": {
+    "xy": 4000,
+    "z": 3000
+  },
+  "jig": {
+    "originMm": "TODO-from-gSender",
+    "xyWindowMm": "TODO-from-gSender"
+  },
+  "clearanceMm": "TODO-from-gSender",
+  "spindle": {
+    "mode": "sender"
+  },
+  "breakthroughMm": "TODO-from-gSender",
+  "post": {
+    "startGcode": "TODO-from-gSender",
+    "endGcode": "TODO-from-gSender",
+    "extraWords": "TODO-from-gSender"
+  },
+  "sources": {
+    "workMm.x": {
+      "url": "https://sienci.com/wp-content/uploads/2021/12/LongMill-MK2-48x30-30x30-and-12x30-dimensions.pdf",
+      "date": "2026-12-21"
+    },
+    "workMm.y": {
+      "url": "https://sienci.com/wp-content/uploads/2021/12/LongMill-MK2-48x30-30x30-and-12x30-dimensions.pdf",
+      "date": "2026-12-21"
+    },
+    "workMm.z": {
+      "url": "https://sienci.com/wp-content/uploads/2021/12/LongMill-MK2-48x30-30x30-and-12x30-dimensions.pdf",
+      "date": "2026-12-21"
+    },
+    "maxFeed.xy": {
+      "url": "https://resources.sienci.com/view/lmk2-mk2-specs/",
+      "date": "2026-12-21"
+    },
+    "maxFeed.z": {
+      "url": "https://resources.sienci.com/view/lmk2-mk2-specs/",
+      "date": "2026-12-21"
+    },
+    "controller": {
+      "measured": "Joel, owner: SuperLongBoard selection; grblHAL",
+      "date": "2026-12-16"
+    },
+    "spindle.mode": {
+      "measured": "Joel, owner: sender start and stop code",
+      "date": "2026-12-16"
+    }
+  },
+  "notes": "Internet defaults only: cutting envelope is about 820 x 868 x 126 mm; rates are cutting maxima, not separately published rapid limits. Confirm travel, rates, jig, clearance, breakthrough and custom post on the machine before verification."
+}

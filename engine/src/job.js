@@ -479,8 +479,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   };
   const destination = destinationFor(outDir, result.documentId);
   if (destination && exists(destination)) return refuseDestination(result);
-  let profile, tools;
+  let profile, tools, unverified = false;
   try {
+    // Read the state even when TODO markers prevent loading the machine limits.
+    unverified = JSON.parse(profileBytes).verified === false;
     profile = loadProfile(profilePath);
     tools = loadTools(toolsPath);
     if (!profileBytes.equals(fs.readFileSync(profilePath)) || !toolsBytes.equals(fs.readFileSync(toolsPath))) {
@@ -641,6 +643,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
     }
   }
+  // Keep all ordinary diagnostics, including generated-program checks, before
+  // refusing publication. Programs are held in memory until publish sees ok.
+  if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');
   result.ok = !hasErrors(result);
   if (result.ok) {
     result.estimateMin = result.files.reduce((sum, file) => sum + file.estimateMin, 0);

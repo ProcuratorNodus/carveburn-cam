@@ -3,6 +3,30 @@
 This unit is pending the driver's verification. The engine is based on
 OpenBuilds CAM and licensed under AGPL-3.0.
 
+## Verification and provenance (CB-S1E)
+
+TRACED `engine/src/profile.js`: profiles require `verified` (boolean) and
+`owner` (string: `carveburn` today, a maker id later). Optional `sources`
+maps field paths such as `workMm.x` to `{ "url": "…", "date": "2026-12-21" }`
+or `{ "measured": "on the machine", "date": "2026-12-21" }`. Measurement
+notes may also identify owner reports or synthetic fixtures. Sources are
+provenance only; loading never fetches a URL or contacts a machine.
+
+TRACED `engine/src/job.js`: a complete unverified profile runs the ordinary
+checks, then gains the error `profile-unverified`. No program is written.
+Verified profiles retain the existing result shape and program bytes.
+Only mark a profile verified after its limits and setup are confirmed on
+the machine; neither an internet citation nor an owner id verifies it.
+
+TRACED `engine/profiles/`: the LongMill file holds approximate published
+cutting travel and cutting maxima with dated Sienci citations; the FoxAlien
+reference holds the owner's 15-inch XY report. Both remain unverified.
+Unknown settings, including the jig, clearance, breakthrough and custom
+post, remain `TODO-from-gSender`. The existing loader refuses these files
+until those settings are supplied. Runs report both that refusal and
+`profile-unverified`; these files can be inspected as JSON for comparison.
+Allowing incomplete profiles to load requires a separate contract decision.
+
 - TRACED `engine/src/profile.js:41-84` implements the Task 7 machine profile
   loader. Both controller kinds and spindle modes are supported. Program mode
   requires RPM and accepts optional spin-up seconds. The custom post retains
