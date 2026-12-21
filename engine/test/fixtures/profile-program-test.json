@@ -1,6 +1,7 @@
 {
   "id": "synthetic-program",
   "verified": true,
+  "minWebMm": 3,
   "owner": "carveburn",
   "sources": { "id": { "measured": "synthetic test fixture", "date": "2026-12-21" } },
   "controller": "grblHAL",
