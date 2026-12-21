@@ -7,3 +7,9 @@ The canonical schema is maintained on the layout side. Both copies must change t
 The copy at `33af6ca` corrects the exported schema to require exactly two coordinates per point and adds `refuse-long-point-0.1.json`, which gives one accepted-fixture point a third coordinate. This correction keeps format 0.1; the engine reader already refuses such points.
 
 The copy at `7f00ec7` adds `accept-curved-0.1.json`: synthetic "Ava" at 16 mm in Lato Bold on the top arc, with the cut-out. The schema and the other three fixtures are unchanged from `33af6ca`. Curved text remains ordinary closed outlines in format 0.1; no engine change is needed. CLI tests use `tools-curved-test.json` (a synthetic 1.5 mm flat bit) to publish it and retain refusal coverage for the 2 mm and 3.175 mm bits.
+
+The four `accept-{ring,side,monogram,arched}-0.1.json` fixtures are byte copies generated at shop commit `d3efe9e` (Lato Bold, with cut-out); CLI tests pin their SHA-256. Bit outcomes below are ordered 3.175 mm / 2 mm / 1/16 in (1.5875 mm) / 1.5 mm / 1.2 mm; “narrow” = `feature-narrower-than-tool`, “unsafe” = `program-unsafe`, both on `name`. Every publish has one `inside-corner-tighter-than-tool` warning; the new libraries are `tools-1-16in-test.json` and `tools-fine-test.json` (1.2 mm, stepdown 0.5 mm).
+- Monogram JMS: publishes / publishes / publishes / publishes / unmeasured.
+- Arched Elizabeth (arch, bend 0.25): narrow / unsafe / publishes / publishes / unmeasured.
+- Ring The Hendersons (12 mm): narrow / narrow / narrow / unsafe / publishes.
+- Side Ava (14 mm, stacked west): narrow / narrow / unsafe / unsafe / publishes.

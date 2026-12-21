@@ -1,0 +1,1 @@
+[{"id": "flat-6.35", "kind": "flat", "diameterMm": 6.35, "cutLengthMm": 20, "materials": {"maple": {"feed": 1200, "plunge": 300, "stepdownMm": 2, "stepover": 0.4}}}, {"id": "flat-1.2", "kind": "flat", "diameterMm": 1.2, "cutLengthMm": 12, "materials": {"maple": {"feed": 900, "plunge": 250, "stepdownMm": 0.5, "stepover": 0.4}}}]
