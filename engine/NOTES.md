@@ -509,3 +509,37 @@ gone. Mixed designs: flat and V tools have no `model` in the tool library, which
 the shop's 0.2 file tool requires, so those results are not yet shop-valid.
 Test oracle: `test/support/bowl-data.js` sweeps the cutter's own profile along
 the emitted moves into a height grid and compares it with an analytic wall.
+
+Bowl pockets, edge roundovers, perimeter channels, holding, fills and finish
+are strictly read and validated, then refuse `operation-not-supported` naming
+the part before toolpath generation. Manifest `engineRefusal` codes remain test
+data for later units; no form-tool, fixture, fill or finish admission is implied.
+
+### CB-V4: floor-cleanup travel
+
+TRACED `vcarve.js` `floorCorners` uses a cone-derived pitch (0.05 mm maximum
+ridge), independent of the flat tool's diameter-based pocket stepover. Narrow
+floors that the selected flat tool cannot enter therefore need many V rows.
+Previously each clipped row was a separate writer line, causing a retract,
+XY rapid, return to Z0 and full-depth entry, often across distant letters.
+This travel, rather than sideways cutting at plunge feed, dominated the sign
+estimates. Size/angle changes can create a floor or make a flat tool fit it;
+those geometric thresholds are correct, but amplified the travel defect.
+
+`linkFloorRows` now visits nearby endpoints first within each depth batch.
+It joins short links only inside the legal V-centre floor, clipping the whole
+connector against holes; where a chord crosses an island it follows a short
+walk along the existing floor boundary. Every original cleanup segment and
+pass depth remains. Medial paths, floor coverage/ridge checks, feeds and the
+parity writer are unchanged. A disconnected region still requires a retract.
+
+Precedent: [Vectric VCarve Toolpath](https://docs.vectric.com/docs/Spark/V1.0/ENU/Help/page/vcarve-toolpath-creator/index.html)
+separates flat-area clearance from V detail;
+[F-Engrave's manual](https://www.scorchworks.com/Fengrave/fengrave_doc.html)
+describes a separate V-bit cleanup step for regions the straight cutter cannot
+reach. The existing two-tool strategy and cone-derived finish pitch are
+retained. A smaller flat floor tool can reach more narrow regions, but its
+slower recipe and extra clearing may offset that benefit; compare estimates.
+MEASURED RED/GREEN tests in `vcarve-travel.test.js` and `vcarve.test.js` cover
+serpentine entries, retained segments, islands, concavities and depth order.
+Run-specific timing tables and input provenance live outside the public fork.

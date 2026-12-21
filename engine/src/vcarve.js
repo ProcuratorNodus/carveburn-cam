@@ -347,4 +347,88 @@ function vCarveJob(outlines, options) {
   return { vPaths, ...(flatPocket ? { flatPocket } : {}), limitMm, limitedBy };
 }
 
-module.exports = { bundledVCarve, vCarveJob, verifyFloor, floorCorners };
+// Keep the original floor segments, but visit nearby row ends first. Join only
+// short, constant-depth links proved inside the legal V-centre floor region.
+// Clipping the whole open connector also rejects crossings through holes.
+function linkFloorRows(lines, flatPocket, spacing) {
+  const floor = toGrid(flatPocket.geometry);
+  const result = [];
+  const linkSafe = (a, b) => {
+    if (a.x === b.x && a.y === b.y) return true;
+    const clip = new Clipper.Clipper();
+    clip.AddPath([a, b].map(p => ({ X: Math.round(p.x * scale), Y: Math.round(p.y * scale) })),
+      Clipper.PolyType.ptSubject, false);
+    clip.AddPaths(floor, Clipper.PolyType.ptClip, true);
+    const tree = new Clipper.PolyTree();
+    clip.Execute(Clipper.ClipType.ctDifference, tree, Clipper.PolyFillType.pftNonZero, Clipper.PolyFillType.pftNonZero);
+    return Clipper.Clipper.OpenPathsFromPolyTree(tree).length === 0;
+  };
+  const boundaryLink = (a, b) => {
+    // Row endpoints from the integer clip lie on a floor edge. Locate both
+    // on the same ring, then choose the shorter boundary walk. A chord on
+    // the concave side of a ring could cross a retained island instead.
+    const locate = (ring, p) => {
+      for (let i = 0; i < ring.length; i++) {
+        const u = ring[i], v = ring[(i + 1) % ring.length];
+        if (edgeDistance(p, [u.X / scale, u.Y / scale], [v.X / scale, v.Y / scale]) <= 0.00015) return i;
+      }
+      return -1;
+    };
+    for (const ring of floor) {
+      const i = locate(ring, a), j = locate(ring, b);
+      if (i < 0 || j < 0) continue;
+      const walks = [];
+      for (const direction of [1, -1]) {
+        const walk = [];
+        let k = i;
+        while (k !== j) {
+          const vertex = ring[(k + (direction === 1 ? 1 : 0)) % ring.length];
+          walk.push({x: vertex.X / scale, y: vertex.Y / scale, z: a.z});
+          k = (k + direction + ring.length) % ring.length;
+        }
+        walk.push(b);
+        let previous = a, length = 0;
+        for (const p of walk) { length += Math.hypot(p.x - previous.x, p.y - previous.y); previous = p; }
+        walks.push({walk, length});
+      }
+      const best = walks.sort((u,v) => u.length - v.length)[0];
+      if (best.length <= 4 * spacing) return best.walk;
+    }
+  };
+  // Keep depth batches in their original order: no joining later stepdowns
+  // ahead of the earlier roughing passes, even when their XY ends coincide.
+  for (let start = 0; start < lines.length;) {
+    const z = lines[start][0].z;
+    let end = start + 1;
+    while (end < lines.length && lines[end].every(p => p.z === z)) end++;
+    const remaining = lines.slice(start, end);
+    let run;
+    while (remaining.length) {
+      const a = run?.at(-1);
+      let best = 0, reverse = false, distance = Infinity;
+      if (a) for (let i = 0; i < remaining.length; i++) {
+        for (const flip of [false, true]) {
+          const b = flip ? remaining[i].at(-1) : remaining[i][0];
+          const d = (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+          if (d < distance) { best = i; reverse = flip; distance = d; }
+        }
+      }
+      const next = remaining.splice(best, 1)[0].slice();
+      if (reverse) next.reverse();
+      let connector;
+      if (a && distance <= (2 * spacing) ** 2 && next.every(p => p.z === z)) {
+        connector = linkSafe(a, next[0]) ? [next[0]] : boundaryLink(a, next[0]);
+      }
+      if (connector) {
+        run.push(...connector, ...next.slice(1));
+      } else {
+        run = next;
+        result.push(run);
+      }
+    }
+    start = end;
+  }
+  return result;
+}
+
+module.exports = { linkFloorRows, bundledVCarve, vCarveJob, verifyFloor, floorCorners };

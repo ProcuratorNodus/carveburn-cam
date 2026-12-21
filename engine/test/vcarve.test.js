@@ -563,3 +563,18 @@ test('CB-V2 V clearing covers a small separate floor the flat worker cannot ente
   assert.equal(result.ok,true,JSON.stringify(result.checks));
   assert.deepEqual(result.files.map(f=>f.tool.kind),['flat','v']);
 });
+
+test('CB-V4 published square floor avoids a separate plunge for every cleanup row', async t => {
+  const {result,dir,profile} = await runV(t, doc => {
+    doc.layers = [doc.layers[0]];
+    doc.layers[0].geometry = squareBar;
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  const file = result.files.find(f => f.tool.kind === 'v');
+  const text = fs.readFileSync(path.join(dir,file.name), 'utf8');
+  assert.equal(checkProgram(text,profile,{minZ:-3}).ok,true);
+  const entries = (text.match(/Direct Plunge/g) ?? []).length;
+  t.diagnostic(`V entries: ${entries}`);
+  assert.ok(entries < 80, `excessive cleanup entries: ${entries}`);
+  assert.equal(Math.min(...programSegments(text).flatMap(s=>s.map(p=>p[2]))), -3);
+});
