@@ -62,8 +62,12 @@ function addText() {
 
 // FONTS
 
+// OpenBuilds' own Google Fonts API key was removed from this fork (see
+// MODIFICATIONS.md). To use the browser text tool, set your own key here.
+var GOOGLE_FONTS_API_KEY = '';
+
 // Fetch GoogleFonts List
-// $.get('https://www.googleapis.com/webfonts/v1/webfonts?key=AIzaSyB6CfNzjx-T-iGR4-1ECG1bmZ0eNU-4cTU', function (result) {
+// $.get('https://www.googleapis.com/webfonts/v1/webfonts?key=YOUR_KEY', function (result) {
 //   console.log(result)
 // });
 
@@ -88,7 +92,11 @@ var getFont = function(url) {
 function getFontList() {
   return new RSVP.Promise(
     function(resolve, reject) {
-      $.get('https://www.googleapis.com/webfonts/v1/webfonts?key=AIzaSyCx9m5LJdE0eljjfS-6UMymK2uoeqhFzuo', function(result) {
+      if (!GOOGLE_FONTS_API_KEY) {
+        reject(new Error('No Google Fonts API key is set in js/basic-cad-text.js'));
+        return;
+      }
+      $.get('https://www.googleapis.com/webfonts/v1/webfonts?key=' + encodeURIComponent(GOOGLE_FONTS_API_KEY), function(result) {
         resolve(result.items);
       });
     });
