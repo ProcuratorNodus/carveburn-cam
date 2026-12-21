@@ -310,9 +310,12 @@ test('a missing matching bit or an unsupported document version publishes only a
   const noMatch = run(join(root, 'missing'), { library, refused: true });
   assert.ok(noMatch.result.checks.some(check => check.code === 'no-matching-tool' && check.layer === 'name'));
   assert.deepEqual(fs.readdirSync(noMatch.dir), ['result.json']);
-  const version = run(join(root, 'version'), { design: join(fixtures, 'refuse-0.2.json'), refused: true });
+  const version = run(join(root, 'version'), { design: join(fixtures, 'refuse-unknown-version.json'), refused: true });
   assert.ok(version.result.checks.some(check => check.code === 'version-unsupported'));
   assert.deepEqual(fs.readdirSync(version.dir), ['result.json']);
+  const invalidV02 = run(join(root, 'invalid-v02'), { design: join(fixtures, 'refuse-0.2.json'), refused: true });
+  assert.ok(invalidV02.result.checks.some(check => check.code === 'field-invalid'));
+  assert.deepEqual(fs.readdirSync(invalidV02.dir), ['result.json']);
 });
 
 test('runDesign returns the published result, and concurrent publication refuses the second job', async t => {

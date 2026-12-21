@@ -395,3 +395,26 @@ V Z at or below the start, flat and corner cleanup at absolute depth, whole
 region containment, stock floor, tolerance and invalid fields. Surface zero
 and omitted start produce identical programs and toolpaths. Pending the
 driver's verification; bowl bits remain a later unit.
+
+## Format 0.2
+
+The reader dispatches literal versions 0.1 and 0.2. Schema and shared fixture
+bytes are frozen from shop d7870b3. Version 0.1 retains its original stages,
+render hints and zero-only `startDepthMm`; golden programs are unchanged.
+
+In 0.2, floor V-carves name `floorLayerId`: an earlier flat pocket at exactly
+the start depth. The region and the actual cutter swept discs, reserving the
+geometry tolerance, must fit its proved cleared floor (including islands and
+rounded corners). Only actual zero-tip V tools are supported on a floor.
+Depth limits remain relative to that floor; total depth must leave the stock's
+minimum floor. As in E4, a carve exceeding the remaining stock budget refuses
+`depth-beyond-stock` rather than silently reducing its intended depth.
+
+Stable scheduling honors `after`, floor dependencies and mandatory stages;
+unsatisfiable prerequisites refuse `sequence-invalid`. Consecutive tool uses
+share a program only within a 0.2 stage, including internal V floor clearing.
+
+Bowl pockets, edge roundovers, perimeter channels, holding, fills and finish
+are strictly read and validated, then refuse `operation-not-supported` naming
+the part before toolpath generation. Manifest `engineRefusal` codes remain test
+data for later units; no form-tool, fixture, fill or finish admission is implied.

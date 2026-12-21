@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// based on OpenBuilds CAM
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { readDesign } = require('../src/design');
+const fixtures = path.join(__dirname, 'fixtures');
+test('shop key tray 0.2 reads', () => {
+  const result = readDesign(fs.readFileSync(path.join(fixtures, 'accept-key-tray-0.2.json'), 'utf8'));
+  assert.deepEqual(result.checks, []);
+  assert.equal(result.doc.version, '0.2');
+});
+
+for (const fixture of require('./fixtures/manifest.json')) {
+  test('manifest verdict: ' + fixture.file, () => {
+    const value = fs.readFileSync(path.join(fixtures, fixture.file), 'utf8');
+    const result = readDesign(value);
+    if (fixture.schema === 'accept') {
+      assert.deepEqual(result.checks, []);
+      assert.deepEqual(result.doc, JSON.parse(value));
+    } else {
+      assert.equal(result.doc, null);
+      assert.ok(result.checks.some(c => c.code === fixture.code), JSON.stringify(result.checks));
+    }
+  });
+}
+
+const { tmpdir } = require('node:os');
+const { runDesign } = require('../src/job');
+// engineRefusal remains future-unit data; today these intents are unsupported.
+for (const fixture of require('./fixtures/manifest.json').filter(f => f.schema === 'accept')) {
+  test('unimplemented intent prevents publication: ' + fixture.file + (fixture.engineRefusal ? ' (future ' + fixture.engineRefusal + ')' : ''), async t => {
+    const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-v02-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const result = await runDesign({ designPath: path.join(fixtures, fixture.file),
+      toolsPath: path.join(fixtures, 'tools-test.json'), profilePath: path.join(fixtures, 'profile-test.json'), outDir: root });
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.files, []);
+    assert.deepEqual(result.toolpaths, []);
+    assert.ok(result.checks.some(c => c.code === 'operation-not-supported'), JSON.stringify(result.checks));
+    assert.ok(!fs.readdirSync(root, { recursive: true }).some(p => p.endsWith('.nc')));
+  });
+}
+
+test('each unsupported production part is named before publication', async t => {
+  for (const part of ['bowl-pocket', 'edge-roundover', 'perimeter-channel', 'holding', 'fills', 'finish']) {
+    const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-v02-part-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const result = await runDesign({ designPath: path.join(fixtures, 'accept-key-tray-0.2.json'),
+      toolsPath: path.join(fixtures, 'tools-test.json'), profilePath: path.join(fixtures, 'profile-test.json'), outDir: root });
+    assert.ok(result.checks.some(c => c.code === 'operation-not-supported' && c.message.includes(part)), part);
+  }
+});
+
+test('strict version-specific fields at every extended level', () => {
+  const tray = JSON.parse(fs.readFileSync(path.join(fixtures, 'accept-key-tray-0.2.json')));
+  const mutations = [
+    d => { d.extra = true; }, d => { d.layers[0].tool.flatWidthMm = 1; },
+    d => { d.layers[0].tool.minDiameterMm = 1; }, d => { d.layers[7].tool.diameterMm = 1; },
+    d => { d.layers[7].tool.datum.extra = true; }, d => { d.layers[7].depthMm = 1; },
+    d => { d.layers[6].depthMm = 1; }, d => { d.holding.extra = true; },
+    d => { d.finish.extra = true; }, d => { d.fills[0].kind = 'none'; }
+  ];
+  for (const change of mutations) {
+    const doc = structuredClone(tray); change(doc);
+    assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'field-invalid'), change.toString());
+  }
+  const legacy = JSON.parse(fs.readFileSync(path.join(fixtures, 'accept-0.1.json')));
+  for (const change of [d => { d.fills = []; }, d => { d.finish = { id: 'clear@1' }; },
+    d => { d.holding = {}; }, d => { d.limits.minWebMm = 1; }, d => { d.layers[0].after = []; },
+    d => { d.layers[0].floorLayerId = 'x'; }, d => { d.layers = [{ id: 'v', operation: 'v-carve',
+      tool: { kind: 'v', angleDeg: 60 }, geometry: d.layers[0].geometry, startDepthMm: 1 }]; }]) {
+    const doc = structuredClone(legacy); change(doc);
+    assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'field-invalid'), change.toString());
+  }
+});

@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const schedule = layers => require('../src/schedule').schedule(layers);
+const schedule = (layers, version) => require('../src/schedule').schedule(layers, version);
 const pocket = { id: 'name', operation: 'pocket', toolId: 'flat-3.175' };
 const cutout = { id: 'cutout', operation: 'profile', toolId: 'flat-3.175', through: true };
 
@@ -28,4 +28,21 @@ test('floor, V-carve, cutout return to the flat bit in a new file', () => {
     { file: 2, toolId: 'v-60', layerIds: ['v'] },
     { file: 3, toolId: 'flat-3.175', layerIds: ['cutout'] }
   ]);
+});
+
+test('0.2 satisfies after and floor prerequisites stably and separates stages', () => {
+  const layers = [
+    { id: 'second', operation: 'pocket', toolId: 'flat', after: ['first'] },
+    { id: 'first', operation: 'pocket', toolId: 'flat' },
+    { id: 'label', operation: 'v-carve', toolId: 'v', floorLayerId: 'second' },
+    { id: 'blind', operation: 'profile', side: 'on', toolId: 'v' }
+  ];
+  assert.deepEqual(schedule(layers, '0.2').map(f => f.layerIds), [['first', 'second'], ['label'], ['blind']]);
+});
+test('0.2 refuses unknown, cyclic and stage-conflicting prerequisites', () => {
+  for (const layers of [
+    [{ id: 'a', operation: 'pocket', after: ['missing'] }],
+    [{ id: 'a', operation: 'pocket', after: ['b'] }, { id: 'b', operation: 'pocket', after: ['a'] }],
+    [{ id: 'a', operation: 'pocket', after: ['b'] }, { id: 'b', operation: 'engrave' }]
+  ]) assert.throws(() => schedule(layers, '0.2'), { code: 'sequence-invalid' });
 });

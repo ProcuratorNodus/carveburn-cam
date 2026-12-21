@@ -112,7 +112,7 @@ test('unverified refusal retains document validation errors', async t => {
   const profile = write(root, 'unverified.json', { ...read(sender), verified: false, owner: 'carveburn' });
   const result = await run(root, profile, library, join(fixtures, 'refuse-0.2.json'));
   assertRefused(root, result);
-  assert.ok(result.checks.some(c => c.code === 'version-unsupported'));
+  assert.ok(result.checks.some(c => c.code === 'field-invalid'));
 });
 
 for (const id of ['sienci-longmill-mk2-30x30', 'foxalien-4040-xe']) {

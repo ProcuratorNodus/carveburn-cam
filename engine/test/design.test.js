@@ -49,8 +49,8 @@ function withNotchedBlankAndChord() {
 }
 
 test('the accepted fixture reads with no errors', () => assert.deepEqual(errors(readDesign(ACCEPT)), []));
-test('0.2 and 1.0 are refused', () => {
-  assert.ok(codes(readDesign(REFUSE_0_2)).includes('version-unsupported'));
+test('invalid 0.2 and unknown 1.0 are refused', () => {
+  assert.ok(codes(readDesign(REFUSE_0_2)).includes('field-invalid'));
   assert.ok(codes(readDesign(withVersion('1.0'))).includes('version-unsupported'));
 });
 test('an open path in a pocket layer is refused', () => assert.ok(codes(readDesign(withOpenPath('name'))).includes('geometry-open')));
@@ -73,14 +73,39 @@ test('the long-point fixture is refused with field-invalid', () => {
     check.message === 'A point must be a pair of finite numbers'));
 });
 
-test('schema and fixtures match the frozen shop bytes at 7f00ec7', () => {
+test('schema and fixtures match frozen bytes from shop d7870b3', () => {
   const hashes = {
-    '../schema/design.schema.json': '814d89873a9b0d6fefdd283c5affb3d1620e5a4ad33f867e24f7d568d118f2a6',
-    'fixtures/accept-curved-0.1.json': '1747500527dc96b1731cb5dc71cb93be3055eac432d61f4d298fa33cb4178cb1',
-    'fixtures/accept-0.1.json': 'b594f0a0fd00fe56d79e5422331a0fc7610147aab252623cb10ca46f891b432d',
-    'fixtures/refuse-0.2.json': '7fa714e5ba79644991543402dc29b692e0029c7d9845fb15eb112a07bbe817f6',
-    'fixtures/refuse-long-point-0.1.json': '7cd473c18cb84e266425ccef51d2e0b78cbe796f3d6b94773739fa0eae18a796'
-  };
+    "../schema/design.schema.json": "215d5d0a048f27220ad5b1fad71967da352d5982b328f99fa1e185edbdb185d4",
+    "fixtures/accept-0.1.json": "b594f0a0fd00fe56d79e5422331a0fc7610147aab252623cb10ca46f891b432d",
+    "fixtures/accept-curved-0.1.json": "1747500527dc96b1731cb5dc71cb93be3055eac432d61f4d298fa33cb4178cb1",
+    "fixtures/accept-island-0.2.json": "9cfc1eadb9cd8120f1d7c5338c0f713db006ec655a3581f73c977c0803310141",
+    "fixtures/accept-key-tray-0.2.json": "c19de38219f695e8763890164fac63b35dc4bc33fa4ebda338650d82e5ca5876",
+    "fixtures/accept-mirrored-0.2.json": "0cd4e882441e35058dda0fa96b1d889f5452a1b21fe53d1c21bf79737f80ee04",
+    "fixtures/accept-precut-jig-0.2.json": "56a0ebd0d4b6756f09d1f3ea6789ab7aab0cb65b0784ce956a1ced52cc930fa8",
+    "fixtures/manifest.json": "e1ec9846d4acf73121a6fc4725a8d768326837478e916f529a507f0568f13847",
+    "fixtures/refuse-0.2.json": "7fa714e5ba79644991543402dc29b692e0029c7d9845fb15eb112a07bbe817f6",
+    "fixtures/refuse-bowl-corebox-0.2.json": "5ab3e472c2461eb26af430e13120fc64143c589cb0a2c9694663fd01b59532bf",
+    "fixtures/refuse-bowl-shallow-0.2.json": "90993c72c2e99c009d8f96970452c88d557ad773740487a51fce192cc64ee22c",
+    "fixtures/refuse-early-release-0.2.json": "b85994044e4f5f2d8f6310fa69e1c3e73cac95b3d5c31773a81b7eb2b9987a03",
+    "fixtures/refuse-fill-conflict-0.2.json": "9dee2275d84b8d4c6e7586b17f8ab422d771a94a51d11ff60e60bf73b27636ff",
+    "fixtures/refuse-fill-depth-0.2.json": "fdbf4c3ea4a8d764a7499d493e0d5b89b981e5320bd0db0461a8299c463f7ea7",
+    "fixtures/refuse-fill-region-0.2.json": "ff4e9ff9806e3ae225681d4bd84161cbe1f782e26f37e7c1e0efc4aaab0079e4",
+    "fixtures/refuse-fillet-overlap-0.2.json": "c3c85b711e587fd529ca14fd53ada933f474bc4967599c6201316a249161ab20",
+    "fixtures/refuse-finish-0.2.json": "94c92d4858706bd736a2bccf034adffd1a17145aeedca78d4a3ccac66f65727c",
+    "fixtures/refuse-floor-depth-0.2.json": "42a922fdca4030be7998a9d3a71c81f634a52b4018ca6bf02fe3843f9e9a90bb",
+    "fixtures/refuse-floor-reference-0.2.json": "42aeed44669a7ee0a3f5ba29d609300d9cddb6eee6392e002eaecafc8321ac36",
+    "fixtures/refuse-holding-reference-0.2.json": "d4c410eb7be07f6118a4d9ac1f3df647e1da3e2db6da9afd594b94b4e3b8422c",
+    "fixtures/refuse-holding-required-0.2.json": "45eebd766c85f84fd0fd6db31f3a0d6220dd8ed2ef79afa9ac9163ae8a487d16",
+    "fixtures/refuse-inaccessible-edge-0.2.json": "f29599ca6920832d065a7f5e47e79c0644582335a20fe75597766b99faca7e79",
+    "fixtures/refuse-long-point-0.1.json": "7cd473c18cb84e266425ccef51d2e0b78cbe796f3d6b94773739fa0eae18a796",
+    "fixtures/refuse-missing-envelope-0.2.json": "3eec166ab7fc75698e8bd070b0c230cfcf45d32e148151a9848b744a4e9ed43b",
+    "fixtures/refuse-missing-recipe-0.2.json": "3eec166ab7fc75698e8bd070b0c230cfcf45d32e148151a9848b744a4e9ed43b",
+    "fixtures/refuse-missing-skin-0.2.json": "8bdf3e03fdc9ec08b8c67be3d04e80da7e8b2e77e4a97d1cb18ee5b78b2e385e",
+    "fixtures/refuse-roundover-datum-0.2.json": "af992c78f06c981b41b735624ed5ef87d81b981e60877e1aa5fb485a0b8696dc",
+    "fixtures/refuse-smuggled-field-0.1.json": "efadf0d542254bc8995129566711fc059a88a2c0bb92aeb277a2ea4acfa62ff9",
+    "fixtures/refuse-thin-web-0.2.json": "3c0d2cefee26a2c7b41add223adfa4fbd5088220dcc5178e68951c77290f30ab",
+    "fixtures/refuse-unknown-version.json": "6359b15b53cbe49e6e08473c338de7772147b9609df72214eb0d880c9cef2bb1"
+};
   for (const [file, hash] of Object.entries(hashes)) {
     assert.equal(createHash('sha256').update(readFileSync(join(__dirname, file))).digest('hex'), hash, file);
   }

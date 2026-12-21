@@ -1,0 +1,143 @@
+[
+  {
+    "file": "accept-key-tray-0.2.json",
+    "rule": "\u00a710 complete key tray; \u00a79 new reader acceptance",
+    "schema": "accept",
+    "legacyReaderRefusal": "version-unsupported"
+  },
+  {
+    "file": "refuse-floor-reference-0.2.json",
+    "rule": "\u00a75 unresolved floor reference",
+    "schema": "refuse",
+    "code": "floor-reference-invalid"
+  },
+  {
+    "file": "refuse-floor-depth-0.2.json",
+    "rule": "\u00a75/\u00a713 exact depth equality, not tolerance",
+    "schema": "refuse",
+    "code": "floor-reference-invalid"
+  },
+  {
+    "file": "refuse-bowl-corebox-0.2.json",
+    "rule": "\u00a73 D=2R has no flat floor",
+    "schema": "refuse",
+    "code": "field-invalid"
+  },
+  {
+    "file": "refuse-bowl-shallow-0.2.json",
+    "rule": "\u00a74 d<R",
+    "schema": "refuse",
+    "code": "bowl-depth-below-radius"
+  },
+  {
+    "file": "refuse-roundover-datum-0.2.json",
+    "rule": "\u00a73 datum required",
+    "schema": "refuse",
+    "code": "field-invalid"
+  },
+  {
+    "file": "refuse-missing-skin-0.2.json",
+    "rule": "\u00a77 channel-skin requires skin",
+    "schema": "refuse",
+    "code": "field-invalid"
+  },
+  {
+    "file": "refuse-early-release-0.2.json",
+    "rule": "\u00a77 prerequisite conflicts with stage order",
+    "schema": "refuse",
+    "code": "sequence-invalid"
+  },
+  {
+    "file": "refuse-holding-required-0.2.json",
+    "rule": "\u00a77 edge/through requires holding",
+    "schema": "refuse",
+    "code": "holding-required"
+  },
+  {
+    "file": "refuse-holding-reference-0.2.json",
+    "rule": "\u00a77 wrong-kind holding reference",
+    "schema": "refuse",
+    "code": "holding-reference-invalid"
+  },
+  {
+    "file": "refuse-fill-region-0.2.json",
+    "rule": "\u00a76 fill index must name an outer",
+    "schema": "refuse",
+    "code": "fill-region-invalid"
+  },
+  {
+    "file": "refuse-fill-conflict-0.2.json",
+    "rule": "\u00a76 unique region ownership",
+    "schema": "refuse",
+    "code": "fill-region-conflict"
+  },
+  {
+    "file": "refuse-finish-0.2.json",
+    "rule": "\u00a76 versioned finish identity",
+    "schema": "refuse",
+    "code": "field-invalid"
+  },
+  {
+    "file": "refuse-unknown-version.json",
+    "rule": "\u00a79 literal version dispatch",
+    "schema": "refuse",
+    "code": "version-unsupported"
+  },
+  {
+    "file": "refuse-smuggled-field-0.1.json",
+    "rule": "\u00a79 0.2-only field in 0.1",
+    "schema": "refuse",
+    "code": "field-invalid"
+  },
+  {
+    "file": "refuse-fillet-overlap-0.2.json",
+    "rule": "\u00a75 full carve envelope must stay on flat floor",
+    "schema": "accept",
+    "engineRefusal": "floor-carve-outside-flat"
+  },
+  {
+    "file": "refuse-thin-web-0.2.json",
+    "rule": "\u00a74 surviving web uses complete cutter envelope",
+    "schema": "accept",
+    "engineRefusal": "edge-web-too-thin"
+  },
+  {
+    "file": "refuse-inaccessible-edge-0.2.json",
+    "rule": "\u00a77 channel width must clear edge envelope",
+    "schema": "accept",
+    "engineRefusal": "edge-inaccessible"
+  },
+  {
+    "file": "refuse-fill-depth-0.2.json",
+    "rule": "\u00a76 inadequate depth-qualified fill recess",
+    "schema": "accept",
+    "engineRefusal": "fill-depth-insufficient"
+  },
+  {
+    "file": "refuse-missing-envelope-0.2.json",
+    "rule": "\u00a73 actual installed tool envelope required",
+    "schema": "accept",
+    "engineRefusal": "tool-geometry-incomplete"
+  },
+  {
+    "file": "refuse-missing-recipe-0.2.json",
+    "rule": "\u00a73 complete exact-configuration recipe required",
+    "schema": "accept",
+    "engineRefusal": "tool-recipe-incomplete"
+  },
+  {
+    "file": "accept-mirrored-0.2.json",
+    "rule": "\u00a73/\u00a74 mirrored outer/island material normals",
+    "schema": "accept"
+  },
+  {
+    "file": "accept-island-0.2.json",
+    "rule": "\u00a74 CW retained island normal; maker checks reach",
+    "schema": "accept"
+  },
+  {
+    "file": "accept-precut-jig-0.2.json",
+    "rule": "\u00a77 registered pre-cut branch, no release",
+    "schema": "accept"
+  }
+]

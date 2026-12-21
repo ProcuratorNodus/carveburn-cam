@@ -19,7 +19,7 @@ const round4 = value => Math.round(value * 1e4) / 1e4;
 const hasErrors = result => result.checks.some(check => check.severity === 'error');
 const vCarveErrors = new Set(['field-invalid', 'program-unsafe', 'needs-flat-bit',
   'floor-not-cleared', 'stroke-narrower-than-tip', 'depth-beyond-tool-reach', 'depth-beyond-stock',
-  'start-depth-outside-pocket', 'start-depth-mismatch', 'start-depth-order']);
+  'floor-carve-outside-flat', 'floor-reference-invalid', 'operation-not-supported', 'sequence-invalid']);
 const generationErrorCode = error => vCarveErrors.has(error.code) ? error.code : 'program-unsafe';
 
 function report(result, code, message, layer, severity = 'error', at) {
@@ -260,18 +260,15 @@ function regionGrid(geometry) {
 
 function startPocket(doc, layer) {
   if (!(layer.startDepthMm > 0)) return [];
-  const region = regionGrid(layer.geometry);
-  const containing = doc.layers.filter(pocket => pocket.operation === 'pocket' && pocket.tool.kind === 'flat' &&
-    clipRegions(region, regionGrid(pocket.geometry), Clipper.ClipType.ctDifference).length === 0);
-  const matched = containing.filter(pocket =>
-    Number(Math.abs(pocket.depthMm - layer.startDepthMm).toPrecision(15)) <= doc.geometryToleranceMm);
-  const earlier = matched.filter(pocket => doc.layers.indexOf(pocket) < doc.layers.indexOf(layer));
-  if (earlier.length) return earlier.map(pocket => pocket.id);
-  const code = matched.length ? 'start-depth-order' : containing.length ? 'start-depth-mismatch' : 'start-depth-outside-pocket';
-  const message = matched.length ? 'The supporting pocket must precede the V-carve layer' : containing.length ?
-    'Start depth must equal the supporting pocket depth within geometryToleranceMm' :
-    'The entire V-carve region must lie in one flat pocket floor';
-  throw Object.assign(new Error(message), { code });
+  const pocket = doc.layers.find(p => p.id === layer.floorLayerId);
+  if (!pocket || pocket.operation !== 'pocket' || pocket.tool.kind !== 'flat' ||
+      pocket.depthMm !== layer.startDepthMm || doc.layers.indexOf(pocket) >= doc.layers.indexOf(layer)) {
+    throw Object.assign(new Error('Floor reference must name an earlier flat pocket at exactly the start depth'), { code: 'floor-reference-invalid' });
+  }
+  if (clipRegions(regionGrid(layer.geometry), regionGrid(pocket.geometry), Clipper.ClipType.ctDifference).length) {
+    throw Object.assign(new Error('V-carve region leaves the referenced flat floor'), { code: 'floor-carve-outside-flat' });
+  }
+  return [pocket.id];
 }
 
 function pocketSweep(group, depth, radius) {
@@ -287,8 +284,8 @@ function pocketSweep(group, depth, radius) {
     }
     flush();
   }
-  // Same 0.01 mm lateral tolerance used by V floor coverage.
-  return offsetPaths(runs, (radius + 0.01) * clipScale, Clipper.EndType.etOpenRound);
+  // Reserve two grid units for rounding; never inflate the proved flat floor.
+  return offsetPaths(runs, radius * clipScale - 2, Clipper.EndType.etOpenRound);
 }
 
 function deepCenterRuns(lines, tabTop) {
@@ -534,6 +531,12 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');
     return refuseDestination(result);
   }
+  if (doc?.version === '0.2') {
+    for (const layer of doc.layers) if (['bowl-pocket', 'edge-roundover', 'perimeter-channel'].includes(layer.operation)) {
+      report(result, 'operation-not-supported', 'Not implemented: ' + layer.operation, layer.id);
+    }
+    for (const part of ['holding', 'fills', 'finish']) if (doc[part] !== undefined) report(result, 'operation-not-supported', 'Not implemented: ' + part);
+  }
   const programs = [];
   if (doc) result.layers = doc.layers.map(({ id }) => ({ id, uses: [] }));
   if (!hasErrors(result)) {
@@ -552,6 +555,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       if (layer.operation === 'v-carve') {
         try {
           const supportingPocketIds = startPocket(doc, layer);
+          if (layer.startDepthMm > 0 && tool.tipDiameterMm !== 0) throw Object.assign(new Error('Floor V-carve requires an actual zero tip'), { code: 'operation-not-supported' });
           // Round toward the floor: no written V point may be above the requested start.
           const startDepth = Math.ceil((layer.startDepthMm ?? 0) * 1e4) / 1e4;
           const material = tool.materials[doc.blank.material];
@@ -620,7 +624,22 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       const clearedPockets = new Map();
       const supportingPockets = new Set([...jobs.values()].flatMap(job => job.supportingPocketIds ?? []));
       const post = { rapidSpeed, hasSpindle: true, startGcode: profile.post.startGcode, endGcode: profile.post.endGcode };
-      for (const file of schedule([...jobs.values()].map(({ layer, tool }) => ({ ...layer, toolId: tool.id })))) {
+      let scheduled;
+      try {
+        const plan = [...jobs.values()].map(({ layer, tool, flatPocket, parentId }) => {
+          if (doc.version !== '0.2') return { ...layer, toolId: tool.id };
+          const parent = flatPocket ? jobs.get(parentId).layer : layer;
+          const floor = [...jobs.values()].find(j => j.flatPocket && j.parentId === layer.id);
+          return { ...layer, toolId: tool.id, internalVFloor: !!flatPocket,
+            after: [...(parent.after ?? []), ...(floor ? [floor.layer.id] : [])],
+            ...(parent.floorLayerId ? { floorLayerId: parent.floorLayerId } : {}) };
+        });
+        scheduled = schedule(plan, doc.version);
+      } catch (error) {
+        report(result, generationErrorCode(error), error.message);
+        scheduled = [];
+      }
+      for (const file of scheduled) {
         const parts = [];
         const writtenIds = [];
         const firstCheck = result.checks.length;
@@ -638,7 +657,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
                 return sweep && clipRegions(region, sweep, Clipper.ClipType.ctDifference).length === 0;
               });
               if (!covered) {
-                report(result, 'start-depth-outside-pocket', 'V-carve region leaves the actual cleared flat pocket floor', parentId);
+                report(result, 'floor-carve-outside-flat', 'V-carve region leaves the actual cleared flat pocket floor', parentId);
                 continue;
               }
             }
@@ -696,6 +715,17 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             }
             if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
             else if (!vPaths && !flatPocket) contourChecks(result, layer, group, tabTop, tool);
+            if (supportingPocketIds?.length) {
+              // Prove the complete cutter disc at every segment, with the
+              // document tolerance reserved inside the actual cleared floor.
+              group.updateMatrixWorld(true);
+              const runs = cuttingLines(group).map(line => line.geometry.vertices.map(vertex => gridPoint(line.localToWorld(vertex.clone()))));
+              const envelope = offsetPaths(runs, Math.ceil((tool.diameterMm / 2 + doc.geometryToleranceMm) * clipScale) + 2, Clipper.EndType.etOpenRound);
+              if (!envelope.length || !supportingPocketIds.some(pocketId => {
+                const sweep = clearedPockets.get(pocketId);
+                return sweep && !clipRegions(envelope, sweep, Clipper.ClipType.ctDifference).length;
+              })) report(result, 'floor-carve-outside-flat', 'Cutter swept envelope leaves the proved flat floor', parentId);
+            }
             if (fileHasErrors()) continue;
             if (layer.through && layer.tabs && !holdingTabsRemain(group, layer, tool, depth, tabTop, doc.geometryToleranceMm)) {
               report(result, 'feature-narrower-than-tool', 'Full-depth cutter sweep leaves no adequate holding tab', id);

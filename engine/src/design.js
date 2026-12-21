@@ -56,7 +56,7 @@ function fields(value, label, required, optional, invalid) {
   for (const name of Object.keys(value)) {
     if (Object.hasOwn(required, name)) continue;
     if (!Object.hasOwn(optional, name) || !optional[name](value[name])) {
-      invalid(`${label}.${name} is invalid for format 0.1`);
+      invalid(`${label}.${name} is invalid for this format`);
       valid = false;
     }
   }
@@ -347,7 +347,7 @@ function checkGeometry(layer, region, tolerance, report) {
     }
     return;
   }
-  const area = layer.operation === 'pocket' || layer.operation === 'v-carve' || layer.operation === 'profile' && layer.side !== 'on';
+  const area = ['bowl-pocket', 'edge-roundover', 'perimeter-channel'].includes(layer.operation) || layer.operation === 'pocket' || layer.operation === 'v-carve' || layer.operation === 'profile' && layer.side !== 'on';
   const paths = layer.geometry.map(path => readPath(path, area, report)).filter(Boolean);
   checkContours(paths, area, report);
   for (const path of paths) {
@@ -360,29 +360,41 @@ function checkGeometry(layer, region, tolerance, report) {
   }
 }
 
-function checkLayer(layer, index, ids, withinStock, region, tolerance, addCheck) {
+function checkLayer(layer, index, ids, withinStock, region, tolerance, addCheck, v02 = false) {
   const id = nonempty(layer?.id) ? layer.id : undefined;
   const report = (code, message, at) => addCheck(code, message, id, at);
   const invalid = message => report('field-invalid', message);
   const label = `layers[${index}]`;
-  const required = { id: nonempty, operation: oneOf('pocket', 'engrave', 'profile', 'drill', 'v-carve'), geometry: Array.isArray, tool: object };
-  const optional = {};
+  const required = { id: nonempty, operation: oneOf('pocket', 'engrave', 'profile', 'drill', 'v-carve', ...(v02 ? ['bowl-pocket', 'edge-roundover', 'perimeter-channel'] : [])), geometry: Array.isArray, tool: object };
+  const optional = v02 ? { after: value => Array.isArray(value) && value.every(nonempty) } : {};
   if (layer?.operation === 'profile' || layer?.operation === 'drill') {
     if (object(layer) && Object.hasOwn(layer, 'through')) {
       required.through = value => value === true;
       if (Object.hasOwn(layer, 'depthMm')) invalid('depthMm and through are mutually exclusive');
     } else required.depthMm = positive;
   }
-  if (layer?.operation === 'pocket' || layer?.operation === 'engrave') required.depthMm = positive;
+  if (layer?.operation === 'pocket' || layer?.operation === 'engrave' || v02 && layer?.operation === 'bowl-pocket') required.depthMm = positive;
   if (layer?.operation === 'profile') {
     required.side = oneOf('inside', 'outside', 'on');
     optional.tabs = object;
   }
-  if (layer?.operation === 'v-carve') Object.assign(optional, { depthLimitMm: positive, floorTool: object, startDepthMm: value => Number.isFinite(value) && value >= 0 });
+  if (layer?.operation === 'v-carve') Object.assign(optional, { depthLimitMm: positive, floorTool: object, startDepthMm: value => v02 ? Number.isFinite(value) && value >= 0 : value === 0 });
+  if (v02 && layer?.operation === 'v-carve') optional.floorLayerId = nonempty;
+  if (v02 && layer?.operation === 'edge-roundover') required.retainedSide = oneOf('inside');
+  if (v02 && layer?.operation === 'perimeter-channel') required.widthMm = positive;
   if (!fields(layer, label, required, optional, invalid)) return;
   if (ids.has(id)) invalid('Layer id must be unique');
   ids.add(id);
-  checkTool(layer.tool, `${label}.tool`, invalid, layer.operation === 'v-carve' ? oneOf('v') : undefined);
+  if (v02 && layer.operation === 'bowl-pocket') {
+    fields(layer.tool, `${label}.tool`, { kind: oneOf('bowl'), diameterMm: positive,
+      cornerRadiusMm: n => positive(n) && n < layer.tool.diameterMm / 2 }, {}, invalid);
+  } else if (v02 && layer.operation === 'edge-roundover') {
+    fields(layer.tool, `${label}.tool`, { kind: oneOf('roundover'), radiusMm: positive,
+      tipDiameterMm: n => Number.isFinite(n) && n >= 0, datum: object }, {}, invalid);
+    fields(layer.tool.datum, 'datum', { kind: oneOf('radius-bottom'), tipBelowDatumMm: n => Number.isFinite(n) && n >= 0 }, {}, invalid);
+  } else checkTool(layer.tool, `${label}.tool`, invalid, layer.operation === 'v-carve' ? oneOf('v') : layer.operation === 'perimeter-channel' ? oneOf('flat') : undefined);
+  if (v02 && ['bowl-pocket', 'edge-roundover', 'perimeter-channel'].includes(layer.operation) &&
+      (layer.geometry.length < 1 || layer.operation !== 'bowl-pocket' && layer.geometry.length !== 1)) invalid('Invalid number of area contours');
   if (layer.floorTool) checkTool(layer.floorTool, `${label}.floorTool`, invalid, oneOf('flat'));
   if (layer.tabs) fields(layer.tabs, `${label}.tabs`, { spacingMm: positive, widthMm: positive, heightMm: positive }, {}, invalid);
   if (positive(layer.depthMm) && withinStock && !withinStock(layer.depthMm)) {
@@ -391,8 +403,74 @@ function checkLayer(layer, index, ids, withinStock, region, tolerance, addCheck)
   checkGeometry(layer, region, tolerance, report);
 }
 
+// Document-only 0.2 admission; cutter geometry remains the job runner's responsibility.
+function checkV02(doc, report) {
+  const invalid = message => report('field-invalid', message);
+  const layers = new Map(doc.layers.map(l => [l.id, l]));
+  const byOp = op => doc.layers.filter(l => l.operation === op);
+  const edges = byOp('edge-roundover'), channels = byOp('perimeter-channel');
+  const releases = doc.layers.filter(l => l.through);
+  const h = doc.holding;
+  if ((edges.length || channels.length || releases.length) && !h) report('holding-required', 'Holding is required for edge, channel or release work');
+  const dependencies = new Map();
+  for (const layer of doc.layers) {
+    const fail = code => report(code, code + ': ' + layer.id, layer.id);
+    if (layer.operation === 'bowl-pocket' && layer.depthMm < layer.tool.cornerRadiusMm) fail('bowl-depth-below-radius');
+    if (layer.operation === 'v-carve') {
+      const start = layer.startDepthMm ?? 0, parent = layers.get(layer.floorLayerId);
+      if (start > 0 ? !parent || !['pocket', 'bowl-pocket'].includes(parent.operation) || start !== parent.depthMm : layer.floorLayerId !== undefined) fail('floor-reference-invalid');
+      if (start >= doc.blank.thicknessMm - (doc.limits?.minFloorMm ?? 3)) fail('depth-beyond-stock');
+    }
+    const deps = [...(layer.after ?? []), ...(layer.floorLayerId ? [layer.floorLayerId] : [])];
+    dependencies.set(layer.id, deps);
+    if (new Set(layer.after).size !== (layer.after?.length ?? 0)) fail('sequence-invalid');
+    for (const id of deps) {
+      const parent = layers.get(id);
+      if (!parent || id === layer.id || require('./schedule').stageV02(parent) > require('./schedule').stageV02(layer)) fail('sequence-invalid');
+    }
+  }
+  const active = new Set(), done = new Set();
+  function visit(id) {
+    if (active.has(id)) { report('sequence-invalid', 'Cyclic layer dependencies'); return; }
+    if (done.has(id)) return;
+    active.add(id);
+    for (const dep of dependencies.get(id) ?? []) visit(dep);
+    active.delete(id); done.add(id);
+  }
+  for (const id of layers.keys()) visit(id);
+  const fillIds = new Set(), regions = new Set();
+  for (const fill of doc.fills ?? []) {
+    const required = { id: nonempty, layerId: nonempty, outerPathIndex: n => Number.isInteger(n) && n >= 0, kind: oneOf('none', 'paint', 'epoxy') };
+    if (fill?.kind !== 'none') Object.assign(required, { colour: s => typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s), minCarveDepthMm: positive });
+    if (!fields(fill, 'fill', required, {}, invalid)) continue;
+    if (fillIds.has(fill.id)) invalid('Duplicate fill id');
+    fillIds.add(fill.id);
+    const parent = layers.get(fill.layerId), path = parent?.geometry[fill.outerPathIndex];
+    const area = path?.points?.reduce((a, p, i, ps) => a + p[0] * ps[(i + 1) % ps.length][1] - p[1] * ps[(i + 1) % ps.length][0], 0);
+    if (!parent || !['pocket', 'bowl-pocket', 'v-carve'].includes(parent.operation) || !path?.closed || !(area > 0)) report('fill-region-invalid', 'Fill must name an outer carve contour');
+    const key = JSON.stringify([fill.layerId, fill.outerPathIndex]);
+    if (regions.has(key)) report('fill-region-conflict', 'Multiple fills name the same region');
+    regions.add(key);
+  }
+  if (doc.finish) fields(doc.finish, 'finish', { id: versionedName }, {}, invalid);
+  if (!h) return;
+  const required = { mode: oneOf('precut-jig', 'channel-skin'), fixtureRequirement: nonempty };
+  if (h.mode === 'channel-skin') Object.assign(required, { channelLayerId: nonempty, edgeLayerId: nonempty, releaseLayerId: nonempty, skinMm: positive });
+  if (!fields(h, 'holding', required, h.mode === 'precut-jig' ? { edgeLayerId: nonempty } : {}, invalid)) return;
+  if (edges.length > 1 || releases.length > 1) report('operation-not-supported', 'holding supports only one edge and release');
+  if (h.mode === 'precut-jig') {
+    if (channels.length || releases.length) report('operation-not-supported', 'precut-jig holding cannot include channel or release');
+    if (edges.length ? edges[0].id !== h.edgeLayerId : h.edgeLayerId !== undefined) report('holding-reference-invalid', 'Invalid precut edge reference');
+  } else {
+    const c = layers.get(h.channelLayerId), e = layers.get(h.edgeLayerId), r = layers.get(h.releaseLayerId);
+    if (h.skinMm >= doc.blank.thicknessMm) report('holding-region-removed', 'Skin must be thinner than stock');
+    if (c?.operation !== 'perimeter-channel' || e?.operation !== 'edge-roundover' || r?.operation !== 'profile' || r.side !== 'outside' || !r.through || r.tool.kind !== 'flat' || channels.length !== 1 || edges.length !== 1 || releases.length !== 1) report('holding-reference-invalid', 'Invalid channel, edge or release reference');
+    if (r?.tabs) report('operation-not-supported', 'channel-skin holding cannot use release tabs');
+  }
+}
+
 /**
- * Read a format 0.1 design and return its original parsed document on success.
+ * Read a format 0.1 or 0.2 design and return its original parsed document on success.
  * Every refusal uses a design-document section 8 check code.
  * @param {string} json
  * @returns {{doc: object | null, checks: object[]}}
@@ -421,15 +499,26 @@ function readDesign(json) {
   if (!Object.hasOwn(doc, 'format')) invalid('design.format is missing');
   else if (doc.format !== 'carveburn.design') report('format-unknown', 'Expected carveburn.design');
   if (!Object.hasOwn(doc, 'version')) invalid('design.version is missing');
-  else if (doc.version !== '0.1') report('version-unsupported', 'Only design document version 0.1 is supported');
+  else if (!['0.1', '0.2'].includes(doc.version)) report('version-unsupported', 'Only design document versions 0.1 and 0.2 are supported');
   if (checks.length) return { doc: null, checks };
   if (!allNumbersFinite(doc)) invalid('Every number in the document must be finite');
-  const required = { format: oneOf('carveburn.design'), version: oneOf('0.1'), id: uuid, createdAt: utcDate,
+  if (doc.version === '0.2') {
+    if (object(doc.holding) && Object.hasOwn(doc.holding, 'mode') && !['precut-jig', 'channel-skin'].includes(doc.holding.mode)) report('operation-not-supported', 'Unsupported holding mode');
+    for (const l of Array.isArray(doc.layers) ? doc.layers : []) {
+      const kind = l?.tool?.kind, op = l?.operation;
+      if ((kind === 'bowl' && op !== 'bowl-pocket') || (kind === 'roundover' && op !== 'edge-roundover') ||
+          (op === 'bowl-pocket' && kind && kind !== 'bowl') || (op === 'edge-roundover' && kind && kind !== 'roundover') ||
+          (op === 'perimeter-channel' && kind && kind !== 'flat')) report('operation-not-supported', 'Unsupported form tool pairing', l.id);
+    }
+    if (checks.length) return { doc: null, checks };
+  }
+  const required = { format: oneOf('carveburn.design'), version: oneOf('0.1', '0.2'), id: uuid, createdAt: utcDate,
     source: object, blank: object, geometryToleranceMm: value => positive(value) && value <= 0.02, layers: Array.isArray };
-  if (!fields(doc, 'design', required, { limits: object, render: object }, invalid)) return { doc: null, checks };
+  const v02 = doc.version === '0.2';
+  if (!fields(doc, 'design', required, { limits: object, render: object, ...(v02 ? { holding: object, fills: Array.isArray, finish: object } : {}) }, invalid)) return { doc: null, checks };
   checkSource(doc.source, invalid);
   const region = blankRegion(doc.blank, report);
-  if (doc.limits) fields(doc.limits, 'limits', {}, { minFloorMm: positive }, invalid);
+  if (doc.limits) fields(doc.limits, 'limits', {}, { minFloorMm: positive, ...(v02 ? { minWebMm: positive } : {}) }, invalid);
   const floor = doc.limits?.minFloorMm ?? 3;
   if (positive(doc.blank.thicknessMm) && floor >= doc.blank.thicknessMm) invalid('Minimum floor must be less than stock thickness');
   function withinStock(depth) {
@@ -438,8 +527,9 @@ function readDesign(json) {
   }
   const stockCheck = positive(doc.blank.thicknessMm) && positive(floor) ? withinStock : null;
   const ids = new Set();
-  doc.layers.forEach((layer, index) => checkLayer(layer, index, ids, stockCheck, region, doc.geometryToleranceMm, report));
+  doc.layers.forEach((layer, index) => checkLayer(layer, index, ids, stockCheck, region, doc.geometryToleranceMm, report, v02));
   if (doc.render) checkRender(doc.render, invalid);
+  if (v02 && !checks.length) checkV02(doc, report);
   return { doc: checks.length ? null : doc, checks };
 }
 
