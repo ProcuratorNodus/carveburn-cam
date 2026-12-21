@@ -189,7 +189,7 @@ test('program-mode programs start the configured spindle once, dwell and stop be
   }
 });
 
-test('V-carving is explicitly refused until Task 11', t => {
+test('V-carving without a matching V tool is refused', t => {
   const root = sandbox(t);
   const design = edit(root, accept, 'v.json', doc => {
     const layer = doc.layers[0];
@@ -200,7 +200,7 @@ test('V-carving is explicitly refused until Task 11', t => {
   });
   const { dir, result } = run(join(root, 'out'), { design, refused: true });
   assert.equal(result.ok, false);
-  assert.ok(result.checks.some(check => check.code === 'operation-not-supported' && check.layer === 'name'));
+  assert.ok(result.checks.some(check => check.code === 'no-matching-tool' && check.layer === 'name'));
   assert.deepEqual(fs.readdirSync(dir), ['result.json']);
 });
 

@@ -164,3 +164,95 @@ unreachable corners while counting the reachable middle point. The
   in `job.js` before the worker, writer and checker's `minZ`. The written Z
   differs from the document depth by at most 0.00005 mm.
 - R-08: `loadProfile` refuses a negative `breakthroughMm`; zero is allowed.
+
+## Task 11 V-carve (pending the driver's verification)
+
+### Bundled C++ hand-off
+
+TRACED source `tbfleming/web-cam-cpp-src@aeee010`, `src/vCarve.cpp`
+(`extern "C" void vCarve`) and `src/cam.cpp` (`convertPathsToC` for
+`PointWithZ`). The hand-off is:
+
+```text
+vCarve(int debugArg0, int debugArg1,
+       double** paths, int numPaths, int* pathSizes,
+       double cutterAngle, double passDepth,
+       double**& resultPaths, int& resultNumPaths, int*& resultPathSizes)
+```
+
+Input paths are closed outlines, two doubles (XY) per point, with a
+pointer table and a 32-bit point-count table. The worker's encoder is at
+`workers/toolpath/worker/toolpathworker.js:1928`. Its current XY decoder
+at line 1964 is unsuitable: V-carve returns **three doubles (XYZ)** per
+point. For each output point block, preserve the original pointer for
+freeing; when `(pointer & 4) != 0`, the doubles begin four bytes later.
+The input encoder also aligns point storage this way and passes the
+aligned pointer in its table.
+
+TRACED `toolpathworker.js:1675-1679`: mm × 50,000,000 × 1/128 =
+**390,625 C++ units per mm**. Output Z uses these same units, negative
+below stock top. Cutter angle is in degrees; pass depth is in C++ units.
+The routine has no depth limit (`maxDepth = 0; // not implemented`).
+The adapter requests a pass deeper than the outline bounding diagonal
+could require and rejects dimensions exceeding its signed integer range.
+
+Zero all three result references before calling. A null result table,
+null size table, or zero count means failure; the bundle cannot recover
+C++ exceptions. Silence per-edge printing through `Module.print` (and
+`printErr`). Free input tables and their original point blocks, the three
+references, result tables, and every original output point block in
+`finally`, including failures. `engine/src/vcarve.js` owns that bridge;
+the worker remains unchanged. The source was read for the ABI, not copied.
+Matching exported names do not establish which revision built the bundle.
+
+### Measured feasibility and depth-limit pass
+
+MEASURED at base `4cb61f2`, direct bundle probes already pass: a 20 mm
+rectangular I stroke, 2 mm wide, reaches **1.73204992 mm** with a 60° bit
+(expected 1.73205081, tolerance 0.05 mm). A 6-to-1 mm wedge has depths
+4.29669013, 3.43735250, 2.57801486, 1.71867723 mm at Y=4,8,12,16.
+`generateGcode` preserves the XYZ vertices. These are feasibility probes,
+not a fabricated RED. The new production adapter tests failed at base
+with `missing production V-carve adapter`; job tests failed with
+`operation-not-supported`. Final-program wedge tests check interpolated
+cut segments as well as the completed program's checker result.
+
+TRACED `engine/src/vcarve.js:146` (`vCarveJob`): select look, stock, then bit
+reach, retaining look then stock on ties. `cutLengthMm` is an explicit
+option because the reach calculation requires the matched tool's cutting
+length (omitted from the plan's shorthand option list). Tip correction
+splits raw segments at the new surface crossing before raising/clamping Z;
+otherwise finite tips gouge corners. Split limit crossings before clamping,
+add a closed inward-offset contour at the limit, and step paths down.
+Pass depth is quantized downward to 0.0001 mm; Z is rounded toward stock
+top so the written program cannot exceed the selected limit. Limits below
+0.0001 mm refuse. Each filled component must retain a cut after tip correction.
+
+Floor geometry, before any flat radius compensation, goes to the unchanged
+pocket worker. An ideal cutter-reach test rejects inaccessible floor regions;
+a second test checks the actual worker sweep at final floor depth before
+publication. Both include the V tip's contour sweep and use an explicit
+0.01 mm geometric tolerance (arc chords and grid precision). Missing floor
+tools give `needs-flat-bit`; unreachable corners/lobes give
+`floor-not-cleared`. A natural-depth stroke has no floor file.
+
+MEASURED `engine/test/vcarve.test.js`: the positive 20 mm bar has rounded
+ends (10 mm radius). At a 3 mm look limit its V contour is inset 1.732 mm,
+and its flat pocket's centre boundary is inset 4.907 mm. This choice makes
+the success fixture physically clearable. Square-ended bars are separate
+refusal regressions: an interior floor witness 0.1 mm from the V contour
+is still 1.0347 mm beyond the flat sweep and 0.1414 mm from the V centreline.
+INFERRED: accepting that rectangular floor would violate the coverage check.
+
+TRACED `engine/src/job.js:502`: V layers now use the adapter. Synthetic floor
+jobs precede V jobs through the existing scheduler, with result uses
+`floor` and `v` attributed to the original layer. A later through cut
+returns to the flat bit in a third file. Layers report `limitMm`,
+`limitedBy`, and warning `depth-limited` for stock/bit limits. Mixed XYZ
+V cuts cap their Z velocity at the lesser of recipe plunge and profile
+Z feed; ordinary writer parity and golden outputs are unchanged.
+
+MEASURED Node 24 emits the bundle's legacy `Invalid asm.js: Invalid member
+of stdlib` warning while successfully executing its JavaScript fallback.
+No runtime service or machine contact is involved. Physical scrap cutting
+and the coaster template change remain Joel's step 5.
