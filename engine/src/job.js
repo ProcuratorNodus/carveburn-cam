@@ -267,9 +267,10 @@ function regionGrid(geometry) {
 function startPocket(doc, layer) {
   if (!(layer.startDepthMm > 0)) return [];
   const pocket = doc.layers.find(p => p.id === layer.floorLayerId);
-  if (!pocket || pocket.operation !== 'pocket' || pocket.tool.kind !== 'flat' ||
+  if (!pocket || !(pocket.operation === 'pocket' && pocket.tool.kind === 'flat' ||
+      pocket.operation === 'bowl-pocket' && pocket.tool.kind === 'bowl') ||
       pocket.depthMm !== layer.startDepthMm) {
-    throw Object.assign(new Error('Floor reference must name a flat pocket at exactly the start depth'), { code: 'floor-reference-invalid' });
+    throw Object.assign(new Error('Floor reference must name a pocket or bowl pocket at exactly the start depth'), { code: 'floor-reference-invalid' });
   }
   if (clipRegions(regionGrid(layer.geometry), regionGrid(pocket.geometry), Clipper.ClipType.ctDifference).length) {
     throw Object.assign(new Error('V-carve region leaves the referenced flat floor'), { code: 'floor-carve-outside-flat' });
@@ -283,7 +284,7 @@ function removalFootprint(layer, tool) {
   const closed = layer.geometry.filter(p => p.closed), open = layer.geometry.filter(p => !p.closed);
   const radius = tool.diameterMm / 2;
   const regions = [];
-  if (layer.operation === 'pocket' || layer.operation === 'v-carve') return regionGrid(closed);
+  if (layer.operation === 'pocket' || layer.operation === 'bowl-pocket' || layer.operation === 'v-carve') return regionGrid(closed);
   if (layer.operation === 'drill') {
     return offsetPaths(regionGrid(layer.geometry.map(drillSquare)), radius * clipScale, Clipper.EndType.etClosedPolygon);
   }
@@ -849,7 +850,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               continue;
             }
             if (supportingPockets.has(id)) {
-              clearedPockets.set(id, pocketSweep(group, depth, tool.diameterMm / 2));
+              // The bowl planner proves coverage of its reachable centre region
+              // dilated by the flat radius, clear of the wall fillet. A full
+              // diameter sweep would incorrectly promise the fillet as flat.
+              clearedPockets.set(id, bowl ? regionGrid(bowl.flatFloor) : pocketSweep(group, depth, tool.diameterMm / 2));
             }
             if (flatPocket && startDepth > 0) {
               for (const line of cuttingLines(group)) {
