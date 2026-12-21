@@ -870,3 +870,45 @@ MEASURED by `engine/test/fills.test.js`: epoxy/paint policy, thin and bold Ava
 strokes, local bowl-floor depth, cap/floor-tool proof, per-component checks,
 tolerance erosion, holes/islands, exact metadata and program-byte invariance.
 Pending the driver's verification.
+
+## Exact floor-label clearance (CB-BOWLV2)
+
+Pending the driver's verification.
+
+TRACED `engine/src/job.js` `bowlFloorClear` replaces the full-diameter cutter
+disc for labels and floor tools on a bowl floor (a flat-pocket floor keeps the
+disc). Rule, per emitted cut piece (a sloping segment is split so no piece
+drops more than 0.02 mm; each piece takes its deeper end, which a shallower
+point never exceeds, so the check holds between vertices):
+- below the floor plane: the cutter's radius where it crosses the plane (the
+  V cone at the tip depth, not the diameter; a flat bit its diameter), plus the
+  geometry tolerance, stays inside the proved flat floor, as before;
+- above it, at every height up to the stock top: the cutter's radius at that
+  height stays inside the bowl cavity at that height, by the geometry
+  tolerance. The cavity is the bit-centre region (`planBowl().centre`) grown
+  by the bowl bit's radius at that height (`cutterGeometry().cuttingRadiusAtHeight`
+  up to the corner radius, then the full radius, which every pass cuts up to
+  the top). The cutter radius is the V cone capped at its diameter, then the
+  shank and holder of the tool's envelope (`engine/src/floorClearance.js`).
+  The cutting profile is proved first and refuses `floor-carve-outside-flat`;
+  only if it passes, the shank and holder are added and a miss reports
+  `tool-envelope-collision` (the code CB-EDGE3's clearance test expects).
+
+TRACED `contactMargin` finds the largest (cutter radius - bowl radius) without
+sampling: between breakpoints (floor plane, corner radius, stock top, cone
+cap, shank and holder ends) the bowl radius is concave and the cutter's linear
+or constant, so the difference is convex and peaks at a breakpoint. The cut
+centres must lie inside the centre region eroded by that margin plus the
+tolerance (grown when the cutter is narrower than the cavity everywhere).
+MEASURED against a 0.0005 mm height sweep in `engine/test/bowl-floor-exact.test.js`.
+
+Stays conservative: a non-convex bowl uses the centre region itself, which is
+at most as large as the true cavity (never larger); the tip height is bucketed
+0.02 mm toward the deeper side; the centre region keeps its 2-unit grid
+reserve. A flat-pocket floor, and any bowl with the cutter outside its proved
+sweep, still refuse.
+
+MEASURED room gained, 1/2 in bowl bit, 100 x 60 bowl, 90 degree V, 6 mm deep:
+a label's right edge may now reach x = 43.9 (was 40.4); the reviewer's x = 41
+case publishes. A 30 x 24 mm bowl with 60 degree V strokes may now reach the
+cone's wall contact at 11.5 mm from the centre (was 5.5 mm).

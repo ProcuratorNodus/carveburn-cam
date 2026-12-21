@@ -13,6 +13,7 @@ const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
 const { schedule, stageV02 } = require('./schedule');
 const { planBowl, bowlGroup } = require('./bowl');
+const { contactMargin, cutterRadiusAtU } = require('./floorClearance');
 const { planRoundover, roundoverGroup, roundoverBody } = require('./roundover');
 const { vCarveJob, floorCorners, linkFloorRows } = require('./vcarve');
 
@@ -521,6 +522,61 @@ function toolClearance(doc, jobs, result) {
       }
     }
   }
+}
+
+// A cutter on a bowl floor. Below the floor plane every cut keeps the cutter's
+// real radius at the plane (its radius where it crosses the plane, for a V the
+// cone, never the full diameter) inside the proved flat floor. Above it, at
+// every height up to the stock top, the cutter must stay clear of the bowl's
+// surface at that height by the geometry tolerance: its centre lies inside
+// the bit-centre region eroded by the largest (cutter radius - bowl radius)
+// of floorClearance. A segment is checked whole, with the radius and the
+// inset of its deeper end, which a shallower point never exceeds.
+// `floorStart` is the depth of the floor plane in the group's own z.
+const stepMm = 0.02;
+function bowlFloorClear(runs, sweep, support, tool, floorStart, toleranceMm) {
+  // Split a sloping segment so that no piece drops more than stepMm: each piece
+  // then takes the radius and inset of its deeper end.
+  const pieces = [];
+  const addPiece = (a, b) => pieces.push([a, b]);
+  for (const run of runs) {
+    if (run.length === 1) addPiece(run[0], run[0]);
+    for (let i = 1; i < run.length; i++) {
+      const a = run[i - 1], b = run[i], n = Math.max(1, Math.ceil(Math.abs(b.z - a.z) / stepMm - 1e-9));
+      for (let k = 0; k < n; k++) addPiece(a.clone().lerp(b, k / n), a.clone().lerp(b, (k + 1) / n));
+    }
+  }
+  const buckets = key => {
+    const groups = new Map();
+    for (const [a, b] of pieces) {
+      const k = key(-Math.max(-a.z - floorStart, -b.z - floorStart)); // height of the deeper end above the floor plane
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push([gridPoint(a), gridPoint(b)]);
+    }
+    return groups;
+  };
+  // Floor plane: a cut that reaches it. The tip is rounded down, never up.
+  for (const [tip, segments] of buckets(t => Math.floor(Math.min(t, 0) / stepMm) * stepMm)) {
+    if (tip >= 0) continue;
+    const radius = cutterRadiusAtU(tool, -tip);
+    const envelope = offsetPaths(segments, Math.ceil((radius + toleranceMm) * clipScale) + 2, Clipper.EndType.etOpenRound);
+    if (!envelope.length || clipRegions(envelope, sweep, Clipper.ClipType.ctDifference).length) return false;
+  }
+  const centre = support.bowl.centre.map(path => path.map(([x, y]) => gridPoint({ x, y })));
+  const topMm = support.depth;
+  const insets = new Map();
+  for (const [tip, segments] of buckets(t => Math.floor(t / stepMm) * stepMm)) {
+    const { marginMm } = contactMargin(tool, support.tool, tip, topMm);
+    const units = Math.ceil((marginMm + toleranceMm) * clipScale);
+    // Erode by a positive margin (plus the grid reserve); grow only by what the
+    // cutter is narrower than the cavity (less the reserve).
+    const delta = units >= 0 ? -(units + 2) : Math.max(0, -units - 2);
+    if (!insets.has(delta)) insets.set(delta, delta === 0 ? centre : offsetPaths(centre, delta, Clipper.EndType.etClosedPolygon));
+    const allowed = insets.get(delta);
+    const reach = offsetPaths(segments, 2, Clipper.EndType.etOpenRound);
+    if (!allowed.length || !reach.length || clipRegions(reach, allowed, Clipper.ClipType.ctDifference).length) return false;
+  }
+  return true;
 }
 
 function floorConflicts(doc, jobs) {
@@ -1099,15 +1155,26 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
             else if (!vPaths && !flatPocket && !bowl && !roundover) contourChecks(result, layer, group, tabTop, tool);
             if (supportingPocketIds?.length) {
-              // Prove the complete cutter disc at every segment, with the
-              // document tolerance reserved inside the actual cleared floor.
               group.updateMatrixWorld(true);
-              const runs = cuttingLines(group).map(line => line.geometry.vertices.map(vertex => gridPoint(line.localToWorld(vertex.clone()))));
-              const envelope = offsetPaths(runs, Math.ceil((tool.diameterMm / 2 + doc.geometryToleranceMm) * clipScale) + 2, Clipper.EndType.etOpenRound);
-              if (!envelope.length || !supportingPocketIds.some(pocketId => {
-                const sweep = clearedPockets.get(pocketId);
-                return sweep && !clipRegions(envelope, sweep, Clipper.ClipType.ctDifference).length;
-              })) report(result, 'floor-carve-outside-flat', 'Cutter swept envelope leaves the proved flat floor', parentId);
+              const runs = cuttingLines(group).map(line => line.geometry.vertices.map(vertex => line.localToWorld(vertex.clone())));
+              let failure = 'floor';
+              const proved = supportingPocketIds.some(pocketId => {
+                const sweep = clearedPockets.get(pocketId), support = jobs.get(pocketId);
+                if (!sweep) return false;
+                // A bowl floor is checked against the cutter's real radius at
+                // each height; a flat pocket keeps the complete cutter disc.
+                if (support?.bowl) {
+                  const floorStart = flatPocket ? 0 : startDepth, cutting = { ...tool, envelope: undefined };
+                  if (!bowlFloorClear(runs, sweep, support, cutting, floorStart, doc.geometryToleranceMm)) return false;
+                  if (tool.envelope && !bowlFloorClear(runs, sweep, support, tool, floorStart, doc.geometryToleranceMm)) { failure = 'envelope'; return false; }
+                  return true;
+                }
+                const grid = runs.map(run => run.map(gridPoint));
+                const envelope = offsetPaths(grid, Math.ceil((tool.diameterMm / 2 + doc.geometryToleranceMm) * clipScale) + 2, Clipper.EndType.etOpenRound);
+                return envelope.length > 0 && !clipRegions(envelope, sweep, Clipper.ClipType.ctDifference).length;
+              });
+              if (!proved && failure === 'envelope') report(result, 'tool-envelope-collision', `Tool ${tool.id} shank or holder meets the bowl surface above the label floor`, parentId ?? id);
+              else if (!proved) report(result, 'floor-carve-outside-flat', 'Cutter swept envelope leaves the proved flat floor', parentId);
             }
             if (doc.version === '0.2') {
               // Use generated paths for every removal, including open engraving,
