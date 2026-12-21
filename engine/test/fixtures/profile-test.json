@@ -1,6 +1,7 @@
 {
   "id": "synthetic-sender",
   "verified": true,
+  "fixtures": [{ "id": "synthetic-ava", "verified": true }],
   "owner": "carveburn",
   "sources": { "id": { "measured": "synthetic test fixture", "date": "2026-12-21" } },
   "controller": "grblHAL",

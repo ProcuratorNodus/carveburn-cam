@@ -61,6 +61,17 @@ function validateProfile(profile) {
   requireString(profile.id, 'id');
   if (typeof profile.verified !== 'boolean') throw new Error('verified must be a boolean');
   requireString(profile.owner, 'owner');
+  if (profile.fixtures !== undefined) {
+    if (!Array.isArray(profile.fixtures)) throw new Error('fixtures must be an array');
+    const ids = new Set();
+    for (const fixture of profile.fixtures) {
+      requireObject(fixture, 'fixture');
+      if (Object.keys(fixture).some(k => !['id', 'verified'].includes(k)) ||
+          typeof fixture.id !== 'string' || !fixture.id.trim() || ids.has(fixture.id) ||
+          typeof fixture.verified !== 'boolean') throw new Error('Invalid or duplicate fixture record');
+      ids.add(fixture.id);
+    }
+  }
   if (profile.sources !== undefined) {
     requireObject(profile.sources, 'sources');
     for (const [field, source] of Object.entries(profile.sources)) {
