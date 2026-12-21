@@ -420,9 +420,12 @@ function checkClearanceWebs(doc, profile, jobs) {
   const outside=productRegion(doc);
   const edge=doc.layers.find(l=>l.operation==='edge-roundover');
   const retained=edge ? offsetPaths(outside,-edge.tool.radiusMm*clipScale,Clipper.EndType.etClosedPolygon) : outside;
-  const actors=doc.layers.filter(l=>!['edge-roundover','perimeter-channel','engrave','drill'].includes(l.operation) && !(l.operation==='profile' && l.through && l.side==='outside'));
+  const actors=doc.layers.filter(l=>!['edge-roundover','perimeter-channel'].includes(l.operation) && !(l.operation==='profile' && l.through && l.side==='outside'));
   const regions=new Map(actors.map(l=> {
     const emitted=jobs && [...jobs.values()].filter(j=>(j.parentId ?? j.layer.id)===l.id);
+    // Edge/holding execution is still disabled. Its preflight has no emitted
+    // line/point/compensated profile paths; leave those to the execution proof.
+    if (!jobs && ['engrave','drill','profile'].includes(l.operation)) return [l.id,[]];
     // A floor carve's local cutting width is compared at its entry plane;
     // access higher in the cavity is checked separately by the envelope check.
     const r=emitted?.length && !['bowl-pocket','pocket'].includes(l.operation) ? emitted.flatMap(j=>cutSweep(j,l.startDepthMm ?? 0)) : regionGrid(l.geometry);
@@ -432,12 +435,10 @@ function checkClearanceWebs(doc, profile, jobs) {
   for (const l of actors) {
     const r=regions.get(l.id);
     if (!r.length) continue;
-    // Outside profiles intentionally touch their contour. Blind profiles may
-    // cross other cuts under the existing pocket/floor conflict rules.
-    if(l.operation !== 'profile') {
-      const leaves=clipRegions(r,retained,Clipper.ClipType.ctDifference).length;
-      thin(l.id,edge?.id ?? 'product-outside',leaves ? 0 : boundaryGap(r,retained));
-    }
+    // Only the outside through profile defines the product edge (excluded
+    // above). Every other removal must preserve its rim, including profiles.
+    const leaves=clipRegions(r,retained,Clipper.ClipType.ctDifference).length;
+    thin(l.id,edge?.id ?? 'product-outside',leaves ? 0 : boundaryGap(r,retained));
     if(l.floorLayerId) {
       const parent=doc.layers.find(p=>p.id===l.floorLayerId);
       thin(l.id,parent.id,boundaryGap(r,regionGrid(parent.geometry)));
@@ -445,12 +446,15 @@ function checkClearanceWebs(doc, profile, jobs) {
   }
   for(let i=0;i<actors.length;i++) for(let j=i+1;j<actors.length;j++) {
     const a=actors[i], b=actors[j];
-    if(a.floorLayerId===b.id || b.floorLayerId===a.id || a.operation==='profile' || b.operation==='profile') continue;
+    if(a.floorLayerId===b.id || b.floorLayerId===a.id) continue;
     const ra=regions.get(a.id), rb=regions.get(b.id);
-    // Existing flat-pocket overlaps have explicit floor-conflict semantics.
-    // Do not reinterpret those as a positive surviving divider.
+    if (!ra.length || !rb.length) continue;
+    // Overlapping or touching sweeps form one removal and leave no divider.
+    // Independent floor-support and bowl-conflict checks still apply.
     if(clipRegions(ra,rb,Clipper.ClipType.ctIntersection).length) continue;
-    thin(a.id,b.id,boundaryGap(ra,rb));
+    const gap=boundaryGap(ra,rb);
+    if (gap === 0) continue;
+    thin(a.id,b.id,gap);
   }
   return checks;
 }
