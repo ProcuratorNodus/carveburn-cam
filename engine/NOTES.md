@@ -607,3 +607,37 @@ samples along every original edge within 0.02 mm. The 20-point Ava-labelled
 fixture retains an unresolved connected graph and requires the named
 refusal. Existing sign, tip, floor and golden tests remain unchanged.
 Pending the driver's verification; no physical cut approval is implied.
+
+
+## V-carve on a bowl floor (CB-BOWLV)
+
+Pending the driver's verification.
+
+TRACED `engine/src/job.js` `startPocket` admits a named `bowl-pocket` at
+exactly the child's start depth. During scheduled generation the supporting
+floor comes directly from `planBowl().flatFloor`: reachable bowl centres
+dilated by D/2 minus the corner radius, with the planner's grid reserve.
+It uses the same centre geometry as the bowl coverage proof. The bowl's
+full-diameter sweep would include the fillet and is never used as a flat floor.
+
+TRACED `engine/src/job.js` retains the existing pocket-child region boolean,
+complete cutter-disc sweep (full installed diameter plus geometry tolerance),
+stock budget/cap, floor-tool reach, conflict and scheduling checks. Bowl
+removal footprints are filled regions, including when testing other floor
+children for conflicts. No document or result interface changes.
+
+MEASURED `engine/test/bowl-floor.test.js`: the reduced shared key-tray fixture
+refused at base 294df65 with `floor-reference-invalid` / "Floor reference must
+name a flat pocket at exactly the start depth". The fixture is copied in
+memory, retaining one bowl and label, omitting holding, fills and finish.
+Synthetic matching tools and a larger synthetic jig window allow the original
+unscaled geometry; shared fixture bytes are unchanged.
+
+MEASURED the new tests cover publication, slight fillet and large wall
+crossings, full-envelope escape despite a fitting region, exact-depth refusal,
+stock budget/caps, distinct bowl/floor/V tool order, floor-tool reach, other
+removal and label conflicts, dependency order, and an island enclosed by a
+label. The program oracle samples emitted V segments inside the published
+flat floor less the V radius at each depth and below the bowl's floor Z.
+Bowl G-code is byte-identical with and without the label; independent surface
+probes confirm unchanged fillet and flat floor away from the lettering.
