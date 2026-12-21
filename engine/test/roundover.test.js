@@ -161,9 +161,11 @@ test('pocket, V-carve and blind profile precede the separately numbered edge fil
   assert.equal(result.files[3].name,'4-ava-roundover.nc');
   assert.deepEqual(result.layers.find(l=>l.id==='edge').uses,[{file:4,toolId:'ava-roundover',role:'cut'}]);
 });
-test('channel-skin remains explicitly unsupported',async t=>{
+test('channel-skin cannot use an unrelated pre-cut fixture record',async t=>{
   const doc=JSON.parse(fs.readFileSync(path.join(fixtures,'accept-key-tray-0.2.json')));
   const {result}=await run(t,doc,cutter('roundover'));
   assert.equal(result.ok,false);
-  assert.ok(result.checks.some(c=>c.code==='operation-not-supported' && c.message.includes('channel-skin')));
+  assert.ok(result.checks.some(c=>c.code==='holding-unverified'));
+  assert.deepEqual(result.files, []);
+  assert.deepEqual(result.toolpaths, []);
 });

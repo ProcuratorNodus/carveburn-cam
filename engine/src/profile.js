@@ -75,9 +75,11 @@ function validateProfile(profile) {
     const ids = new Set();
     for (const fixture of profile.fixtures) {
       requireObject(fixture, 'fixture');
-      if (Object.keys(fixture).some(k => !['id', 'verified'].includes(k)) ||
+      if (Object.keys(fixture).some(k => !['id', 'verified', 'minSkinMm', 'retainsAfterRelease'].includes(k)) ||
           typeof fixture.id !== 'string' || !fixture.id.trim() || ids.has(fixture.id) ||
           typeof fixture.verified !== 'boolean') throw new Error('Invalid or duplicate fixture record');
+      if (fixture.minSkinMm !== undefined && !(Number.isFinite(fixture.minSkinMm) && fixture.minSkinMm > 0)) throw new Error('fixture.minSkinMm must be positive mm');
+      if (fixture.retainsAfterRelease !== undefined && typeof fixture.retainsAfterRelease !== 'boolean') throw new Error('fixture.retainsAfterRelease must be a boolean');
       ids.add(fixture.id);
     }
   }
