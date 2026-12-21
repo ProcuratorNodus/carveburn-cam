@@ -454,10 +454,46 @@ matched layer. Legacy kinds retain their loader behavior. Form matching is
 exact before material admission; absent geometry matches are `no-matching-tool`.
 The first exact candidate determines admission, preserving library order.
 
-Matched form tools are recorded in `result.layers[].tool` with actual dimensions
-and model id/version, including refused jobs (no file tool record can exist yet).
-Fully admitted cutters still refuse `operation-not-supported`; there is no form
-toolpath or physical compatibility/clearance claim. MEASURED cutter and manifest
+Matched form tools are recorded in each result file's `tool` with actual
+dimensions and model id/version (CB-BOWL1 removed the interim `layers[].tool`,
+which the shop's 0.2 result shape does not have). Roundover, perimeter-channel
+and the other 0.2 parts still refuse `operation-not-supported`; there is no
+physical compatibility/clearance claim. MEASURED cutter and manifest
 tests cover analytic contacts, installed envelopes, missing/inconsistent data,
 recipe identity, saved result metadata and publication refusal. Pending the
 driver's verification. Shared fixture/schema bytes and golden programs stay fixed.
+
+## Bowl pocket (CB-BOWL1)
+
+`bowl-pocket` plans in `src/bowl.js`: D 12.7 / R 3.175 style bowl bit, flat
+radius a = D/2 - R, flat width F = D - 2R. The design geometry is the straight
+wall. The bit centre stays D/2 inside every wall and island (the region eroded
+by D/2, islands grown), so the wall lands where the geometry says and the
+fillet is the bit's own profile (`cuttingHeightAtRadius`). Tracks are nested
+offsets of that region at pitch min(stepover x D, F), inner tracks first, so the
+wall contour is the last cut at every depth. Depths follow the recipe stepdown,
+the last exactly the full depth; every depth cuts the same tracks (no flat
+rougher; `finishAllowanceMm` has nothing to leave and is not applied).
+
+Floor coverage is computed, not assumed: the centre region must lie within a
+(+ the geometry tolerance) of some track, which is what makes the promised flat
+floor (centre region grown by a) fully machined. Nested offsets alone leave the
+middle of a circle, or a pocket between lobes; `coverFloor` adds a track along
+each remainder until the proof is empty, else `floor-coverage-insufficient`.
+The result layer reports `flatFloor`, that region grown by a.
+
+Refusals: depth < R `bowl-depth-below-radius`; depth beyond `usableReachMm`
+`tool-reach-insufficient`; a region or wall the bit cannot reach (including a
+sharp inside corner, which a round bit would silently round beyond the
+tolerance) `feature-narrower-than-tool`; a shank or holder wider than the
+cleared space at some depth `tool-envelope-collision` (earlier passes clear the
+cutting radius at each height; non-cutting parts must fit it); cleared-space
+entry `operation-not-supported` (no roughing pass opens the space); overlap with
+another bowl, a flat pocket or an unrelated V-carve `layer-conflict`.
+
+A 0.2 design now gets a version 0.2 result in the shop's shape: files carry
+`stage` and `dependsOn`, the result carries `production`, and `layers[].tool` is
+gone. Mixed designs: flat and V tools have no `model` in the tool library, which
+the shop's 0.2 file tool requires, so those results are not yet shop-valid.
+Test oracle: `test/support/bowl-data.js` sweeps the cutter's own profile along
+the emitted moves into a height grid and compares it with an analytic wall.

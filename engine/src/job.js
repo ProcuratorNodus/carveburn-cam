@@ -11,16 +11,20 @@ const { validateProfile, loadTools, matchTool, checkProgram } = require('./profi
 const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
-const { schedule } = require('./schedule');
+const { schedule, stageV02 } = require('./schedule');
+const { planBowl, bowlGroup } = require('./bowl');
 const { vCarveJob, floorCorners } = require('./vcarve');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 // Written Z has 4 decimals, so the checker's bound must use the same value.
 const round4 = value => Math.round(value * 1e4) / 1e4;
+const stageNames = ['clear', 'carve', 'blind', 'channel', 'edge', 'release'];
 const hasErrors = result => result.checks.some(check => check.severity === 'error');
 const vCarveErrors = new Set(['field-invalid', 'program-unsafe', 'needs-flat-bit',
   'floor-not-cleared', 'stroke-narrower-than-tip', 'depth-beyond-tool-reach', 'depth-beyond-stock',
-  'floor-carve-outside-flat', 'floor-reference-invalid', 'operation-not-supported', 'sequence-invalid']);
+  'floor-carve-outside-flat', 'floor-reference-invalid', 'operation-not-supported', 'sequence-invalid',
+  'feature-narrower-than-tool', 'floor-coverage-insufficient', 'bowl-depth-below-radius', 'tool-reach-insufficient',
+  'tool-envelope-collision']);
 const generationErrorCode = error => vCarveErrors.has(error.code) ? error.code : 'program-unsafe';
 
 function report(result, code, message, layer, severity = 'error', at) {
@@ -92,6 +96,7 @@ function publish(outDir, destination, result, programs) {
 }
 
 function operationFor(layer) {
+  if (layer.operation === 'bowl-pocket') return 'CNC: Bowl pocket';
   if (layer.operation === 'v-carve') return 'CNC: V-carve';
   if (layer.operation === 'pocket') return 'CNC: Pocket';
   if (layer.operation === 'drill') return 'Drill: Peck (Centered)';
@@ -510,18 +515,36 @@ function toolSummary(tool) {
   return summary;
 }
 
+// A bowl removes its whole region: it may not overlap another bowl, a flat
+// pocket or a V-carve that is not its own floor carve (design 0.2 section 4).
+function layerConflicts(doc, result) {
+  const bowls = doc.layers.filter(l => l.operation === 'bowl-pocket');
+  for (const bowl of bowls) {
+    for (const other of doc.layers) {
+      if (other === bowl || other.operation === 'bowl-pocket' && doc.layers.indexOf(other) < doc.layers.indexOf(bowl)) continue;
+      if (!['bowl-pocket', 'pocket', 'v-carve'].includes(other.operation) || other.floorLayerId === bowl.id) continue;
+      const shared = clipRegions(regionGrid(bowl.geometry), regionGrid(other.geometry), Clipper.ClipType.ctIntersection);
+      if (offsetPaths(shared, -2, Clipper.EndType.etClosedPolygon).length) {
+        report(result, 'layer-conflict', `Layers ${bowl.id} and ${other.id} remove the same material`, bowl.id);
+      }
+    }
+  }
+}
+
 async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) {
   const designBytes = fs.readFileSync(designPath);
   const profileBytes = fs.readFileSync(profilePath);
   const toolsBytes = fs.readFileSync(toolsPath);
   const { doc, checks } = readDesign(designBytes.toString('utf8'));
   const result = {
-    format: 'carveburn.result', version: '0.1',
+    format: 'carveburn.result', version: doc?.version === '0.2' ? '0.2' : '0.1',
     documentId: doc?.id ?? inputId(designBytes), profileId: inputId(profileBytes),
     engine: { name: 'cb-engine', version: '0.1.0' },
     inputs: { documentSha256: sha256(designBytes), profileSha256: sha256(profileBytes), toolsSha256: sha256(toolsBytes) },
     ok: false, checks, layers: [], files: [], toolpaths: [], estimateMin: 0
   };
+  // The 0.2 result shape carries the document's own production metadata.
+  if (doc?.version === '0.2') result.production = { fills: structuredClone(doc.fills ?? []), ...(doc.finish ? { finish: structuredClone(doc.finish) } : {}) };
   const destination = destinationFor(outDir, result.documentId);
   let profile, tools, unverified = false;
   try {
@@ -543,23 +566,31 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   if (doc) result.layers = doc.layers.map(({ id }) => ({ id, uses: [] }));
   if (doc?.version === '0.2') {
     for (const layer of doc.layers) if (['bowl-pocket', 'edge-roundover', 'perimeter-channel'].includes(layer.operation)) {
+      let admitted;
       if (isFormTool(layer.tool) && tools) {
         const tool = matchTool(layer.tool, tools, doc.blank.material);
         if (!tool) {
           report(result, 'no-matching-tool', 'No tool meets the requirement', layer.id);
           continue;
         }
-        result.layers.find(l => l.id === layer.id).tool = toolSummary(tool);
         try {
           validateCutter(tool);
-          validateCutterRecipe(tool, doc.blank.material);
+          admitted = validateCutterRecipe(tool, doc.blank.material);
         } catch (error) {
           report(result, error.code, error.message, layer.id);
           continue;
         }
       }
+      if (layer.operation === 'bowl-pocket') {
+        // Only plunge entry is planned: there is no roughing pass to open a cleared space.
+        if (admitted && admitted.entry !== 'plunge') {
+          report(result, 'operation-not-supported', 'Not implemented: cleared-space entry for a bowl pocket (no roughing pass opens the space)', layer.id);
+        }
+        continue;
+      }
       report(result, 'operation-not-supported', 'Not implemented: ' + layer.operation, layer.id);
     }
+    layerConflicts(doc, result);
     for (const part of ['holding', 'fills', 'finish']) if (doc[part] !== undefined) report(result, 'operation-not-supported', 'Not implemented: ' + part);
   }
   const programs = [];
@@ -630,11 +661,22 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       const depth = round4(layer.through ? doc.blank.thicknessMm + profile.breakthroughMm : layer.depthMm);
       const material = tool.materials[doc.blank.material];
       const recipe = { ...material, stepdownMm: round4(material.stepdownMm) };
+      const bowl = layer.operation === 'bowl-pocket';
       // The profile loader checks finiteness. Prevent zero or negative
       // increments from reaching the worker's depth loops.
       if (![depth, tool.diameterMm, recipe.feed, recipe.plunge, recipe.stepdownMm].every(value => Number.isFinite(value) && value > 0) ||
           !tool.id || /[\\/\r\n\0]/.test(tool.id) || tools.filter(other => other.id === tool.id).length !== 1) {
         report(result, 'field-invalid', 'Invalid depth, tool ID, diameter or recipe for this layer', layer.id);
+        continue;
+      }
+      if (bowl) {
+        try {
+          const plan = planBowl({ layer: { ...layer, depthMm: depth }, tool, recipe, toleranceMm: doc.geometryToleranceMm });
+          Object.assign(result.layers.find(l => l.id === layer.id), { flatFloor: plan.flatFloor });
+          jobs.set(layer.id, { layer, tool, depth, recipe, bowl: plan });
+        } catch (error) {
+          report(result, generationErrorCode(error), error.message, layer.id, 'error', error.at);
+        }
         continue;
       }
       if (depth > tool.cutLengthMm) {
@@ -648,9 +690,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       const clearedPockets = new Map();
       const supportingPockets = new Set([...jobs.values()].flatMap(job => job.supportingPocketIds ?? []));
       const post = { rapidSpeed, hasSpindle: true, startGcode: profile.post.startGcode, endGcode: profile.post.endGcode };
-      let scheduled;
+      let scheduled, plan = [];
+      const fileLayers = new Map();
       try {
-        const plan = [...jobs.values()].map(({ layer, tool, flatPocket, parentId }) => {
+        plan = [...jobs.values()].map(({ layer, tool, flatPocket, parentId }) => {
           if (doc.version !== '0.2') return { ...layer, toolId: tool.id };
           const parent = flatPocket ? jobs.get(parentId).layer : layer;
           const floor = [...jobs.values()].find(j => j.flatPocket && j.parentId === layer.id);
@@ -670,7 +713,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         const fileHasErrors = () => result.checks.slice(firstCheck).some(check => check.severity === 'error');
         let minZ = 0;
         for (const id of file.layerIds) {
-          const { layer, tool, recipe, depth, vPaths, flatPocket, tipDiameterMm, parentId, startDepth = 0, supportingPocketIds } = jobs.get(id);
+          const { layer, tool, recipe, depth, vPaths, flatPocket, tipDiameterMm, parentId, startDepth = 0, supportingPocketIds, bowl } = jobs.get(id);
           minZ = Math.min(minZ, -depth);
           const index = doc.layers.findIndex(l => l.id === (parentId ?? id));
           try {
@@ -692,7 +735,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             const paths = layer.operation === 'drill' ? layer.geometry.map(drillSquare) : layer.geometry;
             const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, relativeDepth, tabTop), legacy.THREE);
             let output;
-            if (vPaths) {
+            if (bowl) {
+              request.userData.inflated = bowlGroup(bowl, legacy.THREE);
+              output = request;
+            } else if (vPaths) {
               const group = new legacy.THREE.Group();
               group.userData.toolDia = tool.diameterMm;
               for (const points of vPaths) {
@@ -738,7 +784,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               continue;
             }
             if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
-            else if (!vPaths && !flatPocket) contourChecks(result, layer, group, tabTop, tool);
+            else if (!vPaths && !flatPocket && !bowl) contourChecks(result, layer, group, tabTop, tool);
             if (supportingPocketIds?.length) {
               // Prove the complete cutter disc at every segment, with the
               // document tolerance reserved inside the actual cleared floor.
@@ -787,7 +833,16 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         const fileNumber = result.files.length + 1;
         const name = fileNumber + '-' + file.toolId + '.nc';
         programs.push({ name, text });
-        result.files.push({ name, tool: toolSummary(jobs.get(file.layerIds[0]).tool), estimateMin, sha256: sha256(text) });
+        const entry = { name, tool: toolSummary(jobs.get(file.layerIds[0]).tool), estimateMin, sha256: sha256(text) };
+        if (doc.version === '0.2') {
+          // Stage and prerequisites from the same plan the schedule followed.
+          const byId = new Map(plan.map(l => [l.id, l]));
+          const needs = new Set(file.layerIds.flatMap(id => [...(byId.get(id).after ?? []), ...(byId.get(id).floorLayerId ? [byId.get(id).floorLayerId] : [])]));
+          entry.stage = stageNames[stageV02(byId.get(file.layerIds[0])) - 1];
+          entry.dependsOn = [...new Set(result.files.filter(f => fileLayers.get(f.name).some(id => needs.has(id))).map(f => f.name))];
+        }
+        fileLayers.set(name, [...writtenIds]);
+        result.files.push(entry);
         result.toolpaths.push({ file: fileNumber, moves });
         for (const id of writtenIds) {
           const job = jobs.get(id);

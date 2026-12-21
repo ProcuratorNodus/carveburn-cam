@@ -130,7 +130,7 @@ for (const kind of ['bowl', 'roundover']) {
       const tool = cutter(kind);
       const geometry = [{ closed: true, points: [[-50, -50], [50, -50], [50, 50], [-50, 50]] }];
       doc.layers = [kind === 'bowl' ? { id: 'ava', operation: 'bowl-pocket', tool: { kind, diameterMm: 20, cornerRadiusMm: 4 },
-        depthMm: 8, geometry: [{ closed: true, points: [[-20, -20], [20, -20], [20, 20], [-20, 20]] }] } :
+        depthMm: 8, geometry: [{ closed: true, points: Array.from({ length: 72 }, (_, i) => [+(20 * Math.cos(i * Math.PI / 36)).toFixed(4), +(20 * Math.sin(i * Math.PI / 36)).toFixed(4)]) }] } :
         { id: 'ava', operation: 'edge-roundover', tool: { kind, radiusMm: 4, tipDiameterMm: 2, datum: { ...tool.datum } }, retainedSide: 'inside', geometry }];
       if (kind === 'roundover') doc.holding = { mode: 'precut-jig', edgeLayerId: 'ava', fixtureRequirement: 'synthetic-ava' };
       if (state === 'mismatch') tool[kind === 'bowl' ? 'cornerRadiusMm' : 'radiusMm'] += 0.01;
@@ -145,18 +145,23 @@ for (const kind of ['bowl', 'roundover']) {
       const code = ['absent', 'mismatch'].includes(state) ? 'no-matching-tool' :
         ['envelope', 'model'].includes(state) ? 'tool-geometry-incomplete' :
           ['recipe', 'material'].includes(state) ? 'tool-recipe-incomplete' : 'operation-not-supported';
+      // A 0.2 result reports the selected tool on its files (shop result shape), never on a layer.
+      assert.equal(result.layers[0].tool, undefined);
+      if (state === 'complete' && kind === 'bowl') {
+        // CB-BOWL1: a complete bowl pocket publishes. Its wall is a 20 mm-radius circle the bit can reach.
+        assert.deepEqual(result.checks.filter(c => c.layer === 'ava'), [], JSON.stringify(result.checks));
+        assert.equal(result.ok, true);
+        const summary = result.files[0].tool;
+        assert.deepEqual(summary.model, { id: tool.model.id, version: '1' });
+        assert.equal(summary.diameterMm, 20);
+        assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'out', doc.id.slice(0, 8), 'result.json'))).files[0].tool.diameterMm, 20);
+        continue;
+      }
       assert.deepEqual(result.checks.filter(c => c.layer === 'ava').map(c => c.code), [code], JSON.stringify(result.checks));
       assert.equal(result.ok, false);
       assert.deepEqual(result.files, []);
       assert.deepEqual(result.toolpaths, []);
       assert.ok(!fs.readdirSync(root, { recursive: true }).some(f => f.endsWith('.nc')));
-      if (state === 'complete') {
-        const summary = result.layers[0].tool;
-        assert.deepEqual(summary.model, { id: tool.model.id, version: '1' });
-        assert.equal(summary.diameterMm, kind === 'bowl' ? 20 : 10);
-        const published = JSON.parse(fs.readFileSync(path.join(root, 'out', doc.id.slice(0, 8), 'result.json')));
-        assert.deepEqual(published.layers[0].tool, summary);
-      }
     }
   });
 }

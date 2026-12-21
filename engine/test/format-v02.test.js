@@ -56,7 +56,8 @@ for (const fixture of require('./fixtures/manifest.json').filter(f => f.schema =
 }
 
 test('each unsupported production part is named before publication', async t => {
-  for (const part of ['bowl-pocket', 'edge-roundover', 'perimeter-channel', 'holding', 'fills', 'finish']) {
+  // bowl-pocket is planned since CB-BOWL1 (test/bowl-pocket.test.js).
+  for (const part of ['edge-roundover', 'perimeter-channel', 'holding', 'fills', 'finish']) {
     const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-v02-part-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const toolsPath = path.join(root, 'tools.json');
