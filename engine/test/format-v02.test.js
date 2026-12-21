@@ -50,6 +50,9 @@ for (const fixture of require('./fixtures/manifest.json').filter(f => f.schema =
       for (const layer of doc.layers.filter(l => ['bowl', 'roundover'].includes(l.tool.kind))) {
         assert.deepEqual(result.checks.filter(c => c.layer === layer.id).map(c => c.code), [fixture.engineRefusal]);
       }
+    } else if (fixture.file === 'accept-precut-jig-0.2.json') {
+      // Fills/finish are admitted; this fixture still lacks its required jig.
+      assert.deepEqual(result.checks.map(c => c.code), ['holding-unverified']);
     } else assert.ok(result.checks.some(c => c.code === 'operation-not-supported'), JSON.stringify(result.checks));
     assert.ok(!fs.readdirSync(root, { recursive: true }).some(p => p.endsWith('.nc')));
   });
@@ -57,7 +60,7 @@ for (const fixture of require('./fixtures/manifest.json').filter(f => f.schema =
 
 test('each unsupported production part is named before publication', async t => {
   // bowl-pocket is planned since CB-BOWL1 (test/bowl-pocket.test.js).
-  for (const part of ['perimeter-channel', 'holding', 'fills', 'finish']) {
+  for (const part of ['perimeter-channel', 'holding']) {
     const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-v02-part-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const toolsPath = path.join(root, 'tools.json');

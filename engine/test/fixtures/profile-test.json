@@ -1,6 +1,7 @@
 {
   "id": "synthetic-sender",
   "verified": true,
+  "fillPolicy": { "id": "ava-solid@1", "epoxyMinDepthMm": 0.8, "paintMinDepthMm": 0.3 },
   "minWebMm": 3,
   "fixtures": [{ "id": "synthetic-ava", "verified": true }],
   "owner": "carveburn",

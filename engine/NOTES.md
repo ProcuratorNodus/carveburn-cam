@@ -800,3 +800,35 @@ refusals, tight concave corners, and separate stage-5 numbering after pocket,
 V-carve and blind profiles. `engine/test/cli.test.js` retains frozen 0.1
 byte-parity checks. Pending the driver's verification; no physical cutting
 or runtime machine/network contact is performed.
+
+## CB-FILL1E: production fills and finish
+
+0.2 fills (including explicit `none`) and finish now publish as exact
+`production` metadata. Colour and finish never enter the G-code writer.
+0.1 keeps its existing schema and result shape.
+
+The optional machine-profile `fillPolicy` is a strict object with a versioned
+`id`, positive finite `epoxyMinDepthMm` and `paintMinDepthMm`. The fixtures use
+synthetic `ava-solid@1` (0.8 and 0.3 mm); these are test values, not machine
+measurements. Epoxy/paint without a policy refuses `fill-policy-missing`.
+The effective depth is the greater of the document and maker minima.
+
+TRACED `engine/src/job.js` (`checkFillDepths`, `cutSweep`): after emission,
+intersect the selected component (outer and its immediate holes, excluding
+nested islands) with the union of its own cuts and floor-tool cuts at the
+starting depth plus the effective minimum. V sections use the cone radius at
+that plane; pockets and floor tools use the flat disc; bowls use the cutter
+profile. Erode that qualified area by `geometryToleranceMm`; an empty area
+refuses `fill-depth-insufficient`, naming fill and component. Supporting
+pockets and unrelated layers cannot supply a floor label's local recess.
+
+The eligibility sweep uses inscribed endpoint-disc hulls and minimum-radius
+capsules, reserving 0.0004 mm for grid rounding. This is conservative: near a
+numerical threshold it may refuse rather than overstate removed material.
+Collision sweeps retain their existing outward bounds. Exact cap depth is
+included so complete floor removal can qualify at the cap.
+
+MEASURED by `engine/test/fills.test.js`: epoxy/paint policy, thin and bold Ava
+strokes, local bowl-floor depth, cap/floor-tool proof, per-component checks,
+tolerance erosion, holes/islands, exact metadata and program-byte invariance.
+Pending the driver's verification.
