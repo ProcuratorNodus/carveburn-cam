@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const { createHash } = require('node:crypto');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { readDesign } = require('./design');
-const { isFormTool, validateCutter, validateCutterRecipe } = require('./cutters');
+const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe } = require('./cutters');
 const { validateProfile, loadTools, matchTool, checkProgram } = require('./profile');
 const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
@@ -538,14 +538,16 @@ function preview(toolpaths) {
   return ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + viewBox + '">', ...lines, '</svg>', ''].join('\n');
 }
 
-function toolSummary(tool) {
+function toolSummary(tool, version) {
   const { id, kind, diameterMm, angleDeg, tipDiameterMm } = tool;
   const summary = { id, kind,
     diameterMm: kind === 'roundover' ? 2 * tool.radiusMm + tipDiameterMm : diameterMm };
   if (angleDeg !== undefined) summary.angleDeg = angleDeg;
   if (tipDiameterMm !== undefined) summary.tipDiameterMm = tipDiameterMm;
-  if (isFormTool(tool)) {
+  if (version === '0.2' || isFormTool(tool)) {
     summary.model = { id: tool.model?.id, version: tool.model?.version };
+  }
+  if (isFormTool(tool)) {
     if (kind === 'bowl') summary.cornerRadiusMm = tool.cornerRadiusMm;
     else Object.assign(summary, { radiusMm: tool.radiusMm, datum: tool.datum });
   }
@@ -726,6 +728,15 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
       jobs.set(layer.id, { layer, tool, depth, recipe });
     }
+    if (doc.version === '0.2') {
+      for (const { tool, layer, parentId } of jobs.values()) {
+        try {
+          validateToolModel(tool);
+        } catch (error) {
+          report(result, error.code, `Tool ${tool.id}: ${error.message}`, parentId ?? layer.id);
+        }
+      }
+    }
     if (!hasErrors(result) && doc.version === '0.2') {
       for (const { layer, other } of floorConflicts(doc, jobs)) {
         report(result, 'layer-conflict', 'Layer ' + other + ' removes material the floor label depends on', layer);
@@ -880,7 +891,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         const fileNumber = result.files.length + 1;
         const name = fileNumber + '-' + file.toolId + '.nc';
         programs.push({ name, text });
-        const entry = { name, tool: toolSummary(jobs.get(file.layerIds[0]).tool), estimateMin, sha256: sha256(text) };
+        const entry = { name, tool: toolSummary(jobs.get(file.layerIds[0]).tool, doc.version), estimateMin, sha256: sha256(text) };
         if (doc.version === '0.2') {
           // Stage and prerequisites from the same plan the schedule followed.
           const byId = new Map(plan.map(l => [l.id, l]));

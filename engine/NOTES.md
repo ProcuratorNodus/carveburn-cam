@@ -505,8 +505,8 @@ another bowl, a flat pocket or an unrelated V-carve `layer-conflict`.
 
 A 0.2 design now gets a version 0.2 result in the shop's shape: files carry
 `stage` and `dependsOn`, the result carries `production`, and `layers[].tool` is
-gone. Mixed designs: flat and V tools have no `model` in the tool library, which
-the shop's 0.2 file tool requires, so those results are not yet shop-valid.
+gone. CB-MODEL1E extends file tool models to flat, V, ball and drill tools
+so mixed designs carry the same model identity (see below).
 Test oracle: `test/support/bowl-data.js` sweeps the cutter's own profile along
 the emitted moves into a height grid and compares it with an analytic wall.
 
@@ -543,3 +543,24 @@ slower recipe and extra clearing may offset that benefit; compare estimates.
 MEASURED RED/GREEN tests in `vcarve-travel.test.js` and `vcarve.test.js` cover
 serpentine entries, retained segments, islands, concavities and depth order.
 Run-specific timing tables and input provenance live outside the public fork.
+
+## Tool models on every kind (CB-MODEL1E)
+
+`loadTools` accepts optional `model: { id, version, source }` on flat, V, ball
+and drill tools. Each value must be a nonempty string after trimming, using
+the shared cutter model rule. A malformed supplied model throws
+`tool-geometry-incomplete` naming `tools.<index>.model`; missing models remain
+loadable for 0.1. Form-cutter admission retains its existing requirements.
+
+Every selected tool in a 0.2 job, including a V-carve's generated flat floor
+job, requires a model. Missing models refuse `tool-geometry-incomplete` with
+the tool ID, layer and `model`, before worker generation or program publication.
+Unused ordinary tools may omit models. Every 0.2 file tool summary carries
+only model `{ id, version }`; source remains in the input library. 0.1 ordinary
+tool summaries and generated programs are unchanged even with supplied models.
+
+MEASURED `test/tool-model.test.js` covers the mixed flat pocket and V label,
+all four ordinary kinds, malformed models, absent models, floor tools, no
+partial publication and 0.1 compatibility. Existing start-depth tests now
+supply synthetic Ava models required by 0.2; shared fixtures and golden
+programs are unchanged. Pending the driver's verification.

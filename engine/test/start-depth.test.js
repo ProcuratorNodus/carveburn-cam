@@ -27,6 +27,7 @@ async function run(t, change = () => {}) {
     { id: 'flat-6.35', kind: 'flat', diameterMm: 6.35, cutLengthMm: 25, materials },
     { id: 'v-60', kind: 'v', diameterMm: 12.7, angleDeg: 60, tipDiameterMm: 0, cutLengthMm: 25, materials }
   ];
+  for (const tool of tools) tool.model = { id: 'ava-' + tool.kind, version: '1', source: 'Synthetic Ava drawing' };
   change(doc, tools);
   const designPath = path.join(root, 'design.json'), toolsPath = path.join(root, 'tools.json');
   fs.writeFileSync(designPath, JSON.stringify(doc));

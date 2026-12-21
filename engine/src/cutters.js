@@ -12,6 +12,9 @@ const diameterToleranceMm = 1e-6;
 const positive = n => Number.isFinite(n) && n > 0;
 const nonnegative = n => Number.isFinite(n) && n >= 0;
 const text = s => typeof s === 'string' && s.trim().length > 0;
+function validateToolModel(tool, field = 'model') {
+  need(text(tool.model?.id) && text(tool.model?.version) && text(tool.model?.source), field);
+}
 function validateCutter(tool) {
   need(isFormTool(tool), 'kind');
   if (tool.kind === 'bowl') {
@@ -23,7 +26,7 @@ function validateCutter(tool) {
     need(tool.datum?.kind === 'radius-bottom' && nonnegative(tool.datum.tipBelowDatumMm), 'datum');
     need(tool.diameterMm === undefined || Math.abs(tool.diameterMm - (2 * tool.radiusMm + tool.tipDiameterMm)) <= diameterToleranceMm, 'diameterMm');
   }
-  need(text(tool.model?.id) && text(tool.model?.version) && text(tool.model?.source), 'model');
+  validateToolModel(tool);
   need(positive(tool.cutLengthMm) && tool.cutLengthMm >= (tool.kind === 'bowl' ? tool.cornerRadiusMm : tool.radiusMm), 'cutLengthMm');
   need(positive(tool.shankDiameterMm), 'shankDiameterMm');
   need(typeof tool.plungeCapable === 'boolean', 'plungeCapable');
@@ -88,4 +91,4 @@ function cutterGeometry(tool) {
   return { kind: tool.kind, model: { ...tool.model }, maxRadiusMm, flatRadiusMm: bowl ? a : 0,
     cuttingHeightAtRadius, cuttingRadiusAtHeight, envelope, envelopeRadiusAtHeight };
 }
-module.exports = { isFormTool, validateCutter, validateCutterRecipe, cutterGeometry };
+module.exports = { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, cutterGeometry };
