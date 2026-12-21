@@ -168,3 +168,24 @@ test('0.1 V-carve refuses a positive startDepthMm', () => {
   assert.equal(result.doc, null);
   assert.ok(result.checks.some(c => c.code === 'field-invalid'));
 });
+
+test('admission prefers a complete exact bowl over an incomplete one listed first', () => {
+  const incomplete = { ...cutter(), id: 'first' };
+  delete incomplete.model;
+  const complete = { ...cutter(), id: 'second' };
+  const req = { kind: 'bowl', diameterMm: 20, cornerRadiusMm: 4 };
+  assert.equal(matchTool(req, [incomplete, complete], 'maple'), complete);
+  assert.equal(matchTool(req, [incomplete], 'maple'), incomplete);
+});
+test('roundover declared diameter compares within tolerance', t => {
+  const tool = cutter('roundover');
+  Object.assign(tool, { radiusMm: 3.175, tipDiameterMm: 0.1, diameterMm: 6.45, cutLengthMm: 12 });
+  assert.deepEqual(loadTools(write(t, [tool])), [tool]);
+  assert.throws(() => loadTools(write(t, [{ ...tool, diameterMm: 6.46 }])), /diameterMm/);
+});
+test('a roundover cut length is checked against its own radius, not a stray cornerRadiusMm', t => {
+  const tool = cutter('roundover');
+  Object.assign(tool, { radiusMm: 4, cornerRadiusMm: 1, cutLengthMm: 3, usableReachMm: 20 });
+  tool.envelope.shank.bottomMm = 3;
+  assert.throws(() => loadTools(write(t, [tool])), /cutLengthMm/);
+});

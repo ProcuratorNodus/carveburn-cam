@@ -263,13 +263,50 @@ function startPocket(doc, layer) {
   if (!(layer.startDepthMm > 0)) return [];
   const pocket = doc.layers.find(p => p.id === layer.floorLayerId);
   if (!pocket || pocket.operation !== 'pocket' || pocket.tool.kind !== 'flat' ||
-      pocket.depthMm !== layer.startDepthMm || doc.layers.indexOf(pocket) >= doc.layers.indexOf(layer)) {
-    throw Object.assign(new Error('Floor reference must name an earlier flat pocket at exactly the start depth'), { code: 'floor-reference-invalid' });
+      pocket.depthMm !== layer.startDepthMm) {
+    throw Object.assign(new Error('Floor reference must name a flat pocket at exactly the start depth'), { code: 'floor-reference-invalid' });
   }
   if (clipRegions(regionGrid(layer.geometry), regionGrid(pocket.geometry), Clipper.ClipType.ctDifference).length) {
     throw Object.assign(new Error('V-carve region leaves the referenced flat floor'), { code: 'floor-carve-outside-flat' });
   }
   return [pocket.id];
+}
+
+// Removal footprint of one layer, conservative: a stroke or outline band is
+// padded by the cutter radius (diameter off the line), a filled layer is its region.
+function removalFootprint(layer, tool) {
+  const closed = layer.geometry.filter(p => p.closed), open = layer.geometry.filter(p => !p.closed);
+  const radius = tool.diameterMm / 2;
+  const regions = [];
+  if (layer.operation === 'pocket' || layer.operation === 'v-carve') return regionGrid(closed);
+  if (layer.operation === 'drill') {
+    return offsetPaths(regionGrid(layer.geometry.map(drillSquare)), radius * clipScale, Clipper.EndType.etClosedPolygon);
+  }
+  const reach = (layer.operation === 'profile' && layer.side !== 'on' ? 2 * radius : radius) * clipScale;
+  if (closed.length) regions.push(...offsetPaths(regionGrid(closed), reach, Clipper.EndType.etClosedLine));
+  if (open.length) regions.push(...offsetPaths(regionGrid(open), reach, Clipper.EndType.etOpenRound));
+  return regions;
+}
+
+// A floor label is proved on its parent's own sweep only. Any other layer that
+// reaches below that floor and meets the label invalidates it (design 0.2 section 5).
+function floorConflicts(doc, jobs) {
+  const conflicts = [];
+  for (const job of jobs.values()) {
+    if (job.role !== 'v' || !job.supportingPocketIds?.length) continue;
+    const region = regionGrid(job.layer.geometry);
+    for (const other of doc.layers) {
+      if (other.id === job.layer.id || job.supportingPocketIds.includes(other.id)) continue;
+      const depth = [...jobs.entries()].filter(([id, j]) => (j.parentId ?? id) === other.id)
+        .reduce((m, [, j]) => Math.max(m, j.depth), 0);
+      if (!(depth > job.startDepth + 0.00001)) continue;
+      const tool = jobs.get(other.id)?.tool;
+      if (tool && clipRegions(region, removalFootprint(other, tool), Clipper.ClipType.ctIntersection).length) {
+        conflicts.push({ layer: job.layer.id, other: other.id });
+      }
+    }
+  }
+  return conflicts;
 }
 
 function pocketSweep(group, depth, radius) {
@@ -560,7 +597,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
       report(result, 'operation-not-supported', 'Not implemented: ' + layer.operation, layer.id);
     }
-    for (const part of ['holding', 'fills', 'finish']) if (doc[part] !== undefined) report(result, 'operation-not-supported', 'Not implemented: ' + part);
+    for (const part of ['holding', 'fills', 'finish']) if (doc[part] !== undefined && !(part === 'fills' && Array.isArray(doc.fills) && !doc.fills.length)) report(result, 'operation-not-supported', 'Not implemented: ' + part);
   }
   const programs = [];
   if (!hasErrors(result)) {
@@ -579,7 +616,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       if (layer.operation === 'v-carve') {
         try {
           const supportingPocketIds = startPocket(doc, layer);
-          if (layer.startDepthMm > 0 && tool.tipDiameterMm !== 0) throw Object.assign(new Error('Floor V-carve requires an actual zero tip'), { code: 'operation-not-supported' });
+          if (layer.startDepthMm > 0 && (tool.tipDiameterMm ?? 0) !== 0) throw Object.assign(new Error('Floor V-carve requires an actual zero tip'), { code: 'operation-not-supported' });
           // Round toward the floor: no written V point may be above the requested start.
           const startDepth = Math.ceil((layer.startDepthMm ?? 0) * 1e4) / 1e4;
           const material = tool.materials[doc.blank.material];
@@ -596,10 +633,14 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               throw Object.assign(new Error('Invalid V-carve tool or recipe'), { code: 'field-invalid' });
             }
           }
+          const stockBudget = doc.blank.thicknessMm - startDepth;
+          if (startDepth > 0 && !(Number((stockBudget - (doc.limits?.minFloorMm ?? 3)).toPrecision(15)) > 0)) {
+            throw Object.assign(new Error('Start depth leaves no stock above the minimum floor'), { code: 'depth-beyond-stock' });
+          }
           const carved = vCarveJob(layer.geometry, {
             angleDeg: tool.angleDeg, bitDiameterMm: tool.diameterMm, tipDiameterMm: tool.tipDiameterMm ?? 0,
             cutLengthMm: tool.cutLengthMm, depthLimitMm: layer.depthLimitMm,
-            stockThicknessMm: doc.blank.thicknessMm, minFloorMm: doc.limits?.minFloorMm ?? 3,
+            stockThicknessMm: stockBudget, minFloorMm: doc.limits?.minFloorMm ?? 3,
             passDepthMm: recipe.stepdownMm, flatToolDiameterMm: floorTool?.diameterMm
           });
           const summary = result.layers.find(l => l.id === layer.id);
@@ -642,6 +683,11 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         continue;
       }
       jobs.set(layer.id, { layer, tool, depth, recipe });
+    }
+    if (!hasErrors(result) && doc.version === '0.2') {
+      for (const { layer, other } of floorConflicts(doc, jobs)) {
+        report(result, 'layer-conflict', 'Layer ' + other + ' removes material the floor label depends on', layer);
+      }
     }
     if (!hasErrors(result) && jobs.size) {
       const legacy = loadLegacy();

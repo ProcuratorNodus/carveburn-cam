@@ -64,20 +64,13 @@ test('start depth must match pocket depth', async t => {
   const { result } = await run(t, d => { d.layers[1].startDepthMm = 5; });
   refused(result, 'floor-reference-invalid');
 });
-test('supporting pocket must be earlier in document order', async t => {
-  const { result } = await run(t, d => { d.layers.reverse(); });
-  refused(result, 'floor-reference-invalid');
-});
-test('deep label plus start depth must leave minimum stock floor', async t => {
-  const { result } = await run(t, d => { d.blank.thicknessMm = 10; });
-  refused(result, 'depth-beyond-stock');
-});
-test('deep flat clearance floor plus start depth must leave minimum stock floor', async t => {
+test('deep flat clearance floor plus start depth is capped to the stock budget', async t => {
   const { result } = await run(t, d => {
     d.blank.thicknessMm = 10;
     Object.assign(d.layers[1], { depthLimitMm: 2, floorTool: { kind: 'flat', diameterMm: 6.35 }, geometry: [box(-10, -10, 20, 20)] });
   });
-  refused(result, 'depth-beyond-stock');
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  assert.ok(result.checks.some(c => c.code === 'depth-limited' && c.layer === 'name'));
 });
 test('label over a pocket island is refused even when all vertices surround it', async t => {
   const { result } = await run(t, d => {
@@ -200,4 +193,81 @@ test('stage-conflicting after prevents every program from publication', async t 
   assert.equal(result.ok, false);
   assert.ok(result.checks.some(c => c.code === 'sequence-invalid'));
   assert.deepEqual(result.files, []);
+});
+
+// REVIEW-ENGINE-02 R-01: removal by any other layer invalidates the proved floor.
+const groove = { closed: false, points: [[-20, 0], [20, 0]] };
+test('an unrelated deeper pocket under a floor label refuses layer-conflict', async t => {
+  const { result } = await run(t, d => {
+    d.layers.splice(1, 0, { id: 'deep', operation: 'pocket', tool: { kind: 'flat', diameterMm: 6.35 }, depthMm: 8, geometry: [box(-12, -8, 8, 16)] });
+  });
+  refused(result, 'layer-conflict');
+});
+test('a slightly deeper unrelated pocket under a floor label refuses layer-conflict', async t => {
+  const { result } = await run(t, d => {
+    d.layers.splice(1, 0, { id: 'deep', operation: 'pocket', tool: { kind: 'flat', diameterMm: 6.35 }, depthMm: 6.5, geometry: [box(-12, -8, 8, 16)] });
+  });
+  refused(result, 'layer-conflict');
+});
+test('a groove crossing a floor label refuses layer-conflict', async t => {
+  const { result } = await run(t, d => {
+    d.layers.push({ id: 'groove', operation: 'profile', side: 'on', tool: { kind: 'flat', diameterMm: 6.35 }, depthMm: 7, geometry: [groove] });
+  });
+  refused(result, 'layer-conflict');
+});
+test('an engraving crossing a floor label refuses layer-conflict', async t => {
+  const { result } = await run(t, d => {
+    d.layers.push({ id: 'scribe', operation: 'engrave', tool: { kind: 'flat', diameterMm: 6.35 }, depthMm: 7, geometry: [groove] });
+  });
+  refused(result, 'layer-conflict');
+});
+test('a second floor label overlapping the first refuses layer-conflict', async t => {
+  const { result } = await run(t, d => {
+    d.layers.push({ ...structuredClone(d.layers[1]), id: 'name2', geometry: [box(-9, -5, 2, 10)] });
+  });
+  refused(result, 'layer-conflict');
+});
+test('unrelated layers that do not touch the floor label still publish', async t => {
+  const { result } = await run(t, d => {
+    d.layers.push({ id: 'far', operation: 'pocket', tool: { kind: 'flat', diameterMm: 6.35 }, depthMm: 9, geometry: [box(-28, 20, 8, 8)] });
+    d.layers.push({ id: 'shallow', operation: 'pocket', tool: { kind: 'flat', diameterMm: 6.35 }, depthMm: 3, geometry: [box(-12, -8, 8, 16)] });
+    d.layers.push({ ...structuredClone(d.layers[1]), id: 'name2', geometry: [box(8, -5, 2, 10)] });
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+});
+
+// N1, N3, N4, N5.
+test('a floor label over its stock budget is capped with depth-limited, not refused', async t => {
+  const { result } = await run(t, d => {
+    d.blank.thicknessMm = 10;
+    d.layers[1].floorTool = { kind: 'flat', diameterMm: 6.35 };
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  assert.ok(result.checks.some(c => c.code === 'depth-limited' && c.layer === 'name'));
+  const layer = result.layers.find(l => l.id === 'name');
+  assert.equal(layer.limitedBy, 'stock');
+  assert.ok(Math.abs(layer.limitMm - 1) < 1e-9, String(layer.limitMm));
+});
+test('a floor label reports the stock budget T - minimum floor - start', async t => {
+  const { result } = await run(t);
+  const layer = result.layers.find(l => l.id === 'name');
+  assert.equal(layer.limitedBy, 'stock');
+  assert.ok(Math.abs(layer.limitMm - 10.05) < 1e-9, String(layer.limitMm));
+});
+test('a floor label with no stock budget left is refused depth-beyond-stock', async t => {
+  const { result } = await run(t, d => { d.blank.thicknessMm = 9; });
+  refused(result, 'depth-beyond-stock');
+});
+test('an omitted V tip diameter is zero on a floor', async t => {
+  const { result } = await run(t, (d, tools) => { delete tools[1].tipDiameterMm; });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+});
+test('a floor parent later in document order but earlier by stage is accepted', async t => {
+  const { result } = await run(t, d => { d.layers.reverse(); });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  assert.deepEqual(result.files.map(f => f.tool.id), ['flat-6.35', 'v-60']);
+});
+test('an explicit empty fills list is the default, not a refusal', async t => {
+  const { result } = await run(t, d => { d.fills = []; });
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
 });

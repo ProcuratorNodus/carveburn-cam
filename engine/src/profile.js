@@ -168,7 +168,7 @@ function loadTools(path, { allowIncomplete = false } = {}) {
 }
 
 function matchTool(req, tools, material) {
-  return tools.find(tool =>
+  const matches = tools.filter(tool =>
     tool.kind === req.kind &&
     (req.diameterMm === undefined || tool.diameterMm === req.diameterMm) &&
     (req.maxDiameterMm === undefined || tool.diameterMm <= req.maxDiameterMm) &&
@@ -179,7 +179,20 @@ function matchTool(req, tools, material) {
     (req.tipDiameterMm === undefined || tool.tipDiameterMm === req.tipDiameterMm) &&
     (req.datum === undefined || (tool.datum?.kind === req.datum.kind && tool.datum?.tipBelowDatumMm === req.datum.tipBelowDatumMm)) &&
     (isFormTool(tool) || Object.hasOwn(tool.materials, material))
-  ) ?? null;
+  );
+  // A complete installed tool wins over an incomplete one listed first, so
+  // admission can still name the incomplete tool when nothing complete matches.
+  const complete = tool => {
+    if (!isFormTool(tool)) return true;
+    try {
+      validateCutter(tool);
+      validateCutterRecipe(tool, material);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return matches.find(complete) ?? matches[0] ?? null;
 }
 
 function programWords(line) {
