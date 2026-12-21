@@ -24,7 +24,7 @@ const vCarveErrors = new Set(['field-invalid', 'program-unsafe', 'needs-flat-bit
   'floor-not-cleared', 'stroke-narrower-than-tip', 'depth-beyond-tool-reach', 'depth-beyond-stock',
   'floor-carve-outside-flat', 'floor-reference-invalid', 'operation-not-supported', 'sequence-invalid',
   'feature-narrower-than-tool', 'floor-coverage-insufficient', 'bowl-depth-below-radius', 'tool-reach-insufficient',
-  'tool-envelope-collision']);
+  'tool-envelope-collision', 'tool-geometry-incomplete']);
 const generationErrorCode = error => vCarveErrors.has(error.code) ? error.code : 'program-unsafe';
 
 function report(result, code, message, layer, severity = 'error', at) {
@@ -374,6 +374,120 @@ function cutSweep(job, plane, { strict = true, reserve = 2 } = {}) {
   return sweep;
 }
 
+// Euclidean boundary distance over complete polygon edges, including holes.
+function boundaryGap(a, b) {
+  const pointSegment = (p, q, r) => {
+    const dx = r.X-q.X, dy = r.Y-q.Y;
+    const u = Math.max(0, Math.min(1, ((p.X-q.X)*dx+(p.Y-q.Y)*dy)/(dx*dx+dy*dy || 1)));
+    return Math.hypot(p.X-q.X-u*dx, p.Y-q.Y-u*dy);
+  };
+  let best = Infinity;
+  for (const p of a) for (let i=0; i<p.length; i++) {
+    const x=p[i], y=p[(i+1)%p.length];
+    for (const q of b) for (let j=0; j<q.length; j++) {
+      const z=q[j], w=q[(j+1)%q.length];
+      const dx=Math.max(0,Math.min(x.X,y.X)-Math.max(z.X,w.X),Math.min(z.X,w.X)-Math.max(x.X,y.X));
+      const dy=Math.max(0,Math.min(x.Y,y.Y)-Math.max(z.Y,w.Y),Math.min(z.Y,w.Y)-Math.max(x.Y,y.Y));
+      if(Math.hypot(dx,dy)>=best) continue;
+      best=Math.min(best, pointSegment(x,z,w),pointSegment(y,z,w),pointSegment(z,x,y),pointSegment(w,x,y));
+    }
+  }
+  return best / clipScale;
+}
+function productRegion(doc) {
+  const edge = doc.layers.find(l => l.operation === 'edge-roundover');
+  const release = doc.layers.find(l => l.operation === 'profile' && l.through && l.side === 'outside');
+  if (edge || release) return regionGrid((edge ?? release).geometry);
+  const b=doc.blank;
+  if (b.shape === 'outline') return regionGrid([b.outline]);
+  if (b.shape === 'circle') {
+    // Inscribed boundary is conservative for remaining rims.
+    return regionGrid([{points:Array.from({length:720},(_,i)=>[b.diameterMm/2*(Math.cos(i*Math.PI/360)+(b.origin==='center'?0:b.origin.endsWith('left')?1:-1)),b.diameterMm/2*(Math.sin(i*Math.PI/360)+(b.origin==='center'?0:b.origin.startsWith('bottom')?1:-1))])}]);
+  }
+  const cx=b.origin==='center'?0:b.origin.endsWith('left')?b.widthMm/2:-b.widthMm/2;
+  const cy=b.origin==='center'?0:b.origin.startsWith('bottom')?b.heightMm/2:-b.heightMm/2;
+  return regionGrid([{points:[[-b.widthMm/2,-b.heightMm/2],[b.widthMm/2,-b.heightMm/2],[b.widthMm/2,b.heightMm/2],[-b.widthMm/2,b.heightMm/2]].map(([x,y])=>[x+cx,y+cy])}]);
+}
+function checkClearanceWebs(doc, profile, jobs) {
+  if (doc.version !== '0.2') return [];
+  const checks=[];
+  const add=(code,message,layer)=>checks.push({code,severity:'error',message,layer});
+  if (doc.layers.length > 1 && !(profile?.minWebMm > 0)) {
+    add('clearance-policy-missing','Multiple removal layers require the maker minWebMm');
+    return checks;
+  }
+  const minimum=Math.max(doc.limits?.minWebMm ?? 3,profile?.minWebMm ?? 0);
+  const outside=productRegion(doc);
+  const edge=doc.layers.find(l=>l.operation==='edge-roundover');
+  const retained=edge ? offsetPaths(outside,-edge.tool.radiusMm*clipScale,Clipper.EndType.etClosedPolygon) : outside;
+  const actors=doc.layers.filter(l=>!['edge-roundover','perimeter-channel','engrave','drill'].includes(l.operation) && !(l.operation==='profile' && l.through && l.side==='outside'));
+  const regions=new Map(actors.map(l=> {
+    const emitted=jobs && [...jobs.values()].filter(j=>(j.parentId ?? j.layer.id)===l.id);
+    // A floor carve's local cutting width is compared at its entry plane;
+    // access higher in the cavity is checked separately by the envelope check.
+    const r=emitted?.length && !['bowl-pocket','pocket'].includes(l.operation) ? emitted.flatMap(j=>cutSweep(j,l.startDepthMm ?? 0)) : regionGrid(l.geometry);
+    return [l.id,r];
+  }));
+  const thin=(a,b,gap)=>{ if(gap+0.001 < minimum) add('edge-web-too-thin',`Layers ${a} and ${b}: measured web ${gap.toFixed(4)} mm; minimum ${minimum} mm`,a); };
+  for (const l of actors) {
+    const r=regions.get(l.id);
+    if (!r.length) continue;
+    // Outside profiles intentionally touch their contour. Blind profiles may
+    // cross other cuts under the existing pocket/floor conflict rules.
+    if(l.operation !== 'profile') {
+      const leaves=clipRegions(r,retained,Clipper.ClipType.ctDifference).length;
+      thin(l.id,edge?.id ?? 'product-outside',leaves ? 0 : boundaryGap(r,retained));
+    }
+    if(l.floorLayerId) {
+      const parent=doc.layers.find(p=>p.id===l.floorLayerId);
+      thin(l.id,parent.id,boundaryGap(r,regionGrid(parent.geometry)));
+    }
+  }
+  for(let i=0;i<actors.length;i++) for(let j=i+1;j<actors.length;j++) {
+    const a=actors[i], b=actors[j];
+    if(a.floorLayerId===b.id || b.floorLayerId===a.id || a.operation==='profile' || b.operation==='profile') continue;
+    const ra=regions.get(a.id), rb=regions.get(b.id);
+    // Existing flat-pocket overlaps have explicit floor-conflict semantics.
+    // Do not reinterpret those as a positive surviving divider.
+    if(clipRegions(ra,rb,Clipper.ClipType.ctIntersection).length) continue;
+    thin(a.id,b.id,boundaryGap(ra,rb));
+  }
+  return checks;
+}
+function toolClearance(doc, jobs, result) {
+  for(const job of jobs.values()) {
+    // Bowl admission already proves per-pass cutting reach and the installed
+    // envelope against earlier passes (bowl.js envelopeChecks).
+    if (job.bowl) continue;
+    const {tool,layer}=job, id=job.parentId ?? layer.id;
+    const reach=tool.kind==='v' ? Math.min(tool.cutLengthMm,(tool.diameterMm-(tool.tipDiameterMm ?? 0))/(2*Math.tan(tool.angleDeg*Math.PI/360))) : tool.cutLengthMm;
+    if(job.depth > tool.cutLengthMm+0.0001 || job.depth-(job.startDepth ?? 0) > reach+0.0001) report(result,'tool-reach-insufficient',`Tool ${tool.id} depth ${job.depth} mm exceeds cutting reach ${reach} mm`,id);
+    if(tool.usableReachMm !== undefined && job.depth > tool.usableReachMm) report(result,'tool-reach-insufficient',`Tool ${tool.id} exceeds installed usable reach`,id);
+    if(job.depth <= tool.cutLengthMm && !tool.envelope) continue;
+    const e=tool.envelope;
+    const valid=s=>s && Number.isFinite(s.diameterMm) && s.diameterMm>0 && Number.isFinite(s.bottomMm) && s.bottomMm>=0 && Number.isFinite(s.topMm) && s.topMm>s.bottomMm;
+    if(!valid(e?.shank) || !valid(e?.holder) || e.shank.bottomMm!==tool.cutLengthMm || e.holder.bottomMm!==e.shank.topMm || e.holder.diameterMm<e.shank.diameterMm) {
+      report(result,'tool-geometry-incomplete',`Tool ${tool.id} needs a coherent installed shank and holder envelope`,id); continue;
+    }
+    for(const section of [e.shank,e.holder]) {
+      if(job.depth<=section.bottomMm) continue;
+      // The bottom of a cylindrical section is its deepest contact. Use the
+      // full segment at its deepest Z: a conservative bound on a sloping move.
+      for(const [a,b] of job.cuts ?? []) {
+        const plane=Math.max(-a[2],-b[2])-section.bottomMm;
+        if(plane<=0) continue;
+        const sweep=offsetPaths([[gridPoint({x:a[0],y:a[1]}),gridPoint({x:b[0]+0.0001,y:b[1]})]],Math.ceil(section.diameterMm/2*clipScale)+2,Clipper.EndType.etOpenRound);
+        const parent=job.supportingPocketIds?.map(id=>jobs.get(id)).filter(Boolean) ?? [];
+        const air=[...parent,job].flatMap(j=>cutSweep(j,plane,{strict:false,reserve:-2}));
+        const stock=clipRegions(sweep,productRegion(doc),Clipper.ClipType.ctIntersection);
+        if(clipRegions(stock,air,Clipper.ClipType.ctDifference).length) {
+          report(result,'tool-envelope-collision',`Tool ${tool.id} non-cutting envelope hits surviving stock at depth ${plane.toFixed(4)} mm`,id); break;
+        }
+      }
+    }
+  }
+}
+
 function floorConflicts(doc, jobs) {
   const conflicts = [];
   for (const job of jobs.values()) {
@@ -709,6 +823,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       report(result, 'operation-not-supported', 'Not implemented: ' + layer.operation, layer.id);
     }
     layerConflicts(doc, result);
+    if (profile && doc.layers.some(l=>l.operation==='edge-roundover')) result.checks.push(...checkClearanceWebs(doc,profile));
+    if (profile && doc.layers.length>1 && !(profile.minWebMm>0) && !result.checks.some(c=>c.code==='clearance-policy-missing')) report(result,'clearance-policy-missing','Multiple removal layers require the maker minWebMm');
     for (const part of ['holding', 'fills', 'finish']) if (doc[part] !== undefined && !(part === 'fills' && Array.isArray(doc.fills) && !doc.fills.length)) report(result, 'operation-not-supported', 'Not implemented: ' + part);
   }
   const programs = [];
@@ -771,7 +887,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             vPaths: carved.vPaths, parentId: layer.id, role: 'v' });
           if (carved.flatPocket) {
             const floor = carved.flatPocket;
-            if (round4(startDepth + floor.depthMm) > floorTool.cutLengthMm) throw Object.assign(new Error('Floor exceeds flat tool cutting length'), { code: 'depth-beyond-tool-reach' });
+            if (round4(startDepth + floor.depthMm) > floorTool.cutLengthMm) {
+              if (doc.version === '0.2') report(result, 'tool-reach-insufficient', 'Floor exceeds flat tool cutting length', layer.id);
+              throw Object.assign(new Error('Floor exceeds flat tool cutting length'), { code: 'depth-beyond-tool-reach' });
+            }
             let floorId = 'floor:' + layer.id;
             while (doc.layers.some(l => l.id === floorId) || jobs.has(floorId)) floorId = 'floor:' + floorId;
             const floorLayer = { id: floorId, operation: 'pocket', geometry: floor.geometry };
@@ -808,7 +927,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         continue;
       }
       if (depth > tool.cutLengthMm) {
-        report(result, 'depth-beyond-tool-reach', 'Resolved depth ' + depth + ' mm exceeds the cutting length ' + tool.cutLengthMm + ' mm of ' + tool.id, layer.id);
+        report(result, doc.version === '0.2' ? 'tool-reach-insufficient' : 'depth-beyond-tool-reach', 'Resolved depth ' + depth + ' mm exceeds the cutting length ' + tool.cutLengthMm + ' mm of ' + tool.id, layer.id);
         continue;
       }
       jobs.set(layer.id, { layer, tool, depth, recipe });
@@ -1016,6 +1135,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         }
       }
       if (!hasErrors(result) && doc.version === '0.2') {
+        toolClearance(doc,jobs,result);
+        result.checks.push(...checkClearanceWebs(doc,profile,jobs));
         for (const { layer, other } of floorConflicts(doc, jobs)) {
           report(result, 'layer-conflict', 'Layer ' + other + ' removes material the floor label depends on', layer);
         }

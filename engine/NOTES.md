@@ -710,3 +710,56 @@ stroke, F2 a 0.0001 mm deeper emitted cut, exact-surface controls, exact budget
 reporting and safe fractional caps, for pocket and bowl parents. The base's
 bowl outline gate already refused overlapping pocket/V actors; those RED
 cases expose that earlier gate rather than the pocket review's publication.
+
+## Clearance admission (CB-EDGE3)
+
+Pending the driver's verification.
+
+TRACED `src/job.js`: 0.2 V cutting depth is checked against local conical
+reach, min(cutting length, (D-tip)/(2 tan(angle/2))), and total stock-top
+access against cutting length and any supplied usable reach. Flat floor-tool
+reach retains its legacy diagnostic alongside `tool-reach-insufficient`.
+Bowl jobs retain their existing usable-reach and pass-ordered envelope proof
+in `src/bowl.js`; a narrow shank can enter previously cleared space.
+0.1 generation and program bytes are unchanged.
+
+TRACED `toolClearance`: when non-cutting sections enter stock, installed
+shank/holder cylinders must be coherent; absent geometry refuses
+`tool-geometry-incomplete`. Swept cylinders are compared against the product
+and cleared parent/current cutting cross-sections. A sloping segment uses its
+deepest section plane for the whole segment, conservatively. Collisions
+refuse `tool-envelope-collision`. This proof uses the completed cutting
+cross-section; it does not prove temporal entry strategy. Cutting reach
+remains an independent gate, so a holder check cannot waive short flutes.
+Existing FF1 cutting-envelope jig/work-area checks remain in force.
+
+TRACED `checkClearanceWebs`: positive maker `profile.minWebMm` is optional
+for legacy profiles, required for a 0.2 document with multiple removal layers.
+The effective web is max(document minimum, default 3 mm, maker minimum), with
+the default applying only when the document omits its minimum. Bowls/pockets
+use complete wall contours with islands; V layers use FF2's emitted cutting
+sweeps at their own entry plane. Gaps use complete polygon-edge distances,
+never centreline distances. The product boundary comes from the edge/release
+contour or blank. Roundover removes an inward band of its declared radius.
+Floor children may overlap their own parent, with their local sweep still
+checked against its wall. Refusals name both layers and measured web.
+
+TRACED compatibility boundary: existing overlapping flat removals and blind
+profile/floor interactions retain their earlier conflict rules; they are not
+reinterpreted as positive surviving webs. Profile actors are excluded from
+pairwise web checks; engrave/drill actors retain existing conflict rules.
+The B2 review control explicitly permits a 2.8248 mm bowl/engraving gap. These cases need driver resolution before claiming
+all-removal web coverage. Same-layer disconnected components are not compared.
+
+TRACED deferred edge boundary: roundover/channel/holding execution still
+refuses publication. Their preflight web checks use the declared removal
+regions (a conservative upper bound for capped V cuts), including the exact
+roundover top band. CB-ROUND1 must connect actual edge sweeps, prove stock
+entry/waste/corner access and non-cutting jig/fixture clearance. CB-HOLD1 must
+prove retained stock, sequence and release access. The current section proof
+does not claim those temporal or fixture checks.
+
+MEASURED test commands and RED/GREEN logs live in the CB-EDGE3 run directory;
+`test/clearance.test.js` covers short V flutes, missing/oversize holders,
+bowl divider/rim widths, swept V spacing, edge bands, maker policy and local
+floor webs. Existing goldens are retained.

@@ -58,6 +58,7 @@ function loadProfile(path) {
 function validateProfile(profile) {
   requireObject(profile, 'profile');
   refuseTodo(profile);
+  if (profile.minWebMm !== undefined && !(Number.isFinite(profile.minWebMm) && profile.minWebMm > 0)) throw new Error('minWebMm must be positive mm');
   requireString(profile.id, 'id');
   if (typeof profile.verified !== 'boolean') throw new Error('verified must be a boolean');
   requireString(profile.owner, 'owner');
