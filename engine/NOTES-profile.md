@@ -27,6 +27,7 @@ OpenBuilds CAM and licensed under AGPL-3.0.
 
 ## Full program checks (CB-J1b)
 
+- TRACED `engine/src/profile.js`: a minus sign on a G4 P token is refused before rounding can hide it; program-mode `spindle.spinUpSec` also refuses negative zero (CB-N1-FF).
 - TRACED `engine/src/profile.js:84,216`: G4 requires exactly one finite, non-negative P and no other words; optional `spindle.spinUpSec` must also be non-negative (CB-N1).
 - TRACED `engine/src/profile.js:125-252` implements `checkProgram` over the
   assembled lines, including custom start and end snippets. Its initial

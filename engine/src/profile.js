@@ -83,7 +83,9 @@ function loadProfile(path) {
     requireFinite(spindle.rpm, 'spindle.rpm');
     if (spindle.spinUpSec !== undefined) {
       requireFinite(spindle.spinUpSec, 'spindle.spinUpSec');
-      if (spindle.spinUpSec < 0) throw new Error('spindle.spinUpSec must not be negative');
+      if (spindle.spinUpSec < 0 || Object.is(spindle.spinUpSec, -0)) {
+        throw new Error('spindle.spinUpSec must not be negative');
+      }
     }
   }
 
@@ -156,7 +158,7 @@ function programWords(line) {
     if (!Number.isFinite(value)) throw new Error(`Non-finite number in ${match[0]}`);
     if (number.includes('E')) throw new Error(`Unsupported number notation in ${match[0]}`);
     const name = letter === 'G' || letter === 'M' ? letter + value : letter;
-    words.push({ name, value });
+    words.push({ name, value, number });
     offset = wordPattern.lastIndex;
   }
   return words;
@@ -215,7 +217,7 @@ function checkProgram(gcode, profile, bounds) {
     }
     if (block.has('G4')) {
       // Non-finite numbers and duplicate words are already refused above.
-      if (!block.has('P') || block.get('P') < 0) {
+      if (!block.has('P') || words.some(word => word.name === 'P' && word.number.startsWith('-'))) {
         refuse('G4 requires one non-negative P dwell length');
       }
       if (words.some(word => word.name !== 'G4' && word.name !== 'P')) {

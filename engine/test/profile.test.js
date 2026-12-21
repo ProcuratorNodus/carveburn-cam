@@ -62,6 +62,22 @@ test('spin-up seconds must be non-negative and zero is allowed', (t) => {
   assert.deepEqual(loadProfile(writeFixture(t, zero)), zero);
 });
 
+for (const raw of ['-2', '-0', '-1e-324', '0', '3']) {
+  test(`spin-up seconds checks signed JSON literal ${raw}`, (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-spin-up-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'profile.json');
+    // Preserve the literal: stringify would erase negative zero and underflow.
+    fs.writeFileSync(file, fs.readFileSync(PROGRAM_PATH, 'utf8')
+      .replace('"spinUpSec": 3', `"spinUpSec": ${raw}`));
+    if (raw.startsWith('-')) {
+      assert.throws(() => loadProfile(file), /spindle\.spinUpSec/);
+    } else {
+      assert.equal(loadProfile(file).spindle.spinUpSec, Number(raw));
+    }
+  });
+}
+
 test('loads the other controller and preserves added custom post snippets', (t) => {
   const profile = structuredClone(P);
   profile.controller = 'grbl';
@@ -351,6 +367,36 @@ test('a dwell needs exactly one finite non-negative P and no other words', () =>
 test('allows zero and positive standalone dwells in either spindle mode', () => {
   for (const profile of [P, PP]) {
     good('G4 P0\nG4 P1\ng04p.5 (seconds) ; dwell\nG0 Z5\n', profile);
+  }
+});
+
+for (const parameter of ['-1', '-0', '-0.0000', '-0.' + '0'.repeat(323) + '1']) {
+  test(`refuses a minus-signed dwell P${parameter} in bodies and snippets`, () => {
+    const { assembleProgram } = require('../src/gcode');
+    const dwell = `G4 P${parameter}`;
+    for (const base of [P, PP]) {
+      for (const location of ['body', 'startGcode', 'endGcode']) {
+        const profile = structuredClone(base);
+        let body = 'G0 Z5\n';
+        if (location === 'body') body += dwell + '\n';
+        else if (location === 'startGcode') profile.post.startGcode += '\n' + dwell;
+        else profile.post.endGcode = dwell + '\n' + profile.post.endGcode;
+        const code = assembleProgram([body], profile.post, '2026-12-16');
+        const line = code.split('\n').indexOf(dwell) + 1;
+        assert.ok(line > 0);
+        const result = checkProgram(code, profile, B);
+        assert.equal(result.ok, false, `${base.spindle.mode} ${location}: ${dwell}`);
+        assert.ok(result.errors.length > 0);
+        assert.ok(result.errors.every(error => error.startsWith(`Line ${line}:`)),
+          JSON.stringify(result.errors));
+      }
+    }
+  });
+}
+
+test('allows unsigned and plus-signed dwell lengths', () => {
+  for (const profile of [P, PP]) {
+    good('G4 P0\nG4 P+0.5\nG4 P.125\nG4 P3\nG0 Z5\n', profile);
   }
 });
 
