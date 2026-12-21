@@ -24,13 +24,13 @@ function validateCutter(tool) {
     need(positive(tool.radiusMm), 'radiusMm');
     need(nonnegative(tool.tipDiameterMm), 'tipDiameterMm');
     need(tool.datum?.kind === 'radius-bottom' && nonnegative(tool.datum.tipBelowDatumMm), 'datum');
-    need(tool.diameterMm === undefined || Math.abs(tool.diameterMm - (2 * tool.radiusMm + tool.tipDiameterMm)) <= diameterToleranceMm, 'diameterMm');
+    need(tool.diameterMm === undefined || (positive(tool.diameterMm) && Math.abs(tool.diameterMm - (2 * tool.radiusMm + tool.tipDiameterMm)) <= diameterToleranceMm), 'diameterMm');
   }
   validateToolModel(tool);
   need(positive(tool.cutLengthMm) && tool.cutLengthMm >= (tool.kind === 'bowl' ? tool.cornerRadiusMm : tool.radiusMm), 'cutLengthMm');
   need(positive(tool.shankDiameterMm), 'shankDiameterMm');
   need(typeof tool.plungeCapable === 'boolean', 'plungeCapable');
-  need(text(tool.spindle?.id) && tool.spindle.colletDiameterMm === tool.shankDiameterMm, 'spindle');
+  need(text(tool.spindle?.id) && positive(tool.spindle.colletDiameterMm) && tool.spindle.colletDiameterMm === tool.shankDiameterMm, 'spindle');
   const e = tool.envelope;
   need(e && e.pilot === false && e.bearing === false, 'envelope (no pilot or bearing)');
   for (const name of ['shank', 'holder']) {
@@ -91,4 +91,16 @@ function cutterGeometry(tool) {
   return { kind: tool.kind, model: { ...tool.model }, maxRadiusMm, flatRadiusMm: bowl ? a : 0,
     cuttingHeightAtRadius, cuttingRadiusAtHeight, envelope, envelopeRadiusAtHeight };
 }
-module.exports = { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, cutterGeometry };
+function stockCuttingRadius(tool, z) {
+  if (z >= 0) return 0;
+  const h = Math.min(-z, tool.cutLengthMm);
+  if (isFormTool(tool)) return cutterGeometry(tool).cuttingRadiusAtHeight(h);
+  if (tool.kind === 'v') return Math.min(tool.diameterMm / 2,
+    (tool.tipDiameterMm ?? 0) / 2 + h * Math.tan(tool.angleDeg * Math.PI / 360));
+  if (tool.kind === 'ball' && h < tool.diameterMm / 2) {
+    const r = tool.diameterMm / 2;
+    return Math.sqrt(2 * r * h - h * h);
+  }
+  return tool.diameterMm / 2;
+}
+module.exports = { stockCuttingRadius, validateToolModel, isFormTool, validateCutter, validateCutterRecipe, cutterGeometry };

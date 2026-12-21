@@ -2,7 +2,7 @@
 // based on OpenBuilds CAM
 
 const fs = require('node:fs');
-const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe } = require('./cutters');
+const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, stockCuttingRadius } = require('./cutters');
 
 function readJson(path) {
   return JSON.parse(fs.readFileSync(path, 'utf8'));
@@ -318,6 +318,19 @@ function checkProgram(gcode, profile, bounds) {
       }
       if (endpoints.some(point => point.X < window.minX || point.X > window.maxX || point.Y < window.minY || point.Y > window.maxY)) {
         refuse('XY outside the jig window');
+      }
+
+      if (bounds.tool && Math.min(position.Z, next.Z) < 0) {
+        // Linear segments lie inside their endpoint box. The deepest endpoint
+        // supplies a conservative radius throughout a sloped segment.
+        const radius = stockCuttingRadius(bounds.tool, Math.min(position.Z, next.Z));
+        const [ox, oy] = profile.jig.originMm;
+        if (endpoints.some(p => p.X - radius < Math.max(window.minX, -ox) ||
+            p.X + radius > Math.min(window.maxX, profile.workMm.x - ox) ||
+            p.Y - radius < Math.max(window.minY, -oy) ||
+            p.Y + radius > Math.min(window.maxY, profile.workMm.y - oy))) {
+          refuse('Cutting envelope outside jig or work-area window');
+        }
       }
 
       if (motion === 'G1' && (changesXY || next.Z !== position.Z)) {
