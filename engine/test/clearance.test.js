@@ -73,3 +73,65 @@ test('floor V with complete slender installed envelope and long flutes publishes
  const r=await run(t,(d,tools)=>{child(d);tools[1].envelope={shank:{diameterMm:3,bottomMm:25,topMm:30},holder:{diameterMm:30,bottomMm:30,topMm:45}};});
  assert.equal(r.ok,true,JSON.stringify(r.checks));
 });
+
+// All coordinates and tools below are synthetic Ava fixtures. The small flat
+// and drill radii are 1 mm: a 3.8/3 mm centre gap leaves only 2.8/2 mm.
+function webTools(tools) {
+  for (const kind of ['flat','drill']) tools.push({id:'ava-'+kind,kind,diameterMm:2,cutLengthMm:25,
+    materials:{maple:{feed:500,plunge:100,stepdownMm:1,stepover:0.3}},
+    model:{id:'ava-'+kind,version:'1',source:'Synthetic Ava drawing'}});
+}
+const flat = {kind:'flat',diameterMm:2};
+const drill = {kind:'drill',diameterMm:2};
+const line = x => [{closed:false,points:[[x,-4],[x,4]]}];
+const webCases = {
+  engraving: (d,gap) => { d.layers.push({id:'groove',operation:'engrave',tool:flat,depthMm:1,geometry:line(15+gap+1)}); },
+  drill: (d,gap) => { d.layers=[{id:'pocket',operation:'pocket',tool:flat,depthMm:2,geometry:[box(-15,-15,30,30)]},
+    {id:'hole',operation:'drill',tool:drill,depthMm:2,geometry:[[15+gap+1,0]]}]; },
+  blind: (d,gap) => { d.layers=[{id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},geometry:[box(-2,-4,2,8)]},
+    {id:'blind',operation:'profile',side:'inside',tool:flat,depthMm:2,geometry:[box(gap,-4,8,8)]}]; },
+};
+for (const [kind,change] of Object.entries(webCases)) for (const gap of [kind==='engraving'?2.8:2,3.5]) {
+  test('all removals: '+kind+' swept gap '+gap+' mm',async t=>{
+    const r=await run(t,(d,tools)=>{webTools(tools);change(d,gap);});
+    if(gap<3) {
+      refused(r,'edge-web-too-thin');
+      const [a,b]=kind==='engraving'?['bowl','groove']:kind==='drill'?['pocket','hole']:['name','blind'];
+      const check=r.checks.find(c=>c.code==='edge-web-too-thin' && c.message.includes(a) && c.message.includes(b));
+      assert.ok(check,JSON.stringify(r.checks));
+      const measured=Number(/measured web ([\d.]+) mm/.exec(check.message)[1]);
+      assert.ok(Math.abs(measured-gap)<0.01,check.message);
+    } else assert.equal(r.ok,true,JSON.stringify(r.checks));
+  });
+}
+for(const kind of ['engrave','drill','blind']) for(const gap of [2,3.5]) test(kind+' outside swept rim '+gap,async t=>{
+  const r=await run(t,(d,tools)=>{
+    webTools(tools);
+    const x=59.5-gap;
+    d.layers=[kind==='engrave'?{id:'groove',operation:'engrave',tool:flat,depthMm:1,geometry:line(x-1)}:
+      kind==='drill'?{id:'hole',operation:'drill',tool:drill,depthMm:2,geometry:[[x-1,0]]}:
+      {id:'profile',operation:'profile',side:'inside',tool:flat,depthMm:2,geometry:[box(x-8,-4,8,8)]}];
+  });
+  if(gap<3) refused(r,'edge-web-too-thin');else assert.equal(r.ok,true,JSON.stringify(r.checks));
+});
+for(const kind of ['engrave','drill','profile','v-carve','pocket']) for(const gap of [0,-0.5]) test(kind+' touching/overlapping flat pocket gap '+gap,async t=>{
+  const r=await run(t,(d,tools)=>{
+    webTools(tools);
+    d.layers=[{id:'pocket',operation:'pocket',tool:flat,depthMm:2,geometry:[box(-15,-15,30,30)]},
+      kind==='engrave'?{id:'other',operation:kind,tool:flat,depthMm:1,geometry:line(16+gap)}:
+      kind==='drill'?{id:'other',operation:kind,tool:drill,depthMm:2,geometry:[[16+gap,0]]}:
+      kind==='v-carve'?{id:'other',operation:kind,tool:{kind:'v',angleDeg:60},geometry:[box(15+gap,-4,2,8)]}:
+      {id:'other',operation:kind,tool:flat,depthMm:2,...(kind==='profile'?{side:'inside'}:{}),geometry:[box(15+gap,-4,8,8)]}];
+  });
+  assert.equal(r.ok,true,JSON.stringify(r.checks));
+});
+test('same-layer label components less than minWebMm apart publish',async t=>{
+  const r=await run(t,d=>{d.layers=[{id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},geometry:[box(-3,-4,2,8),box(0,-4,2,8)]}];});
+  assert.equal(r.ok,true,JSON.stringify(r.checks));
+});
+
+// Inside through profiles cannot reach generation at this base: CB-HOLD1's
+// holding admission is still closed. Keep that safety gate while it is parked.
+test('inside through profile still requires holding admission',async t=>{
+  refused(await run(t,(d,tools)=>{webTools(tools);d.layers.push({id:'inside',operation:'profile',side:'inside',through:true,tool:flat,geometry:[box(17,-4,8,8)]});}),'holding-required');
+});

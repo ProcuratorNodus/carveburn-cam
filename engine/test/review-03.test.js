@@ -56,13 +56,13 @@ test('B1 central-stock is reached by a real flat disc at final depth or refused'
 const flat = { id: 'ava-flat', kind: 'flat', diameterMm: 6.35, cutLengthMm: 25,
   model: { id: 'ava-flat', version: '1', source: 'Synthetic Ava model' },
   materials: { maple: { feed: 900, plunge: 250, stepdownMm: 1, stepover: 0.4 } } };
-test('B2 engraving sweep crossing bowl refuses; disjoint y36 publishes', async t => {
-  for (const [y, ok] of [[0, false], [32, false], [36, true]]) {
+test('B2 engraving crossing bowl conflicts; y36 thin web refuses; y36.7 publishes', async t => {
+  for (const [y, ok] of [[0, false], [32, false], [36, false], [36.7, true]]) {
     const d = h.designFor(h.circle(30));
     d.layers.push({ id: 'engrave', operation: 'engrave', tool: { kind: 'flat', diameterMm: 6.35 }, depthMm: 14,
       geometry: [{ closed: false, points: [[-35, y], [35, y]] }] });
     const r = await run(t, d, [h.bowlTool(), flat]);
-    if (ok) assert.equal(r.result.ok, true, JSON.stringify(r.result.checks)); else refused(r, 'layer-conflict');
+    if (ok) assert.equal(r.result.ok, true, JSON.stringify(r.result.checks)); else refused(r, y === 36 ? 'edge-web-too-thin' : 'layer-conflict');
   }
 });
 test('B3 jig-envelope includes the bowl cutting radius', async t => {

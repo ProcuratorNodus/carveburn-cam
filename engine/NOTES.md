@@ -800,3 +800,41 @@ refusals, tight concave corners, and separate stage-5 numbering after pocket,
 V-carve and blind profiles. `engine/test/cli.test.js` retains frozen 0.1
 byte-parity checks. Pending the driver's verification; no physical cutting
 or runtime machine/network contact is performed.
+
+
+## Webs between separate removals (CB-EDGE3-FF)
+
+Pending the driver's verification.
+
+TRACED `src/job.js`, `checkClearanceWebs`: engraving, drilling and profiles
+now participate in the 0.2 web proof. Their regions use `cutSweep` over
+emitted cutting moves at the entry plane with the selected cutter's physical
+radius, including compensated profiles and stationary drill plunges. Existing
+bowl/pocket wall regions and local floor-child wall checks remain in place.
+Every actor keeps the effective minimum to the retained product boundary,
+less any roundover band; only the outside through profile defines that edge
+and is exempt. Same-layer components are never compared with each other.
+Different layers with intersecting or touching regions have no divider and
+skip the pairwise web test. Bowl overlap and floor-support conflict checks
+remain independent and cannot be waived by this exemption. This supersedes
+the profile/engrave/drill exclusions described in CB-EDGE3 above.
+
+MEASURED `test/clearance.test.js`: engraving 2.8 mm from a bowl, drilling
+2 mm from a pocket and a blind inside profile 2 mm from a V label refuse
+with layer names and measured web, empty files/toolpaths and no NC on disk;
+3.5 mm controls publish. Engraving and drill centre gaps of 3.8 and 3 mm
+respectively pass a centreline-only rule, but their 1 mm cutting radii leave
+insufficient material. New outside-rim controls cover these actor kinds;
+touch/overlap controls cover flat pockets with engraving, drilling, profiles,
+V-carves and other pockets. Close components within one label publish.
+`test/review-03.test.js` B2 is stricter: y36 (2.8248 mm swept web) now refuses
+`edge-web-too-thin`; y36.7 publishes. FF2 floor-sweeps expectations are unchanged.
+
+TRACED admission limitation: inside through profiles already refuse
+`holding-required` before generation at this base. Their publication controls
+cannot be exercised until CB-HOLD1 opens admission; the actor rule includes
+them for future execution. Edge/holding execution also remains disabled;
+preflight without emitted paths omits engrave/drill/profile regions rather
+than treating points or compensated paths as filled area outlines. Actual
+roundover-band execution coverage for those actors remains with CB-ROUND1
+and CB-HOLD1. No 0.1 behavior or public interface is changed.
