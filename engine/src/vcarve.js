@@ -248,6 +248,37 @@ function clearSegments(lines, outlines, tan, tip) {
   });
 }
 
+// Rounded, nearly coincident sites can destabilise the bundle's parabola
+// projection (reference vCarve.cpp:132-148). Retry only a failed component,
+// removing joins below two writer-grid units. Certify both region directions
+// so cleanup cannot silently erase a stroke or enlarge a counter.
+function componentVCarve(group, angleDeg, maxDepth) {
+  const run = paths => bundledVCarve(paths.map(p => p.points), angleDeg, maxDepth);
+  const invalid = paths => paths.some(line => line.some(p =>
+    ![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0));
+  let raw = run(group);
+  if (!invalid(raw)) return raw;
+  const original = toGrid(group);
+  const cleaned = Clipper.Clipper.CleanPolygons(original, 2);
+  const changed = cleaned.some((p, i) => p.length !== original[i].length);
+  if (changed && cleaned.every((p, i) => p.length >= 3 &&
+      Math.sign(Clipper.Clipper.Area(p)) === Math.sign(Clipper.Clipper.Area(original[i]))) &&
+      !difference(original, offset(cleaned, 0.0002)).length &&
+      !difference(cleaned, offset(original, 0.0002)).length) {
+    raw = run(fromGrid(cleaned));
+  }
+  // A physically impossible depth from finite XY is a bundle numerical
+  // failure. Small positive/nonfinite corruption retains the strict decoder
+  // diagnostic. Never reuse, clamp or emit any invalid graph.
+  for (const line of raw) for (const p of line) {
+    if ([p.x, p.y, p.z].every(Number.isFinite) && p.z > maxDepth) {
+      fail('program-unsafe',
+        `vcarve-numerical-instability: V-carve medial graph is numerically unstable at x=${p.x}, y=${p.y}, z=${p.z} mm; cannot preserve this contour`);
+    }
+  }
+  return raw;
+}
+
 function vCarveJob(outlines, options) {
   const { angleDeg, bitDiameterMm, tipDiameterMm = 0, cutLengthMm,
     depthLimitMm, stockThicknessMm, minFloorMm, passDepthMm, flatToolDiameterMm } = options;
@@ -285,7 +316,7 @@ function vCarveJob(outlines, options) {
     if (owner < 0) fail('program-unsafe', 'V-carve hole has no enclosing filled contour');
     groups[owner].push(hole);
   }
-  const raw = groups.flatMap(group => bundledVCarve(group.map(p => p.points), angleDeg, maxDepth));
+  const raw = groups.flatMap(group => componentVCarve(group, angleDeg, maxDepth));
   for (const [i, line] of raw.entries()) for (const [j, p] of line.entries()) {
     if (![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0)
       fail('program-unsafe', `Invalid bundle XYZ at path ${i} point ${j}: x=${p.x}, y=${p.y}, z=${p.z} mm`);

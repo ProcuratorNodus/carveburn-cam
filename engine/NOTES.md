@@ -564,3 +564,46 @@ all four ordinary kinds, malformed models, absent models, floor tools, no
 partial publication and 0.1 compatibility. Existing start-depth tests now
 supply synthetic Ava models required by 0.2; shared fixtures and golden
 programs are unchanged. Pending the driver's verification.
+
+### CB-V5: dense glyph joins and honest medial-graph refusals
+
+MEASURED at 294df65: the four supplied CJK cases refuse with raw positive Z
+5006.86386432 mm (SC curved), 5260.70017792 mm (JP curved short),
+204.6783744 mm (JP curved long), and 195.40808448 mm (JP ring).
+One contour of U+660E reduces from eight vertices to four, retaining the
+0.0001 mm join at (5.9983,45.6852)-(5.9983,45.6853). Removing either join
+endpoint eliminates the invalid graph. This is within a connected filled
+component, so CB-V3's separation of disjoint glyphs cannot eliminate it.
+
+TRACED reference source [vCarve.cpp at aeee010](https://github.com/tbfleming/web-cam-cpp-src/blob/aeee010/src/vCarve.cpp#L132-L148):
+`linearizeParabola` rounds the projected XY before computing a denominator
+from the point/segment cross product, then stores the derived XYZ in signed
+integers. INFERRED: nearly coincident/collinear sites make that projection
+ill-conditioned and overflow the intermediate depth. Matching ABI names do
+not establish the bundled binary's source revision; this is not a claim of
+proven build provenance.
+
+TRACED `engine/src/vcarve.js`, `componentVCarve`: preserve successful bundle
+calls exactly. Only on invalid XYZ, clean the failed component at 0.0002 mm
+(two writer-grid units). Require every ring to survive with its winding,
+and certify both original-minus-expanded-clean and clean-minus-expanded-
+original regions empty at that same budget. Retry that component once.
+The original outlines still govern clearance and the flat floor. There is
+no new Z clamp, tolerance for positive Z, coordinate-frame retry or bundle
+source patch. Small positive and nonfinite corruptions still fail the
+original strict XYZ check.
+
+MEASURED: the SC curved case publishes a V program and flat cutout program.
+The three JP cases still refuse `program-unsafe` with the explicit named
+reason `vcarve-numerical-instability` and decoded XYZ: a finite positive Z
+beyond the physical bounding-diagonal depth bound cannot represent a legal
+medial graph. These names remain unavailable with this bit; this change is
+not a general replacement for the bundled medial-axis algorithm.
+
+MEASURED regression tests in `dense-glyph.test.js`: eight-point glyph and
+four-point join have finite Z within the limit, interpolated surface
+footprints respect the original edges, and continuous cone sweeps reach
+samples along every original edge within 0.02 mm. The 20-point Ava-labelled
+fixture retains an unresolved connected graph and requires the named
+refusal. Existing sign, tip, floor and golden tests remain unchanged.
+Pending the driver's verification; no physical cut approval is implied.
