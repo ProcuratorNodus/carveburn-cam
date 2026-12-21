@@ -56,6 +56,12 @@ test('loads program spindle mode at 18000 RPM with or without a spin-up', (t) =>
   assert.deepEqual(loadProfile(writeFixture(t, noSpinUp)), noSpinUp);
 });
 
+test('spin-up seconds must be non-negative and zero is allowed', (t) => {
+  refuses(t, loadProfile, setField(structuredClone(PP), 'spindle.spinUpSec', -2), 'spindle.spinUpSec');
+  const zero = setField(structuredClone(PP), 'spindle.spinUpSec', 0);
+  assert.deepEqual(loadProfile(writeFixture(t, zero)), zero);
+});
+
 test('loads the other controller and preserves added custom post snippets', (t) => {
   const profile = structuredClone(P);
   profile.controller = 'grbl';
@@ -316,6 +322,36 @@ test('a custom-post word passes only when the profile lists it', () => {
   bad('G4 P1\nG0 Z5\n', 1, noExtras);
   good('M3 S18000\nG4 P3\nG0 Z5\nM5\n', { ...PP, post: noExtras.post });
   bad('G0 Z5\nP1\n', 2);
+});
+
+test('refuses missing or negative dwell length and dwell mixed with motion', () => {
+  const programs = ['G4', 'G4 P-1', 'G4 P1 X5'];
+  const results = programs.map(block => ({
+    block, ok: checkProgram(PRE + 'G0 Z5\n' + block + '\nM30\n', P, B).ok
+  }));
+  assert.deepEqual(results, programs.map(block => ({ block, ok: false })));
+  for (const block of programs) bad(`G0 Z5\n${block}\nM30\n`, 2);
+});
+
+test('a dwell needs exactly one finite non-negative P and no other words', () => {
+  const coolant = { ...P, post: { ...P.post, extraWords: ['G4', 'M8'] } };
+  for (const profile of [coolant, PP]) {
+    for (const block of [
+      'G4', 'G4 P-0.001', 'G4 P1 P2', 'G4 G4 P1', 'G4 P1e999',
+      'G4 PInfinity', 'G4 PNaN',
+      ...['X5', 'Y5', 'Z5', 'F500', 'S18000', 'G0', 'G1', 'G21', 'M3', 'M8', 'M30']
+        .map(word => `G4 P1 ${word}`)
+    ]) {
+      bad(`G0 Z5\n${block}\nM30\n`, 2, profile);
+    }
+    bad('G0 Z5\nP1\nM30\n', 2, profile);
+  }
+});
+
+test('allows zero and positive standalone dwells in either spindle mode', () => {
+  for (const profile of [P, PP]) {
+    good('G4 P0\nG4 P1\ng04p.5 (seconds) ; dwell\nG0 Z5\n', profile);
+  }
 });
 
 test('extra words cannot re-enable expressly prohibited modes or sender spindle words', () => {

@@ -81,7 +81,10 @@ function loadProfile(path) {
   requireChoice(spindle.mode, 'spindle.mode', ['sender', 'program']);
   if (spindle.mode === 'program') {
     requireFinite(spindle.rpm, 'spindle.rpm');
-    if (spindle.spinUpSec !== undefined) requireFinite(spindle.spinUpSec, 'spindle.spinUpSec');
+    if (spindle.spinUpSec !== undefined) {
+      requireFinite(spindle.spinUpSec, 'spindle.spinUpSec');
+      if (spindle.spinUpSec < 0) throw new Error('spindle.spinUpSec must not be negative');
+    }
   }
 
   const post = requireObject(profile.post, 'post');
@@ -209,6 +212,15 @@ function checkProgram(gcode, profile, bounds) {
       }
       if (block.has(name)) refuse(`Duplicate word ${name}`);
       block.set(name, value);
+    }
+    if (block.has('G4')) {
+      // Non-finite numbers and duplicate words are already refused above.
+      if (!block.has('P') || block.get('P') < 0) {
+        refuse('G4 requires one non-negative P dwell length');
+      }
+      if (words.some(word => word.name !== 'G4' && word.name !== 'P')) {
+        refuse('G4 block may contain only G4 and P');
+      }
     }
     for (const [a, b] of [['G0', 'G1'], ['M3', 'M5'], ['M2', 'M30']]) {
       if (block.has(a) && block.has(b)) refuse(`Conflicting words ${a} and ${b}`);
