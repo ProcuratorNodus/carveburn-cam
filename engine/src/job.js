@@ -13,6 +13,7 @@ const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
 const { schedule, stageV02 } = require('./schedule');
 const { planBowl, bowlGroup } = require('./bowl');
+const { planRoundover, roundoverGroup, roundoverBody } = require('./roundover');
 const { vCarveJob, floorCorners, linkFloorRows } = require('./vcarve');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -24,7 +25,7 @@ const vCarveErrors = new Set(['field-invalid', 'program-unsafe', 'needs-flat-bit
   'floor-not-cleared', 'stroke-narrower-than-tip', 'depth-beyond-tool-reach', 'depth-beyond-stock',
   'floor-carve-outside-flat', 'floor-reference-invalid', 'operation-not-supported', 'sequence-invalid',
   'feature-narrower-than-tool', 'floor-coverage-insufficient', 'bowl-depth-below-radius', 'tool-reach-insufficient',
-  'tool-envelope-collision', 'tool-geometry-incomplete']);
+  'tool-envelope-collision', 'edge-inaccessible', 'edge-boundary-mismatch', 'tool-recipe-incomplete', 'tool-geometry-incomplete']);
 const generationErrorCode = error => vCarveErrors.has(error.code) ? error.code : 'program-unsafe';
 
 function report(result, code, message, layer, severity = 'error', at) {
@@ -797,7 +798,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       if (isFormTool(layer.tool) && tools) {
         const tool = matchTool(layer.tool, tools, doc.blank.material);
         if (!tool) {
-          report(result, 'no-matching-tool', 'No tool meets the requirement', layer.id);
+          const datumMismatch = layer.tool.kind === 'roundover' && tools.some(t => t.kind === 'roundover' && t.radiusMm === layer.tool.radiusMm && t.tipDiameterMm === layer.tool.tipDiameterMm);
+          report(result, datumMismatch ? 'tool-geometry-incomplete' : 'no-matching-tool', datumMismatch ? 'Installed roundover datum disagrees with the required radius-bottom datum' : 'No tool meets the requirement', layer.id);
           continue;
         }
         try {
@@ -820,12 +822,18 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         }
         continue;
       }
+      if (layer.operation === 'edge-roundover') continue;
       report(result, 'operation-not-supported', 'Not implemented: ' + layer.operation, layer.id);
     }
     layerConflicts(doc, result);
     if (profile && doc.layers.some(l=>l.operation==='edge-roundover')) result.checks.push(...checkClearanceWebs(doc,profile));
     if (profile && doc.layers.length>1 && !(profile.minWebMm>0) && !result.checks.some(c=>c.code==='clearance-policy-missing')) report(result,'clearance-policy-missing','Multiple removal layers require the maker minWebMm');
-    for (const part of ['holding', 'fills', 'finish']) if (doc[part] !== undefined && !(part === 'fills' && Array.isArray(doc.fills) && !doc.fills.length)) report(result, 'operation-not-supported', 'Not implemented: ' + part);
+    if (doc.holding?.mode === 'precut-jig') {
+      const fixture = profile?.fixtures?.find(f => f.id === doc.holding.fixtureRequirement && f.verified);
+      if (!fixture) report(result, 'holding-unverified', 'Required fixture has no verified profile record');
+      else result.holding = { mode: 'precut-jig', fixtureRecordId: fixture.id, verified: true };
+    } else if (doc.holding) report(result, 'operation-not-supported', 'Not implemented: channel-skin holding');
+    for (const part of ['fills', 'finish']) if (doc[part] !== undefined && !(part === 'fills' && Array.isArray(doc.fills) && !doc.fills.length)) report(result, 'operation-not-supported', 'Not implemented: ' + part);
   }
   const programs = [];
   if (!hasErrors(result)) {
@@ -903,6 +911,15 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         }
         continue;
       }
+      if (layer.operation === 'edge-roundover') {
+        try {
+          const recipe = tool.materials[doc.blank.material];
+          if (!tool.id || /[\\/\r\n\0]/.test(tool.id) || tools.filter(t => t.id === tool.id).length !== 1) throw Object.assign(new Error('Invalid roundover tool ID'), { code: 'field-invalid' });
+          const roundover = planRoundover({ layer, tool, recipe, blank: doc.blank, toleranceMm: doc.geometryToleranceMm });
+          jobs.set(layer.id, { layer, tool, recipe, depth: tool.radiusMm, roundover });
+        } catch (error) { report(result, generationErrorCode(error), error.message, layer.id); }
+        continue;
+      }
       const requestedDepth = layer.through ? doc.blank.thicknessMm + profile.breakthroughMm : layer.depthMm;
       const depth = layer.operation === 'bowl-pocket' ? Math.floor(requestedDepth * 1e4) / 1e4 : round4(requestedDepth);
       const material = tool.materials[doc.blank.material];
@@ -969,7 +986,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         const fileHasErrors = () => result.checks.slice(firstCheck).some(check => check.severity === 'error');
         let minZ = 0;
         for (const id of file.layerIds) {
-          const { layer, tool, recipe, depth, vPaths, flatPocket, tipDiameterMm, parentId, startDepth = 0, supportingPocketIds, bowl } = jobs.get(id);
+          const { layer, tool, recipe, depth, vPaths, flatPocket, tipDiameterMm, parentId, startDepth = 0, supportingPocketIds, bowl, roundover } = jobs.get(id);
           minZ = Math.min(minZ, -depth);
           const index = doc.layers.findIndex(l => l.id === (parentId ?? id));
           try {
@@ -991,7 +1008,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             const paths = layer.operation === 'drill' ? layer.geometry.map(drillSquare) : layer.geometry;
             const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, relativeDepth, tabTop), legacy.THREE);
             let output;
-            if (bowl) {
+            if (roundover) {
+              request.userData.inflated = roundoverGroup(roundover, legacy.THREE);
+              output = request;
+            } else if (bowl) {
               request.userData.inflated = bowlGroup(bowl, legacy.THREE);
               output = request;
             } else if (vPaths) {
@@ -1041,7 +1061,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               continue;
             }
             if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
-            else if (!vPaths && !flatPocket && !bowl) contourChecks(result, layer, group, tabTop, tool);
+            else if (!vPaths && !flatPocket && !bowl && !roundover) contourChecks(result, layer, group, tabTop, tool);
             if (supportingPocketIds?.length) {
               // Prove the complete cutter disc at every segment, with the
               // document tolerance reserved inside the actual cleared floor.
@@ -1086,7 +1106,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             writtenIds.push(id);
-            const body = adaptBody(toolpathGcode(output, index, post), recipe,
+            const body = roundover ? roundoverBody(roundover, recipe, Math.max(profile.clearanceMm.min, recipe.clearanceMm)) : adaptBody(toolpathGcode(output, index, post), recipe,
               vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined);
             const emitted = jobs.get(id);
             emitted.cuts = emittedCuts(body);

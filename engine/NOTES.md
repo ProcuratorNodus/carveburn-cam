@@ -763,3 +763,40 @@ MEASURED test commands and RED/GREEN logs live in the CB-EDGE3 run directory;
 `test/clearance.test.js` covers short V flutes, missing/oversize holders,
 bowl divider/rim widths, swept V spacing, edge bands, maker policy and local
 floor webs. Existing goldens are retained.
+
+## CB-ROUND1 — pre-cut jig point roundovers
+
+TRACED `engine/src/roundover.js`: 0.2 external edge-roundovers on convex
+pre-cut blanks use the retained contour's outward tip-radius offset (zero tip
+stays on the edge). Each recipe stepdown makes one closed constant-depth
+contour; the final radius-bottom datum is Z=-R. These Z words reference the
+specified radius-bottom datum, not the physical lowest tip: the latter lies
+another `tipBelowDatumMm` below it. Intermediate passes retain the original
+R and tip offset; they are not scaled roundovers. Nonzero finishing allowance
+and datum depths unrepresentable at four decimals are refused.
+
+TRACED `engine/src/job.js`, `engine/src/profile.js`: optional profile `fixtures`
+is a strict list of unique `{id, verified}` records without coordinates.
+Pre-cut holding requires the named verified record, reported as
+`holding: {mode, fixtureRecordId, verified:true}`. The exact profile bytes,
+including these records, remain covered by the existing profile digest.
+References and holding-required checks remain in the 0.2 design validator.
+
+TRACED `engine/src/roundover.js`: symmetric whole-segment perimeter matching
+uses geometry tolerance. Circle and all rectangle origins are supported;
+ovals and rounded rectangles use outline blanks. Concave contours are
+conservatively refused as `edge-inaccessible`, including inside corners
+tighter than the tool. The entry lies beyond the convex blank's supporting
+X plane by the full cutting radius plus recipe clearance. Plunges and
+retracts occur there; every pass links at clearance. Noncutting sections
+reaching stock are refused. Existing final G-code checks still apply.
+Full cross-operation web and fixture clearance policy is CB-EDGE3;
+channel-skin and release sequencing remain CB-HOLD1.
+
+MEASURED tests: `engine/test/roundover.test.js` independently samples emitted
+straight-edge/circle cuts against q(h)=a+R-sqrt(R²-h²), exercises zero and
+finite tips, partial-depth access, circle/oval blanks, fixture/reference/datum
+refusals, tight concave corners, and separate stage-5 numbering after pocket,
+V-carve and blind profiles. `engine/test/cli.test.js` retains frozen 0.1
+byte-parity checks. Pending the driver's verification; no physical cutting
+or runtime machine/network contact is performed.
