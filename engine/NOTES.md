@@ -1145,3 +1145,40 @@ synthetic holding records and the review probe's installed tools/workspace.
 They must reach their manifest `engineRefusal` (fill-depth-insufficient or
 edge-inaccessible), reject holding-unverified as a substitute, and still
 publish no programs or toolpaths. Existing expectations only get stricter.
+
+## CB-V6-FF: certify repaired publication
+
+A layer that uses medial repair now certifies every filled component against
+its final depth-limited, clearance-corrected, writer-rounded V passes (including
+floor contours). Earlier shallower passes have footprints contained in the last
+pass, so the last pass suffices. Failure reports
+`vcarve-coverage-insufficient`, a boundary witness and the largest measured
+witness gap. The 0.02 mm limit is unchanged. This diagnostic is a sampled worst
+witness, not a claim to locate the exact continuous maximum.
+
+Coverage uses the 1-Lipschitz distance to the union of cone footprints: the
+midpoint's evaluated distance plus half an interval's length bounds its whole
+boundary interval. Adaptive subdivision either proves that bound or refuses;
+reaching the subdivision limit also refuses. Segment minimization evaluates
+actual footprints, giving upper bounds on nearest distance. The spatial index
+only discards segments whose expanded footprint box cannot meet the limit.
+
+Component validation includes finite XYZ, stock-top sign, bounding reach,
+winding-signed XY and depth versus clearance. If repair cannot certify the
+remaining graph, it raises the named numerical-instability refusal at that
+component; rejected graphs never fall back to the older decoder. Cleanup-only
+repair also marks the layer for final certification.
+
+On repaired layers, segment clearance reserves XY half-quantum diagonal plus
+Z half-quantum radial error for the four-decimal writer, inside the existing
+0.0005 mm allowance. Unrepaired layers retain their previous output contract.
+The independent rounded-NC midpoint regression uses the exact row 54 move;
+row 59 exercises the full CLI and no-program-on-refusal rule. Native Lora,
+in-window corruption, five residual-invalid classes and the short missing
+ridge interval are pinned. Dense-glyph tests retain both a real unresolved
+refusal and the repaired success. No existing expectation was relaxed.
+
+Root-cause replays and corpus/control ledgers live in the run directory.
+The three site/depth identities reproduce the reviewer record; V5's two-grid
+join cleanup leaves the bad positive spans (120, 159 and 2383 positive points
+respectively) and cannot clip the offending exterior medial edges.

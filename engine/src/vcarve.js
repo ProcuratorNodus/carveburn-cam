@@ -209,12 +209,15 @@ function edgeDistance(p, a, b) {
   const t = Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / (dx * dx + dy * dy) || 0));
   return Math.hypot(p.x - a[0] - t * dx, p.y - a[1] - t * dy);
 }
-function clearSegments(lines, outlines, tan, tip) {
+function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
+  // XY rounding moves a centre by at most sqrt(2)/2 quanta;
+  // reserve Z rounding as well, although pass depths round toward stock.
+  const margin = reserveQuantum ? (Math.SQRT2 + tan) * 0.00005 : 0;
   const edges = outlines.flatMap(o => o.points.map((p, i) => [p, o.points[(i + 1) % o.points.length]]));
   const clearance = p => edges.reduce((d, [a, b]) => Math.min(d, edgeDistance(p, a, b)), Infinity);
   const cap = p => {
     const distance = clearance(p);
-    if (tip - p.z * tan <= distance + 0.0002) return p;
+    if (tip - p.z * tan <= distance + 0.0002 - margin) return p;
     return { ...p, z: Math.max(p.z, -Math.max(0, (distance - tip) / tan)) };
   };
   const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
@@ -230,7 +233,7 @@ function clearSegments(lines, outlines, tan, tip) {
       // Lipschitz bound on the unsearched interval makes this a whole-segment
       // check rather than a finite set of samples.
       const error = (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * (hi - lo) / 2;
-      if (Math.min(gap(0), gap(1), gap((lo + hi) / 2) - error) < -0.0005) return false;
+      if (Math.min(gap(0), gap(1), gap((lo + hi) / 2) - error) < -0.0005 + margin) return false;
     }
     return true;
   }
@@ -310,39 +313,59 @@ function stripMedial(rings, lines, tan) {
   return result;
 }
 
-// True when every sample of the original boundary lies within `gap` mm of a
-// medial cone footprint, so a repaired graph has not lost a stroke. Cone
-// radius at a medial point is -z*tan. The footprint distance along a segment
-// is convex, so ternary search finds its minimum.
-function medialCovers(rings, lines, tan, gap = 0.02) {
-  const segs = [];
+// Distance to a union of cone footprints is 1-Lipschitz in the boundary
+// point. A midpoint distance plus half the interval length bounds EVERY
+// point of that interval. Subdivide until proved, or refuse conservatively.
+// Ternary evaluations give upper bounds on the minimum (safe for coverage).
+function medialCovers(rings, lines, tan, gap = 0.02, witness) {
+  const segs = [], cells = new Map();
+  const cellKey = (x,y) => `${Math.floor(x)},${Math.floor(y)}`;
   for (const line of lines) for (let i = 1; i < line.length; i++) {
     const a = line[i - 1], b = line[i], r = Math.max(-a.z, -b.z, 0) * tan;
-    segs.push({ a, b, r, x0: Math.min(a.x, b.x) - r - gap, x1: Math.max(a.x, b.x) + r + gap,
-      y0: Math.min(a.y, b.y) - r - gap, y1: Math.max(a.y, b.y) + r + gap });
+    const s = { a,b, x0:Math.min(a.x,b.x)-r-gap, x1:Math.max(a.x,b.x)+r+gap,
+      y0:Math.min(a.y,b.y)-r-gap, y1:Math.max(a.y,b.y)+r+gap };
+    segs.push(s);
+    for(let x=Math.floor(s.x0);x<=Math.floor(s.x1);x++) for(let y=Math.floor(s.y0);y<=Math.floor(s.y1);y++) {
+      const k=cellKey(x,y); if(!cells.has(k)) cells.set(k,[]); cells.get(k).push(s);
+    }
   }
-  const covered = (x, y) => {
-    for (const s of segs) {
-      if (x < s.x0 || x > s.x1 || y < s.y0 || y > s.y1) continue;
-      const f = t => Math.hypot(s.a.x + (s.b.x - s.a.x) * t - x, s.a.y + (s.b.y - s.a.y) * t - y) +
-        (s.a.z + (s.b.z - s.a.z) * t) * tan;
-      let lo = 0, hi = 1;
-      for (let k = 0; k < 40; k++) {
-        const l = (2 * lo + hi) / 3, r = (lo + 2 * hi) / 3;
-        if (f(l) < f(r)) hi = r; else lo = l;
+  function distance(x,y,candidates) {
+    let best=Infinity;
+    for(const {a,b} of candidates) {
+      const f=t=>Math.hypot(a.x+(b.x-a.x)*t-x,a.y+(b.y-a.y)*t-y)+(a.z+(b.z-a.z)*t)*tan;
+      let lo=0,hi=1;
+      for(let k=0;k<40;k++) {
+        const l=(2*lo+hi)/3,r=(lo+2*hi)/3;
+        if(f(l)<f(r)) hi=r; else lo=l;
       }
-      if (Math.min(f(0), f(1), f((lo + hi) / 2)) < gap) return true;
+      best=Math.min(best,f(0),f(1),f((lo+hi)/2));
     }
-    return false;
-  };
-  for (const pts of rings) for (let i = 0; i < pts.length; i++) {
-    const u = pts[i], v = pts[(i + 1) % pts.length];
-    const n = Math.max(1, Math.ceil(Math.hypot(v[0] - u[0], v[1] - u[1]) / 0.1));
-    for (let k = 0; k < n; k++) {
-      if (!covered(u[0] + (v[0] - u[0]) * k / n, u[1] + (v[1] - u[1]) * k / n)) return false;
+    return best;
+  }
+  let worst={gapMm:-Infinity,at:null}, ok=true;
+  function interval(u,v,level=0) {
+    const x=(u[0]+v[0])/2,y=(u[1]+v[1])/2;
+    let d=distance(x,y,cells.get(cellKey(x,y)) || []);
+    if(d>gap && witness) d=distance(x,y,segs);
+    if(d>worst.gapMm) worst={gapMm:d,at:[x,y]};
+    const half=Math.hypot(v[0]-u[0],v[1]-u[1])/2;
+    if(d+half<=gap) return true;
+    if(d>gap || level>=20) return false;
+    const m=[x,y];
+    const left=interval(u,m,level+1),right=interval(m,v,level+1);
+    return left && right;
+  }
+  for(const pts of rings) for(let i=0;i<pts.length;i++) {
+    const u=pts[i],v=pts[(i+1)%pts.length];
+    const n=Math.max(1,Math.ceil(Math.hypot(v[0]-u[0],v[1]-u[1])/.1));
+    for(let k=0;k<n;k++) {
+      const a=[u[0]+(v[0]-u[0])*k/n,u[1]+(v[1]-u[1])*k/n];
+      const b=[u[0]+(v[0]-u[0])*(k+1)/n,u[1]+(v[1]-u[1])*(k+1)/n];
+      if(!interval(a,b)) { ok=false; if(!witness) return false; }
     }
   }
-  return true;
+  if(witness) Object.assign(witness,worst);
+  return ok;
 }
 
 // Rounded, nearly coincident sites can destabilise the bundle's parabola
@@ -358,10 +381,13 @@ function componentVCarve(group, angleDeg, maxDepth) {
     [Math.min(b[0], x), Math.max(b[1], x), Math.min(b[2], y), Math.max(b[3], y)], [Infinity, -Infinity, Infinity, -Infinity]);
   const reach = Math.hypot(box[1] - box[0], box[3] - box[2]) / 2 + 0.01;
   const coneTan = Math.tan(angleDeg * Math.PI / 360);
-  const invalid = paths => paths.some(line => line.some(p =>
+  const rings = group.map(p => p.points);
+  const invalid = paths => !paths.length || paths.some(line => line.some(p =>
     ![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0 ||
     p.x < box[0] - 0.01 || p.x > box[1] + 0.01 || p.y < box[2] - 0.01 || p.y > box[3] + 0.01 ||
-    -p.z * coneTan > reach));
+    -p.z * coneTan > reach ||
+    (windingNumber(rings,p.x,p.y) === 0 && ringDistance(rings,p.x,p.y) > OUTSIDE_MM) ||
+    -p.z * coneTan > ringDistance(rings,p.x,p.y) + OVER_DEPTH_MM));
   let raw = run(group);
   if (!invalid(raw)) return raw;
   const original = toGrid(group);
@@ -380,7 +406,7 @@ function componentVCarve(group, angleDeg, maxDepth) {
   if (invalid(raw)) {
     const rings = group.map(p => p.points), tan = coneTan;
     const stripped = stripMedial(rings, bundledVCarve(rings, angleDeg, WIDE_PASS_MM), tan);
-    if (stripped.length && !invalid(stripped) && medialCovers(rings, stripped, tan)) return stripped;
+    if (stripped.length && !invalid(stripped) && medialCovers(rings, stripped, tan)) return Object.assign(stripped, { repaired: true });
   }
   // A physically impossible depth from finite XY is a bundle numerical
   // failure. Small positive/nonfinite corruption retains the strict decoder
@@ -391,7 +417,11 @@ function componentVCarve(group, angleDeg, maxDepth) {
         `vcarve-numerical-instability: V-carve medial graph is numerically unstable at x=${p.x}, y=${p.y}, z=${p.z} mm; cannot preserve this contour`);
     }
   }
-  return raw;
+  if (invalid(raw)) {
+    const p = raw.flat().find(p => invalid([[p]])) || {x:NaN,y:NaN,z:NaN};
+    fail('program-unsafe', `vcarve-numerical-instability: rejected V-carve component at x=${p.x}, y=${p.y}, z=${p.z} mm; cannot preserve this contour`);
+  }
+  return Object.assign(raw, { repaired: true });
 }
 
 function vCarveJob(outlines, options) {
@@ -431,7 +461,9 @@ function vCarveJob(outlines, options) {
     if (owner < 0) fail('program-unsafe', 'V-carve hole has no enclosing filled contour');
     groups[owner].push(hole);
   }
-  const raw = groups.flatMap(group => componentVCarve(group, angleDeg, maxDepth));
+  const components = groups.map(group => componentVCarve(group, angleDeg, maxDepth));
+  const repaired = components.some(paths => paths.repaired);
+  const raw = components.flat();
   for (const [i, line] of raw.entries()) for (const [j, p] of line.entries()) {
     if (![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0)
       fail('program-unsafe', `Invalid bundle XYZ at path ${i} point ${j}: x=${p.x}, y=${p.y}, z=${p.z} mm`);
@@ -479,7 +511,7 @@ function vCarveJob(outlines, options) {
     const line = path.points.map(([x, y]) => ({ x, y, z: -floorDepth }));
     clipped.push([...line, { ...line[0] }]);
   }
-  const cleared = clearSegments(clipped, outlines, tan, tipDiameterMm / 2);
+  const cleared = clearSegments(clipped, outlines, tan, tipDiameterMm / 2, repaired);
   const deepest = cleared.reduce((d, line) => line.reduce((m, p) => Math.max(m, -p.z), d), 0);
   const step = Math.floor(passDepthMm * 1e4) / 1e4;
   const passes = Math.ceil(deepest / step);
@@ -489,6 +521,20 @@ function vCarveJob(outlines, options) {
     const depth = Math.min(pass * step, deepest);
     for (const line of cleared) vPaths.push(line.map(p => ({ ...p,
       z: -Math.floor(Math.min(-p.z, depth) * 1e4 + 1e-7) / 1e4 })));
+  }
+  if (repaired) {
+    // Last-depth passes dominate earlier footprints. Match the writer XY
+    // and already quantized Z; include floor contours and the actual tip.
+    const final = vPaths.slice(-cleared.length).map(line => line.map(p => ({
+      x:Number(p.x.toFixed(4)),y:Number(p.y.toFixed(4)),z:p.z-tipRaise
+    })));
+    let worst={gapMm:-Infinity}, covered=true;
+    for(const group of groups) {
+      const w={};
+      if(!medialCovers(group.map(o=>o.points),final,tan,.02,w)) covered=false;
+      if(w.gapMm>worst.gapMm) worst=w;
+    }
+    if(!covered) throw Object.assign(new Error(`vcarve-coverage-insufficient: final rounded passes cannot certify boundary coverage within 0.02 mm; worst witness gap=${worst.gapMm} mm at ${worst.at}`), {code:'vcarve-coverage-insufficient',at:worst.at});
   }
   return { vPaths, ...(flatPocket ? { flatPocket } : {}), limitMm, limitedBy };
 }

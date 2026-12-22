@@ -23,7 +23,7 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const round4 = value => Math.round(value * 1e4) / 1e4;
 const stageNames = ['clear', 'carve', 'blind', 'channel', 'edge', 'release'];
 const hasErrors = result => result.checks.some(check => check.severity === 'error');
-const vCarveErrors = new Set(['field-invalid', 'program-unsafe', 'needs-flat-bit',
+const vCarveErrors = new Set(['vcarve-coverage-insufficient', 'field-invalid', 'program-unsafe', 'needs-flat-bit',
   'floor-not-cleared', 'stroke-narrower-than-tip', 'depth-beyond-tool-reach', 'depth-beyond-stock',
   'floor-carve-outside-flat', 'floor-reference-invalid', 'operation-not-supported', 'sequence-invalid',
   'feature-narrower-than-tool', 'floor-coverage-insufficient', 'bowl-depth-below-radius', 'tool-reach-insufficient',
@@ -1028,7 +1028,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               depth: round4(startDepth + floor.depthMm), startDepth, supportingPocketIds, flatPocket: floor, tipDiameterMm: tool.tipDiameterMm ?? 0, parentId: layer.id, role: 'floor' });
           }
         } catch (error) {
-          report(result, generationErrorCode(error), error.message, layer.id);
+          report(result, generationErrorCode(error), error.message, layer.id, 'error', error.at);
         }
         continue;
       }
