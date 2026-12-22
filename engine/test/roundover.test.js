@@ -32,6 +32,7 @@ async function run(t, doc = design(), tool = cutter('roundover'), profile) {
   let profilePath = path.join(fixtures, 'profile-test.json');
   if (profile) { profilePath = path.join(root, 'profile.json'); fs.writeFileSync(profilePath, JSON.stringify(profile)); }
   const result = await runDesign({ designPath, toolsPath, profilePath, outDir: path.join(root, 'out') });
+  require('./support/emitted-bowl-oracle').verifyEmittedBowl(result, doc, (Array.isArray(tool) ? tool : [tool]));
   const programs = result.files.map(f => fs.readFileSync(path.join(root, 'out', doc.id.slice(0, 8), f.name), 'utf8'));
   return { result, programs };
 }

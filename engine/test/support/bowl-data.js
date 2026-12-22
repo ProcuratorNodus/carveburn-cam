@@ -62,6 +62,7 @@ async function runBowl(t, doc, tools = [bowlTool()]) {
   fs.writeFileSync(toolsPath, JSON.stringify(tools));
   const result = await runDesign({ designPath, toolsPath, profilePath: path.join(fixtures, 'profile-test.json'),
     outDir: path.join(root, 'out') });
+  require('./emitted-bowl-oracle').verifyEmittedBowl(result, doc, tools);
   const dir = path.join(root, 'out', doc.id.slice(0, 8));
   return { result, dir, root };
 }

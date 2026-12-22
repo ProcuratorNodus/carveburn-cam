@@ -42,6 +42,7 @@ async function runHolding(t, doc = holdingDesign(), tools = holdingTools(), prof
   const write = (name, value) => { const p = path.join(root, name); fs.writeFileSync(p, JSON.stringify(value)); return p; };
   const result = await runDesign({ designPath: write('design.json', doc), toolsPath: write('tools.json', tools),
     profilePath: write('profile.json', profile), outDir: path.join(root, 'out') });
+  require('./emitted-bowl-oracle').verifyEmittedBowl(result, doc, tools);
   const dir = path.join(root, 'out', doc.id.slice(0,8));
   return { result, dir, programs: result.files.map(f => fs.readFileSync(path.join(dir, f.name), 'utf8')) };
 }

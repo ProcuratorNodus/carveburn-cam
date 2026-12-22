@@ -17,6 +17,7 @@ async function run(t, doc, tools = [h.bowlTool()], change = () => {}) {
   change(profile);
   const put = (name, value) => { const p = path.join(root, name + '.json'); fs.writeFileSync(p, JSON.stringify(value)); return p; };
   const result = await runDesign({ designPath: put('design', doc), toolsPath: put('tools', tools), profilePath: put('profile', profile), outDir: path.join(root, 'out') });
+  require('./support/emitted-bowl-oracle').verifyEmittedBowl(result, doc, tools);
   const dir = path.join(root, 'out', doc.id.slice(0, 8));
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'result.json')));
   const nc = fs.readdirSync(dir).filter(f => f.endsWith('.nc')).map(f => fs.readFileSync(path.join(dir, f), 'utf8'));
@@ -128,9 +129,7 @@ test('B5 requested reach is checked before rounding, emitted bowl depth stays wi
   const tool = h.bowlTool(x => { x.usableReachMm = 12.7; x.cutLengthMm = 12; x.envelope.shank.bottomMm = 12; });
   refused(await run(t, h.designFor(h.circle(30), { depthMm: 12.70004 }), [tool]), 'tool-reach-insufficient');
   const d = h.designFor(h.circle(30), { depthMm: 12.70006 }); d.blank.thicknessMm = 15.70006;
-  const r = await run(t, d);
-  assert.equal(r.result.ok, true, JSON.stringify(r.result.checks));
-  assert.ok(r.nc.flatMap(segments).every(s => s.q[2] >= -12.70006));
+  refused(await run(t, d), 'depth-beyond-stock');
 });
 test('B6 tight tolerance bounds the continuous north wall cut', async t => {
   const tool = h.bowlTool(x => { x.diameterMm = 3; x.cornerRadiusMm = 0.8; });

@@ -29,8 +29,10 @@ async function run(t, parent, change) {
   ];
   change(doc, tools);
   for (const [name, value] of Object.entries({ design: doc, tools })) fs.writeFileSync(path.join(root, name + '.json'), JSON.stringify(value));
-  return runDesign({ designPath: path.join(root, 'design.json'), toolsPath: path.join(root, 'tools.json'),
+  const result = await runDesign({ designPath: path.join(root, 'design.json'), toolsPath: path.join(root, 'tools.json'),
     profilePath: path.join(h.fixtures, 'profile-test.json'), outDir: path.join(root, 'out') });
+  require('./support/emitted-bowl-oracle').verifyEmittedBowl(result, doc, tools);
+  return result;
 }
 const pocket = (depth, geometry) => ({ id: 'other', operation: 'pocket', tool: { kind: 'flat', diameterMm: 6.35 }, depthMm: depth, geometry });
 for (const parent of ['pocket', 'bowl']) {
