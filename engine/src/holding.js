@@ -198,13 +198,11 @@ function regionPoint(paths) {
   return [best.x/scale,best.y/scale];
 }
 
-function freedRegions(doc, jobs, cutSweep, fixture) {
+// Close tab gaps only for identifying the cells. Retention always uses the
+// actual emitted depth and the individual profile's declared tab dimensions.
+function releaseCells(doc, jobs, cutSweep) {
   const through = [...jobs.values()].filter(j => j.layer.operation === 'profile' && j.layer.through);
-  if (!through.length) return [];
   const thickness = doc.blank.thicknessMm;
-  // Close the tab gaps only for identifying everything these profiles would
-  // free. Use actual compensated, emitted XY segments, not nominal winding
-  // or a single sample per input contour. Intersecting cuts can form new cells.
   const complete = new Map(through.map(job => {
     const cuts = (job.cuts ?? []).filter(([a,b]) => a[2] <= 0 && b[2] <= 0 && (a[0] !== b[0] || a[1] !== b[1]))
       .map(([a,b]) => [[a[0],a[1],-thickness-1],[b[0],b[1],-thickness-1]]);
@@ -212,48 +210,90 @@ function freedRegions(doc, jobs, cutSweep, fixture) {
   }));
   const removal = boolean([...complete.values()].flat(), [], Clipper.ClipType.ctUnion);
   const blank = [grid(blankContour(doc.blank,doc.geometryToleranceMm))];
-  const bounds = Clipper.Clipper.GetBounds([...blank,...removal]);
-  const pad = 10*scale;
+  const area = paths => paths.reduce((sum,p) => sum+Clipper.Clipper.Area(p),0)/(scale*scale);
+  const cells = components(blank,removal).map(paths => {
+    const boundary = difference(offset(paths,0.001),offset(paths,-0.001));
+    const outerBoundary = difference(offset([paths[0]],0.001),offset([paths[0]],-0.001));
+    return { paths, at:regionPoint(paths), areaMm2:area(paths),
+      boundaryJobs:through.filter(j => intersection(boundary,complete.get(j.layer.id)).length),
+      outerJobs:through.filter(j => intersection(outerBoundary,complete.get(j.layer.id)).length) };
+  });
+  // The bulk material is the stock candidate. It must still meet the original
+  // blank edge: an enclosed product cannot anchor itself, nor can a smaller
+  // severed scrap be promoted to stock just because it touches a blank corner.
+  // Equal largest pieces give no unique stock anchor; use a retaining fixture.
+  const ranked = [...cells].sort((a,b) => b.areaMm2-a.areaMm2);
+  const edge = difference(blank,offset(blank,-0.001));
+  const bounds = Clipper.Clipper.GetBounds([...blank,...removal]), pad = 10*scale;
   const box = [{X:bounds.left-pad,Y:bounds.top-pad},{X:bounds.right+pad,Y:bounds.top-pad},
     {X:bounds.right+pad,Y:bounds.bottom+pad},{X:bounds.left-pad,Y:bounds.bottom+pad}];
-  const cells = components([box],removal);
-  const exterior = cells.find(c => c[0].some(p => p.X === box[0].X));
-  // Tabs must reach actual remaining stock within the declared blank. A tab
-  // connected only to another loose slug, or to imaginary outside stock, fails.
-  const anchors = intersection(exterior ?? [],blank);
-  const cache = new Map();
-  const retained = job => {
+  const exterior = components([box],removal).find(c => c[0].some(p => p.X === box[0].X));
+  const stock = ranked[0] && (!ranked[1] || ranked[0].areaMm2-ranked[1].areaMm2 > 0.0001) &&
+    intersection(ranked[0].paths,edge).length && intersection(ranked[0].paths,exterior ?? []).length ? ranked[0] : null;
+  return { through, complete, blank, cells, stock };
+}
+
+// Add prerequisites from the outer boundary of each freed cell. Holes in that
+// cell are contents, not freeing boundaries. This distinguishes a counter from
+// an enclosing release and also handles cells framed by several crossing cuts.
+function cellDependencies(layers, topology, jobs, cutSweep) {
+  const deps = releaseDependencies(layers);
+  for (const cell of topology.cells) {
+    if (cell === topology.stock) continue;
+    const boundary = new Set(cell.outerJobs.map(j => j.layer.id));
+    const interior = [cell.paths[0]];
+    for (const job of jobs.values()) {
+      if (boundary.has(job.layer.id)) continue;
+      const removal = cutSweep(job,0);
+      if (!intersection(removal,interior).length) continue;
+      for (const id of boundary) deps.set(id,[...new Set([...(deps.get(id) ?? []),job.layer.id])]);
+    }
+  }
+  return deps;
+}
+
+function freedRegions(doc, jobs, cutSweep, fixture, topology = releaseCells(doc,jobs,cutSweep)) {
+  const { through, complete, blank, cells, stock } = topology;
+  if (!through.length) return [];
+  const thickness = doc.blank.thicknessMm;
+  const links = new Map(cells.map(c => [c,[]]));
+  if (!fixture) for (const job of through.filter(j => j.layer.tabs)) {
     const margin = job.layer.tabs.widthMm/2-Math.min(doc.geometryToleranceMm,job.layer.tabs.widthMm/4);
     const plane = thickness-job.layer.tabs.heightMm+0.0001;
-    const key = `${plane}:${margin}`;
-    if (!cache.has(key)) {
-      const actual = boolean([...jobs.values()].flatMap(j => cutSweep(j,plane,{ strict:false })),[],Clipper.ClipType.ctUnion);
-      cache.set(key,components(offset(blank,-margin),offset(actual,margin)));
+    // Close every OTHER profile's tab gaps. Connectivity through this job must
+    // be earned by its own tabs, rather than borrowed from another profile at
+    // the wrong width/height. Other operations can still shave these bridges.
+    const actual = boolean([...jobs.values()].flatMap(j => cutSweep(j,plane,{strict:false}))
+      .concat(through.filter(j => j !== job).flatMap(j => complete.get(j.layer.id))),[],Clipper.ClipType.ctUnion);
+    const retained = components(offset(blank,-margin),offset(actual,margin));
+    const adjacent = cells.filter(c => c.boundaryJobs.includes(job));
+    for (const component of retained) {
+      const connected = adjacent.filter(c => intersection(component,c.paths).length);
+      for (let i=0;i<connected.length;i++) for (let k=i+1;k<connected.length;k++) {
+        links.get(connected[i]).push({cell:connected[k],id:job.layer.id});
+        links.get(connected[k]).push({cell:connected[i],id:job.layer.id});
+      }
     }
-    return cache.get(key);
-  };
+  }
+  const held = new Set(stock ? [stock] : []), pending = [...held];
+  while (pending.length) for (const link of links.get(pending.pop())) {
+    if (!held.has(link.cell)) { held.add(link.cell); pending.push(link.cell); }
+  }
   const result = [];
   for (const cell of cells) {
-    if (cell === exterior) continue;
-    const material = intersection(cell,blank);
-    if (!material.length) continue;
-    const at = regionPoint(material);
-    const point = { X:at[0]*scale,Y:at[1]*scale };
-    const boundaryJobs = through.filter(j => intersection(offset(cell,0.001),complete.get(j.layer.id)).length);
-    // Prefer the smallest input contour enclosing the witness: a counter's
-    // diagnostic names its own layer rather than the enclosing outside cut.
-    const enclosing = boundaryJobs.flatMap(j => j.layer.geometry.filter(p =>
+    if (cell === stock) continue;
+    const point = {X:cell.at[0]*scale,Y:cell.at[1]*scale};
+    const enclosing = cell.boundaryJobs.flatMap(j => j.layer.geometry.filter(p =>
       Clipper.Clipper.PointInPolygon(point,grid(p.points)) !== 0).map(p => ({job:j,area:Math.abs(Clipper.Clipper.Area(grid(p.points)))})))
       .sort((a,b) => a.area-b.area);
-    const layer = (enclosing[0]?.job ?? boundaryJobs[0]).layer.id;
-    const tabbed = fixture ? [] : boundaryJobs.filter(j => j.layer.tabs && retained(j).some(component =>
-      intersection(component,material).length && intersection(component,anchors).length));
-    result.push({ layer, boundaryLayerIds:boundaryJobs.map(j => j.layer.id), at,
-      areaMm2: material.reduce((sum,p) => sum+Clipper.Clipper.Area(p),0)/(scale*scale),
+    const layer = (enclosing[0]?.job ?? cell.boundaryJobs[0] ?? through[0]).layer.id;
+    const tabbed = held.has(cell) ? [...new Set(links.get(cell).filter(l => held.has(l.cell)).map(l => l.id))] : [];
+    result.push({ layer, boundaryLayerIds:cell.boundaryJobs.map(j => j.layer.id), at:cell.at, areaMm2:cell.areaMm2,
       heldBy:fixture ? {mode:'fixture',fixtureRecordId:fixture.id} :
-        tabbed.length ? {mode:'tabs',layerIds:tabbed.map(j => j.layer.id)} : null });
+        tabbed.length ? {mode:'tabs',layerIds:tabbed} : null });
   }
   const order = new Map(doc.layers.map((l,i) => [l.id,i]));
   return result.sort((a,b) => order.get(a.layer)-order.get(b.layer) || a.at[0]-b.at[0] || a.at[1]-b.at[1]);
 }
-module.exports = { channelDepth, planChannel, planRelease, holdingBody, checkHolding, releaseDependencies, freedRegions };
+module.exports = { channelDepth, planChannel, planRelease, holdingBody, checkHolding, releaseDependencies,
+  releaseCells, cellDependencies, freedRegions };

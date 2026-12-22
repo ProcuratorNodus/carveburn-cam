@@ -32,14 +32,25 @@ the selected make-time fixture from the requirements used by the existing
 `precut-jig` and `channel-skin` modes, which keep their rules. Omitting holding
 is allowed for tabbed profiles; an available but undeclared fixture does not
 count. Fixture retention is the maker's declaration covering every freed
-region. Every enclosed part and inside slug must retain a tab connection to
-remaining stock within the blank, including after the other cuts, or have
-the declared retaining fixture; otherwise the job refuses `part-unretained`
-with `layer` and an interior `at` point. `result.json.freedRegions` lists
+region. Stock is the unique largest material component after the compensated
+through kerfs (with tab gaps closed); it must meet the original blank edge
+and the unbounded exterior. This bulk-stock rule prevents smaller severed
+scraps from becoming anchors. If the largest component is enclosed, or tied,
+a retaining fixture is needed. Every other component, including offcuts,
+must retain a tab connection to that stock. Each profile proves its own tab
+width and height against every emitted cut, then held-by-held connections
+are followed to stock. Without a tab path or the declared retaining fixture,
+the job refuses `part-unretained`
+with `layer` and an interior `at` point. A cut that frees a cell runs after
+all work inside its outer boundary, including cells framed by several cuts;
+cyclic prerequisites refuse `sequence-invalid`. Neighbouring outside products
+must survive each other's emitted sweeps and the maker's minimum web.
+`result.json.freedRegions` is present only for the new through-cut admission
+(multiple through profiles/contours, inside through cuts, tabs on a 0.2 through
+profile, or fixture holding with through work). Legacy `channel-skin` and
+`precut-jig` results, and designs without through cuts, omit it. The list records
 each region's diagnostic `layer`, `boundaryLayerIds`, interior `at`,
 `areaMm2` (stock-bottom area after compensated kerfs, with tab gaps closed
 for this measurement), and `heldBy` (`{ mode: "tabs", layerIds }`,
-`{ mode: "fixture", fixtureRecordId }`, or `null` on refusal). Through cuts
-run after operations inside their contours, including nested through cuts;
-conflicting prerequisites refuse `sequence-invalid`. Design 0.1 is unchanged.
+`{ mode: "fixture", fixtureRecordId }`, or `null` on refusal). Design 0.1 is unchanged.
 Bare through-work refusals also retain the legacy `holding-required` diagnostic.

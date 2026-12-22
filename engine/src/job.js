@@ -15,7 +15,7 @@ const { schedule, stageV02 } = require('./schedule');
 const { planBowl, bowlGroup } = require('./bowl');
 const { contactMargin, cutterRadiusAtU } = require('./floorClearance');
 const { planRoundover, roundoverGroup, roundoverBody } = require('./roundover');
-const { channelDepth, planChannel, planRelease, holdingBody, checkHolding, releaseDependencies, freedRegions } = require('./holding');
+const { channelDepth, planChannel, planRelease, holdingBody, checkHolding, releaseDependencies, releaseCells, cellDependencies, freedRegions } = require('./holding');
 const { vCarveJob, floorCorners, linkFloorRows } = require('./vcarve');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -486,9 +486,86 @@ function productRegion(doc) {
   const cy=b.origin==='center'?0:b.origin.startsWith('bottom')?b.heightMm/2:-b.heightMm/2;
   return regionGrid([{points:[[-b.widthMm/2,-b.heightMm/2],[b.widthMm/2,-b.heightMm/2],[b.widthMm/2,b.heightMm/2],[-b.widthMm/2,b.heightMm/2]].map(([x,y])=>[x+cx,y+cy])}]);
 }
+// Outside profiles used to be excluded because there could be only one.
+// Compare independent products, including disjoint contours in the SAME job.
+// Crossing nominal outlines describe an arrangement of cells, proved by the
+// holding graph; disjoint or nested outlines promise intact product walls.
+function checkReleaseNeighbours(doc, profile, jobs) {
+  const checks = [], products = [];
+  const minimum = Math.max(doc.limits?.minWebMm ?? 3,profile?.minWebMm ?? 0);
+  for (const job of jobs.values()) {
+    const l = job.layer;
+    if (l.operation !== 'profile' || !l.through) continue;
+    for (const p of l.geometry) {
+      const positive = area(p.points) > 0, outward = (l.side === 'outside') === positive;
+      const path = regionGrid([p])[0];
+      const extent = [positive ? path : path.reverse()];
+      const diameter = job.tool.diameterMm*clipScale;
+      // An inward cut's slug is smaller than its nominal counter by one
+      // cutter diameter. Its complete sweep still has to preserve the web to
+      // an enclosing product, even when it clears the whole slug away.
+      const wall = outward ? extent : offsetPaths(extent,-diameter,Clipper.EndType.etClosedPolygon);
+      const holes = outward ? l.geometry.filter(h => (area(h.points)>0) !== positive &&
+        contains(p.points,{x:h.points[0][0],y:h.points[0][1]})).map(h => {
+          const path = regionGrid([h])[0];
+          return Clipper.Clipper.Area(path)>0 ? path : path.reverse();
+        }) : [];
+      const product = clipRegions(wall,holes,Clipper.ClipType.ctDifference);
+      const centre = offsetPaths(extent,(outward ? 1 : -1)*diameter/2,Clipper.EndType.etClosedPolygon);
+      products.push({job,extent,wall,product,centre:centre.length ? centre : extent});
+    }
+  }
+  if (products.length < 2) return checks;
+  // A multi-contour job has one emitted body. Associate its cutting segments
+  // with the nearest compensated centre contour so web distances use the
+  // actual written sweep, without including the neighbour's own outside cut.
+  for (const job of new Set(products.map(p => p.job))) {
+    const local = products.filter(p => p.job === job);
+    if (local.length === 1) { local[0].sweep = cutSweep(job,0); continue; }
+    const cuts = new Map(local.map(p => [p,[]]));
+    for (const segment of job.cuts ?? []) {
+      const [a,b] = segment, mid = gridPoint({x:(a[0]+b[0])/2,y:(a[1]+b[1])/2});
+      let owner, distance = Infinity;
+      for (const p of local) {
+        const gap = boundaryGap([[mid]],p.centre);
+        if (gap < distance) { distance = gap; owner = p; }
+      }
+      cuts.get(owner).push(segment);
+    }
+    for (const p of local) p.sweep = cutSweep({...job,cuts:cuts.get(p),sweeps:new Map()},0);
+  }
+  const erode = region => offsetPaths(region,-Math.ceil(doc.geometryToleranceMm*clipScale),Clipper.EndType.etClosedPolygon);
+  const inside = (a,b) => !clipRegions(a,b,Clipper.ClipType.ctDifference).length;
+  const thin = (a,b,gap) => {
+    if (gap+0.001 < minimum) checks.push({code:'edge-web-too-thin',severity:'error',layer:a,
+      message:`Layers ${a} and ${b}: measured web ${gap.toFixed(4)} mm; minimum ${minimum} mm`});
+  };
+  for (let i=0;i<products.length;i++) for (let j=i+1;j<products.length;j++) {
+    const a = products[i], b = products[j], aid = a.job.layer.id, bid = b.job.layer.id;
+    const aInB = inside(a.extent,b.extent), bInA = inside(b.extent,a.extent);
+    if (aInB || bInA) {
+      const inner = aInB ? a : b, outer = aInB ? b : a;
+      const sweep = inner.sweep;
+      const leaves = clipRegions(sweep,outer.wall,Clipper.ClipType.ctDifference).length;
+      thin(outer.job.layer.id,inner.job.layer.id,leaves ? 0 : boundaryGap(sweep,outer.wall));
+      continue;
+    }
+    if (clipRegions(a.extent,b.extent,Clipper.ClipType.ctIntersection).length) continue;
+    const sa = a.sweep, sb = b.sweep;
+    if (clipRegions(sa,erode(b.product),Clipper.ClipType.ctIntersection).length ||
+        clipRegions(sb,erode(a.product),Clipper.ClipType.ctIntersection).length) {
+      checks.push({code:'layer-conflict',severity:'error',layer:aid,
+        message:`Through profiles ${aid} and ${bid}: emitted cutter sweep enters the neighbouring product`});
+    } else {
+      const gapA = boundaryGap(sa,b.product), gapB = boundaryGap(sb,a.product);
+      thin(aid,bid,Math.min(gapA,gapB));
+    }
+  }
+  return checks;
+}
 function checkClearanceWebs(doc, profile, jobs) {
   if (doc.version !== '0.2' || !jobs) return [];
-  const checks=[];
+  const checks=checkReleaseNeighbours(doc,profile,jobs);
   const add=(code,message,layer)=>checks.push({code,severity:'error',message,layer});
   if (doc.layers.length > 1 && !(profile?.minWebMm > 0)) {
     add('clearance-policy-missing','Multiple removal layers require the maker minWebMm');
@@ -1103,6 +1180,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       report(result, 'field-invalid', 'stamp must be single-line text');
     }
     const jobs = new Map();
+    const throughLayers = doc.layers.filter(l => l.operation === 'profile' && l.through);
+    const newThroughAdmission = doc.version === '0.2' && (doc.holding?.mode === 'fixture' ||
+      throughLayers.length > 1 || throughLayers.some(l => l.side === 'inside' || l.tabs || l.geometry.length > 1));
     for (const layer of doc.layers) {
       const tool = matchTool(layer.tool, tools, doc.blank.material);
       if (!tool) {
@@ -1296,15 +1376,14 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         report(result, generationErrorCode(error), error.message);
         scheduled = [];
       }
+      const bodies = new Map(), generatedFiles = [];
+      let topology;
       for (const file of scheduled) {
-        const parts = [];
         const writtenIds = [];
         const firstCheck = result.checks.length;
         const fileHasErrors = () => result.checks.slice(firstCheck).some(check => check.severity === 'error');
-        let minZ = 0;
         for (const id of file.layerIds) {
           const { layer, tool, recipe, depth, vPaths, flatPocket, tipDiameterMm, parentId, startDepth = 0, supportingPocketIds, bowl, roundover, channel, release } = jobs.get(id);
-          minZ = Math.min(minZ, -depth);
           const index = doc.layers.findIndex(l => l.id === (parentId ?? id));
           try {
             if (supportingPocketIds?.length && layer.operation !== 'engrave') {
@@ -1484,12 +1563,33 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               const sweep = cutSweep(emitted, depth, { strict: false, reserve: -2 });
               clearedPockets.set(id, bowl ? clipRegions(sweep, regionGrid(bowl.flatFloor), Clipper.ClipType.ctIntersection) : sweep);
             }
-            parts.push(body);
+            bodies.set(id,body);
           } catch (error) {
             report(result, generationErrorCode(error), 'Toolpath generation failed: ' + error.message, parentId ?? id);
           }
         }
-        if (fileHasErrors() || !parts.length) continue;
+        if (fileHasErrors() || !writtenIds.length) continue;
+        generatedFiles.push({...file,layerIds:writtenIds});
+      }
+      scheduled = generatedFiles;
+      if (!hasErrors(result) && doc.version === '0.2' && throughLayers.length &&
+          (!doc.holding || doc.holding.mode === 'fixture')) {
+        try {
+          topology = releaseCells(doc,jobs,cutSweep);
+          const deps = cellDependencies(plan,topology,jobs,cutSweep);
+          for (const layer of plan) layer.after = [...new Set([...layer.after,...(deps.get(layer.id) ?? [])])];
+          scheduled = schedule(plan,doc.version);
+        } catch (error) {
+          report(result,generationErrorCode(error),error.message);
+          scheduled = [];
+        }
+      }
+      // Generate each body once, then assemble in the order proved from the
+      // actual compensated, emitted cells. No file is published before proof.
+      for (const file of scheduled) {
+        const writtenIds = file.layerIds;
+        const parts = writtenIds.map(id => bodies.get(id));
+        const minZ = Math.min(0,...writtenIds.map(id => -jobs.get(id).depth));
         if (profile.spindle.mode === 'program') {
           let start = 'M3 S' + profile.spindle.rpm + '\n';
           if (profile.spindle.spinUpSec !== undefined) start += 'G4 P' + profile.spindle.spinUpSec + '\n';
@@ -1525,10 +1625,13 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       if (!hasErrors(result) && doc.version === '0.2') {
         try { checkHolding(doc, jobs, cutSweep); }
         catch (error) { report(result, generationErrorCode(error), error.message); }
-        if (doc.layers.some(l => l.operation === 'profile' && l.through)) {
-          result.freedRegions = freedRegions(doc,jobs,cutSweep,retainingFixture);
-          for (const region of result.freedRegions) if (!region.heldBy)
-            report(result,'part-unretained','Through cut frees a region without surviving tabs to stock or a verified retaining fixture',region.layer,'error',region.at);
+        if (topology) {
+          try {
+            const regions = freedRegions(doc,jobs,cutSweep,retainingFixture,topology);
+            if (newThroughAdmission) result.freedRegions = regions;
+            for (const region of regions) if (!region.heldBy)
+              report(result,'part-unretained','Through cut frees a region without surviving tabs to stock or a verified retaining fixture',region.layer,'error',region.at);
+          } catch (error) { report(result,generationErrorCode(error),error.message); }
         }
         checkFillDepths(doc,profile,jobs,result);
         toolClearance(doc,jobs,result);
