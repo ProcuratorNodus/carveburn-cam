@@ -44,10 +44,10 @@ test('Ava pre-cut rounded blank publishes a roundover with analytic no-gouge con
   assert.deepEqual(result.holding, { mode: 'precut-jig', fixtureRecordId: 'synthetic-ava', verified: true });
   // Independent straight-edge oracle: right side x=28, centre x=29.
   const cuts = sampleCuts(result);
-  assert.ok(cuts.some(([x, y, z]) => x === 29 && Math.abs(y) <= 12 && z === -4));
+  assert.ok(cuts.some(([x, y, z]) => x === 29 && Math.abs(y) <= 12 && z === -5));
   for (const [x, y, z] of cuts.filter(([x, y, z]) => Math.abs(y) < 12 && x >= 28 && z < 0)) {
     for (const worldZ of [-4, -2, 0]) {
-      const h = worldZ - z;
+      const h = worldZ - z - 1;
       if (h < 0 || h > 4) continue;
       const q = 1 + 4 - Math.sqrt(16 - h * h);
       const allowed = 28 - (4 - Math.sqrt(16 - (worldZ + 4) ** 2));
@@ -77,12 +77,15 @@ for (const tip of [0,2]) test(`tip ${tip}: fixed offset and full-radius partial 
   assert.equal(result.ok, true, JSON.stringify(result.checks));
   const cuts = sampleCuts(result), a = tip/2;
   for (const depth of [1,2,3,4]) {
-    assert.ok(cuts.some(([x,y,z]) => Math.abs(x-(28+a)) < 0.0001 && Math.abs(y)<10 && z === -depth));
+    assert.ok(cuts.some(([x,y,z]) => Math.abs(x-(28+a)) < 0.0001 && Math.abs(y)<10 && z === -(depth+1)));
     // At the intermediate top contact, use R=4, never R=depth.
     const topRemoval = 4-Math.sqrt(16-depth*depth);
-    assert.ok(topRemoval <= depth);
-    assert.ok(Math.abs((28+a)-(a+4-Math.sqrt(16-depth*depth))-(28-topRemoval)) < 1e-10);
+    // Measure the emitted centre against the independently computed contact.
+    const pass = cuts.filter(([x,y,z]) => x>=28 && Math.abs(y)<10 && Math.abs(z+depth+1)<1e-6);
+    const contact = Math.min(...pass.map(([x]) => x-(a+4-Math.sqrt(16-depth*depth))));
+    assert.ok(Math.abs(contact-(28-topRemoval))<0.0002);
   }
+  convexOracle(result, doc.blank.outline.points, tip, 1);
   let prev = [0,0,0]; let plunges=0;
   for (const move of result.toolpaths[0].moves) for (const p of move.points) {
     if (p[2] < prev[2] && p[2]<0) { assert.ok(p[0]-5>28); assert.equal(p[0],prev[0]); plunges++; }
@@ -90,7 +93,7 @@ for (const tip of [0,2]) test(`tip ${tip}: fixed offset and full-radius partial 
     prev=p;
   }
   assert.equal(plunges,4);
-  assert.ok(programs[0].includes('radius-bottom datum'));
+  assert.ok(programs[0].includes('Z references physical tip'));
 });
 for (const oval of [false,true]) test(oval ? 'oval blank' : 'analytic circle blank', async t => {
   const points = Array.from({length:256},(_,i) => [round(25*Math.cos(i*Math.PI/128)), round((oval?18:25)*Math.sin(i*Math.PI/128))]);
@@ -99,8 +102,9 @@ for (const oval of [false,true]) test(oval ? 'oval blank' : 'analytic circle bla
   const {result} = await run(t,doc);
   assert.equal(result.ok,true,JSON.stringify(result.checks));
   // Independent circular oracle at every sampled emitted cut and height.
+  convexOracle(result, points, 2, 1);
   if (!oval) for (const [x,y,z] of sampleCuts(result)) for (const w of [-4,-2,0]) {
-    const h=w-z;
+    const h=w-z-1;
     if (h<0 || h>4 || z>=0) continue;
     const q=5-Math.sqrt(16-h*h), band=4-Math.sqrt(16-(w+4)**2);
     assert.ok(Math.hypot(x,y)-q >= 25-band-0.02);
@@ -168,4 +172,72 @@ test('channel-skin cannot use an unrelated pre-cut fixture record',async t=>{
   assert.ok(result.checks.some(c=>c.code==='holding-unverified'));
   assert.deepEqual(result.files, []);
   assert.deepEqual(result.toolpaths, []);
+});
+
+// Independent convex oracle: intersect shifted analytic edge lines to form
+// the retained polygon at each height, then measure Euclidean distance from
+// each sampled emitted centre to that polygon (including acute vertices).
+function convexOracle(result, ring, tip, b) {
+  const sections=Array.from({length:9},(_,i)=>{
+    const w=-4+i/2, band=4-Math.sqrt(16-(w+4)**2);
+    const lines=ring.map((a,i)=>{
+      const c=ring[(i+1)%ring.length],dx=c[0]-a[0],dy=c[1]-a[1],len=Math.hypot(dx,dy);
+      return {p:[a[0]-dy/len*band,a[1]+dx/len*band],d:[dx,dy]};
+    });
+    const polygon=lines.map((line,i)=>{
+      const prev=lines[(i+lines.length-1)%lines.length];
+      const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+      const delta=line.p.map((v,k)=>v-prev.p[k]);
+      const t=cross(delta,line.d)/cross(prev.d,line.d);
+      // Consecutive collinear edges share the same inward support line.
+      return Number.isFinite(t) ? prev.p.map((v,k)=>v+t*prev.d[k]) : line.p;
+    });
+    return {w,polygon};
+  });
+  for (const [x,y,z] of sampleCuts(result)) for (const {w,polygon} of sections) {
+    const h=w-z-b;
+    if (h<0 || h>4) continue;
+    const cutterRadius=tip/2+4-Math.sqrt(16-h*h);
+    let distance=Infinity,inside=true;
+    for (let i=0;i<polygon.length;i++) {
+      const a=polygon[i], c=polygon[(i+1)%polygon.length];
+      const dx=c[0]-a[0],dy=c[1]-a[1];
+      if(dx*(y-a[1])-dy*(x-a[0])<0) inside=false;
+      const t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy || 1)));
+      distance=Math.min(distance,Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy));
+    }
+    assert.ok((inside?0:distance) >= cutterRadius-0.0003, `gouge at ${[x,y,z,w]}`);
+  }
+}
+test('roundover b=3.5: deepest Z word is -(R+b) and lateral rapids keep physical tip clearance',async t=>{
+  const doc=design(),tool=cutter('roundover');
+  doc.layers[0].tool.datum.tipBelowDatumMm=tool.datum.tipBelowDatumMm=3.5;
+  const {result,programs}=await run(t,doc,tool);
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  const zs=[...programs[0].matchAll(/\bZ(-?[\d.]+)/g)].map(m=>Number(m[1]));
+  assert.equal(Math.min(...zs),-7.5);
+  let prev=[0,0,0], count=0;
+  for(const move of result.toolpaths[0].moves) for(const p of move.points) {
+    if(move.kind==='rapid' && (p[0]!==prev[0] || p[1]!==prev[1])) {
+      assert.ok(Math.min(prev[2],p[2])>=3);count++;
+    }
+    prev=p;
+  }
+  assert.ok(count>0);
+  convexOracle(result,doc.blank.outline.points,2,3.5);
+});
+test('refused edge result omits holding even after fixture admission',async t=>{
+  const doc=design();doc.layers[0].geometry[0].points=doc.layers[0].geometry[0].points.map(p=>p.map(v=>round(v*0.95)));
+  const {result}=await run(t,doc);
+  assert.equal(result.ok,false);
+  assert.equal(Object.hasOwn(result,'holding'),false);
+});
+
+for (const [name,points] of [
+  ['rectangle',[[-25,-20],[25,-20],[25,20],[-25,20]]],
+  ['acute triangle',[[-25,-18],[25,-18],[20,18]]]
+]) test(name+' uses the tip-frame convex no-gouge oracle',async t=>{
+  const {result}=await run(t,design(points));
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  convexOracle(result,points,2,1);
 });
