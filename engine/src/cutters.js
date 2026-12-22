@@ -93,7 +93,7 @@ function cutterGeometry(tool) {
 }
 function stockCuttingRadius(tool, z) {
   if (z >= 0) return 0;
-  const h = Math.min(-z, tool.cutLengthMm);
+  const h = Math.min(-z - (tool.kind === 'roundover' ? tool.datum.tipBelowDatumMm : 0), tool.cutLengthMm);
   if (isFormTool(tool)) return cutterGeometry(tool).cuttingRadiusAtHeight(h);
   if (tool.kind === 'v') return Math.min(tool.diameterMm / 2,
     (tool.tipDiameterMm ?? 0) / 2 + h * Math.tan(tool.angleDeg * Math.PI / 360));

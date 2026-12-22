@@ -25,8 +25,8 @@ async function run(t, change) {
 }
 const child = d => d.layers.push({id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},startDepthMm:6,floorLayerId:'bowl',geometry:[box(-3,-4,2,8)]});
 const refused = (r,code) => assert.ok(!r.ok && r.checks.some(c=>c.code===code),JSON.stringify(r.checks));
-test('reach: start 6 + local 1.732 exceeds cutting length 2 (base publishes)',async t=>{
-  refused(await run(t,(d,tools)=>{child(d);tools[1].cutLengthMm=2;}),'tool-reach-insufficient');
+test('floor V beyond 2 mm flutes requires installed geometry',async t=>{
+  refused(await run(t,(d,tools)=>{child(d);tools[1].cutLengthMm=2;}),'tool-geometry-incomplete');
 });
 for (const missing of [false,true]) test('floor V holder: 40 mm diameter at height 7.2 hits wall; missing='+missing,async t=>{
   refused(await run(t,(d,tools)=>{child(d); tools[1].cutLengthMm=7;
@@ -49,17 +49,20 @@ for (const gap of [2,5]) test('surface V swept edge gap '+gap+'; centreline gap 
  {id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},geometry:[box(15+gap,-4,2,8)]}];});
  if(gap===2) refused(r,'edge-web-too-thin');else assert.equal(r.ok,true,JSON.stringify(r.checks));
 });
-for(const kind of ['bowl','v']) for(const gap of [2,5]) test(kind+' roundover band: contour gap '+(gap+4)+' minus R4 = web '+gap,async t=>{
- const r=await run(t,d=>{
+for(const kind of ['bowl','v','engrave']) for(const gap of [2,3.5]) test(kind+' roundover band: contour gap '+(gap+4)+' minus R4 = web '+gap,async t=>{
+ const r=await run(t,(d,tools,p)=>{
+ const tool=require('./support/cutter-data').cutter('roundover');
+ tool.tipDiameterMm=0;tool.datum.tipBelowDatumMm=0;tools.push(tool);
+ p.jig.xyWindowMm={minX:-80,maxX:80,minY:-80,maxY:80};
+ webTools(tools);p.fixtures.push({id:'ava-jig',verified:true});
  d.blank={shape:'outline',outline:box(-59.5,-59.5,119,119),thicknessMm:25.4,material:'maple',origin:'center'};
- d.layers=kind==='bowl' ? [{...d.layers[0],geometry:[move(h.rounded(30,30,8),59.5-4-gap-15)]}] :
+ d.layers=kind==='bowl' ? [{...d.layers[0],geometry:[move(h.rounded(30,30,8),59.5-4-gap-15)]}] : kind==='engrave' ? [{id:'groove',operation:'engrave',tool:flat,depthMm:1,geometry:line(59.5-4-gap-1)}] :
  [{id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},geometry:[box(59.5-4-gap-2,-4,2,8)]}];
  d.layers.push({id:'edge',operation:'edge-roundover',tool:{kind:'roundover',radiusMm:4,tipDiameterMm:0,datum:{kind:'radius-bottom',tipBelowDatumMm:0}},retainedSide:'inside',geometry:[d.blank.outline]});
  d.holding={mode:'precut-jig',fixtureRequirement:'ava-jig',edgeLayerId:'edge'};
  });
- if(gap===2) refused(r,'edge-web-too-thin');else assert.ok(!r.checks.some(c=>c.code==='edge-web-too-thin'),JSON.stringify(r.checks));
- // Edge programs are still explicitly disabled by CB-ROUND1/CB-HOLD1.
- assert.equal(r.ok,false);
+ if(gap===2) refused(r,'edge-web-too-thin');else assert.equal(r.ok,true,JSON.stringify(r.checks));
+ if(kind==='engrave' && gap===2) assert.ok(r.checks.some(c=>c.code==='edge-web-too-thin' && c.message.includes('groove') && c.message.includes('edge')));
 });
 test('profile minWebMm rejects zero, negatives, strings and nonfinite numbers',()=>{
  const {validateProfile}=require('../src/profile');
@@ -69,8 +72,8 @@ test('profile minWebMm rejects zero, negatives, strings and nonfinite numbers',(
 for(const source of ['document','maker']) test(source+' web minimum 16 exceeds floor-child wall gap (at most 12 mm)',async t=>{
  refused(await run(t,(d,tools,p)=>{child(d);if(source==='document')d.limits={minWebMm:16};else p.minWebMm=16;}),'edge-web-too-thin');
 });
-test('floor V with complete slender installed envelope and long flutes publishes',async t=>{
- const r=await run(t,(d,tools)=>{child(d);tools[1].envelope={shank:{diameterMm:3,bottomMm:25,topMm:30},holder:{diameterMm:30,bottomMm:30,topMm:45}};});
+test('floor V with complete slender installed envelope and 7 mm flutes publishes',async t=>{
+ const r=await run(t,(d,tools)=>{child(d);tools[1].cutLengthMm=7;tools[1].envelope={shank:{diameterMm:3,bottomMm:7,topMm:30},holder:{diameterMm:30,bottomMm:30,topMm:45}};});
  assert.equal(r.ok,true,JSON.stringify(r.checks));
 });
 
@@ -123,7 +126,8 @@ for(const kind of ['engrave','drill','profile','v-carve','pocket']) for(const ga
       kind==='v-carve'?{id:'other',operation:kind,tool:{kind:'v',angleDeg:60},geometry:[box(15+gap,-4,2,8)]}:
       {id:'other',operation:kind,tool:flat,depthMm:2,...(kind==='profile'?{side:'inside'}:{}),geometry:[box(15+gap,-4,8,8)]}];
   });
-  assert.equal(r.ok,true,JSON.stringify(r.checks));
+  if (gap===0) refused(r,'edge-web-too-thin');
+  else assert.equal(r.ok,true,JSON.stringify(r.checks));
 });
 test('same-layer label components less than minWebMm apart publish',async t=>{
   const r=await run(t,d=>{d.layers=[{id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},geometry:[box(-3,-4,2,8),box(0,-4,2,8)]}];});
@@ -134,4 +138,38 @@ test('same-layer label components less than minWebMm apart publish',async t=>{
 // holding admission is still closed. Keep that safety gate while it is parked.
 test('inside through profile still requires holding admission',async t=>{
   refused(await run(t,(d,tools)=>{webTools(tools);d.layers.push({id:'inside',operation:'profile',side:'inside',through:true,tool:flat,geometry:[box(17,-4,8,8)]});}),'holding-required');
+});
+
+for(const overlap of [0,0.0001]) test('r15 bowls touching/sliver overlap '+overlap+' refuse a zero web',async t=>{
+ const r=await run(t,d=>{
+   d.layers[0].geometry=[move(h.circle(15),-15)];
+   d.layers.push({...structuredClone(d.layers[0]),id:'other',geometry:[move(h.circle(15),15-overlap)]});
+ });
+ refused(r,'edge-web-too-thin');
+});
+test('substantively overlapping pockets publish as one shape',async t=>{
+ const r=await run(t,(d,tools)=>{
+   webTools(tools);
+   d.layers=[{id:'left',operation:'pocket',tool:flat,depthMm:2,geometry:[box(-15,-15,20,30)]},
+     {id:'right',operation:'pocket',tool:flat,depthMm:2,geometry:[box(0,-15,20,30)]}];
+ });
+ assert.equal(r.ok,true,JSON.stringify(r.checks));
+});
+// A long shared strip survives erosion iff its width exceeds twice the
+// document tolerance. The maker's web minimum does not set this threshold.
+for (const tolerance of [0.01,0.02]) for (const overlap of [0.015,0.03,0.05])
+test('pocket overlap '+overlap+' with geometry tolerance '+tolerance,async t=>{
+ const r=await run(t,(d,tools)=>{
+   webTools(tools); d.geometryToleranceMm=tolerance;
+   d.layers=[{id:'left',operation:'pocket',tool:flat,depthMm:2,geometry:[box(-15,-15,15,30)]},
+     {id:'right',operation:'pocket',tool:flat,depthMm:2,geometry:[box(-overlap,-15,15,30)]}];
+ });
+ if (overlap>2*tolerance) assert.equal(r.ok,true,JSON.stringify(r.checks));
+ else refused(r,'edge-web-too-thin');
+});
+test('floor V colliding holder refuses solely for envelope collision',async t=>{
+ const r=await run(t,(d,tools)=>{child(d);tools[1].cutLengthMm=7;
+ tools[1].envelope={shank:{diameterMm:3,bottomMm:7,topMm:7.2},holder:{diameterMm:40,bottomMm:7.2,topMm:30}};});
+ assert.equal(r.ok,false);
+ assert.deepEqual([...new Set(r.checks.filter(c=>c.severity==='error').map(c=>c.code))],['tool-envelope-collision']);
 });

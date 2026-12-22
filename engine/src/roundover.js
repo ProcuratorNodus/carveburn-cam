@@ -79,12 +79,14 @@ function planRoundover({ layer, tool, recipe, toleranceMm, blank, channelDepthMm
   // entry is more compact and must pass the emitted cleared-space proof.
   const air = [channelDepthMm === undefined ? ring[0][0] + g.maxRadiusMm + recipe.clearanceMm :
     Math.max(...points.map(p => p[0])) + g.maxRadiusMm + Math.max(toleranceMm, 0.001), ring[0][1]];
-  return { rings: [[air, ...ring, ring[0], air]], levels: depthLevels(R, step),
+  // All plan depths, generated vertices and emitted Z words use the tip.
+  return { rings: [[air, ...ring, ring[0], air]],
+    levels: depthLevels(R, step).map(level => level + tool.datum.tipBelowDatumMm),
     toolDiameterMm: 2*g.maxRadiusMm };
 }
 function roundoverBody(plan, recipe, clearance) {
   const f = n => n.toFixed(4);
-  const lines = ['; CNC point roundover; Z references radius-bottom datum'];
+  const lines = ['; CNC point roundover; Z references physical tip'];
   for (const depth of plan.levels) {
     const [air, ...track] = plan.rings[0];
     lines.push(`G0 Z${f(clearance)}`, `G0 X${f(air[0])} Y${f(air[1])}`, `G1 Z${f(-depth)} F${recipe.plunge}`);

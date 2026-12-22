@@ -1002,3 +1002,92 @@ rounding and the complete unscaled section 10 tray exercise execution.
 The worked tray uses a larger synthetic test window and publishes five
 programs: bowls, labels, channel, roundover, release. Existing pre-cut and
 0.1 golden tests remain in the suite. No physical trial is asserted.
+
+## REVIEW-ENGINE-05 follow-up (CB-ENG05-FF)
+
+Pending the driver's verification.
+
+TRACED `engine/src/roundover.js` (`planRoundover`, `roundoverBody`) and
+`engine/src/job.js`: roundover plan levels, generated vertices, emitted cuts
+and the file's minimum Z now use the physical tip frame. Each radius-datum
+level d becomes tip depth d+b; final Z is -(R+b). Rapid and clearance words
+retain their original values. The cutter model itself still uses the
+radius-bottom datum: `cutSweep`, `stockCuttingRadius` and noncutting envelope
+checks translate tip heights back by b. Cutting reach is R; installed usable
+reach includes b. No document or result interface changes. For CB-HOLD1's
+merge: preserve this conversion when constructing roundover levels and job
+`depth`, and retain the physical-tip writer comment; XY planning is unchanged.
+This supersedes earlier notes describing radius-bottom G-code Z words.
+
+TRACED `engine/src/job.js` (`toolClearance`): 0.2 cutting reach is measured
+from the job's start surface. Absolute depth still checks installed usable
+reach; beyond the flutes, coherent shank/holder geometry is required and its
+swept envelope decides access. 0.1 does not invoke this check. Refused results
+omit `holding`, including a competing destination detected during publication.
+
+MEASURED `engine/test/roundover.test.js`: b=3.5 reaches Z=-7.5 with every
+lateral rapid at physical-tip clearance. Analytic retained-polygon distances
+check sampled emitted segments at every pass on rounded, rectangular,
+acute-triangle, circle and oval boundaries. Straight-edge contacts replace
+the old identity assertion. `engine/test/clearance.test.js` supplies an
+installed roundover and verified synthetic fixture: a 2 mm band web refuses,
+3.5 mm publishes, including engraving which reaches the post-generation
+check. A 7 mm-flute floor V with slender shank publishes; the 40 mm holder
+at 7.2 mm refuses solely for `tool-envelope-collision`.
+
+ESCALATED revised web ruling: the literal intersection erosion passes the
+new touching/sliver bowl regressions but refuses two required FF2 publication
+controls (`pocket F1c surface V only overlaps above floor`, `pocket crossing
+exactly at the emitted floor preserves support`). Their shared glyph footprint
+is only 2 mm wide, so erosion by 1.5 mm empties it. It also refuses the existing
+stage-order fixture's blind-profile/pocket overlap. The original web policy
+remains pending a ruling; implementation and regressions are preserved outside
+the repository in the run's `PARKED-WEB.patch`. No tests are weakened to admit
+the literal rule. Recommended resolution: compare webs only for actors sharing
+a cutting depth range, and update the stage-order fixture to provide adequate
+webs or substantive overlap. This requires the driver's decision.
+
+
+## REVIEW-ENGINE-05 on the holding tip (CB-ENG05-FF2)
+
+Pending the driver's verification.
+
+TRACED `src/roundover.js:78-89`, `src/job.js:1016-1018`: the FF merge
+preserves HOLD1's compact cleared-channel entry and channel-depth admission,
+while both channel and pre-cut plans emit physical-tip depths d+b and use
+R+b as the file depth. Clearances still measure the lowest physical tip.
+`src/holding.js:91-96` now checks emitted tip Z directly: the extension below
+the radius datum is already included, so adding b again would double count
+it. Installed noncutting sections remain above that tip; channel access and
+skin checks remain mandatory until the final release.
+
+MEASURED `test/holding.test.js`: the new channel b=3.5 RED refused a tip
+0.025 mm above the skin as `holding-region-removed`. It now publishes with
+minimum edge Z=-(3.175+3.5)=-6.675; an independent emitted-word reader checks
+every lateral rapid against the profile minimum. The skin oracle checks
+all pre-release segment endpoints in the physical-tip frame, and the final
+release crosses the stock bottom. Exact skin contact and penetration still
+refuse without programs. The existing finite-tip and skin controls remain.
+
+TRACED `src/job.js:487-493`: d3's FF2 overlap ruling supersedes the parked
+half-web erosion described above. Different layers form one removal only
+when their shared region survives erosion by `geometryToleranceMm`, rounded
+up to the boolean grid. Touches and slivers measure as separate removals
+and refuse inadequate webs. The structural web minimum remains the maximum
+of the document and maker minima; independent floor and bowl conflicts stay.
+No wire interface or format 0.1 path changes.
+
+MEASURED `test/clearance.test.js`: touching r15 bowls and 0.0001 mm overlaps
+were RED (published); both now refuse `edge-web-too-thin`. Exact touches
+refuse for engraving, drilling, blind profiles, V-carves and flat pockets;
+0.5 mm overlaps still publish under the new ruling. Shared-strip controls
+at tolerances 0.01 and 0.02 pin the erosion threshold independently of the
+3 mm web minimum. `test/floor-sweeps.test.js` retains its pocket F1c and
+exact-floor-crossing publication controls; stage-order and other existing
+publication controls retain their assertions.
+
+Reviewer probes are copied into the run directory with local worktree/temp
+paths. The original P1 and P3 formulas assume datum-frame program Z; separate
+copies explicitly adapt only their frame conversions/labels to tip-frame Z.
+Both versions and their logs are retained so those obsolete assumptions are
+visible. The run's EVIDENCE.md records the results and the final suite gate.
