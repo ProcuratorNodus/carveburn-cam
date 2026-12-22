@@ -118,4 +118,135 @@ function checkHolding(doc, jobs, cutSweep) {
   if (difference(required, released).length || release.depth < doc.blank.thicknessMm)
     fail('holding-region-removed', 'Release does not cut the full retained contour through the stock');
 }
-module.exports = { channelDepth, planChannel, planRelease, holdingBody, checkHolding };
+// Treat every through contour as a boundary, including clockwise counters.
+// Winding still determines cutter compensation, but cannot hide a freed slug.
+function releaseDependencies(layers) {
+  const deps = new Map();
+  for (const layer of layers.filter(l => l.operation === 'profile' && l.through && l.geometry?.length)) {
+    const interiors = layer.geometry.map(p => {
+      const path = grid(p.points);
+      return Clipper.Clipper.Area(path) < 0 ? path.reverse() : path;
+    });
+    const needs = [];
+    for (const other of layers) {
+      if (other.id === layer.id || !other.geometry?.length) continue;
+      let inside;
+      if (other.operation === 'drill') {
+        inside = grid(other.geometry).some(p => interiors.some(c => Clipper.Clipper.PointInPolygon(p,c) !== 0));
+      } else {
+        const paths = other.geometry.map(p => grid(p.closed ? [...p.points,p.points[0]] : p.points));
+        const c = new Clipper.Clipper(), tree = new Clipper.PolyTree();
+        c.AddPaths(paths, Clipper.PolyType.ptSubject, false);
+        c.AddPaths(interiors, Clipper.PolyType.ptClip, true);
+        c.Execute(Clipper.ClipType.ctIntersection, tree, Clipper.PolyFillType.pftNonZero, Clipper.PolyFillType.pftNonZero);
+        inside = Clipper.Clipper.OpenPathsFromPolyTree(tree).length > 0;
+        // Nested releases run inside first. Crossing releases do not contain
+        // each other; keep their stable order and prove every resulting cell
+        // against all emitted cuts, rather than inventing a dependency cycle.
+        if (inside && other.through) {
+          const outside = new Clipper.PolyTree();
+          c.Execute(Clipper.ClipType.ctDifference, outside, Clipper.PolyFillType.pftNonZero, Clipper.PolyFillType.pftNonZero);
+          inside = Clipper.Clipper.OpenPathsFromPolyTree(outside).length === 0;
+        }
+        // A clearing operation can surround the released region without any
+        // of its boundary segments lying inside it.
+        if (!inside && ['pocket','bowl-pocket','v-carve'].includes(other.operation))
+          inside = intersection(other.geometry.map(p => grid(p.points)), interiors).length > 0;
+      }
+      if (inside) needs.push(other.id);
+    }
+    deps.set(layer.id, needs);
+  }
+  return deps;
+}
+
+function components(subject, removal) {
+  const c = new Clipper.Clipper(), tree = new Clipper.PolyTree();
+  c.AddPaths(subject, Clipper.PolyType.ptSubject, true);
+  c.AddPaths(removal, Clipper.PolyType.ptClip, true);
+  c.Execute(Clipper.ClipType.ctDifference, tree, Clipper.PolyFillType.pftNonZero, Clipper.PolyFillType.pftNonZero);
+  const out = [];
+  for (let n = tree.GetFirst(); n; n = n.GetNext())
+    if (!n.IsHole()) out.push([n.Contour(), ...n.Childs().map(h => h.Contour())]);
+  return out;
+}
+
+// An area centroid may be outside a concave part or in its counter. A scan
+// between adjacent vertex heights yields a strictly interior witness instead.
+function regionPoint(paths) {
+  const ys = [...new Set(paths.flatMap(p => p.map(q => q.Y)))].sort((a,b) => a-b);
+  let best;
+  for (let i=1; i<ys.length; i++) {
+    const y = (ys[i-1]+ys[i])/2, xs = [];
+    for (const path of paths) for (let j=0; j<path.length; j++) {
+      const a=path[j], b=path[(j+1)%path.length];
+      if ((a.Y>y)!==(b.Y>y)) xs.push(a.X+(b.X-a.X)*(y-a.Y)/(b.Y-a.Y));
+    }
+    xs.sort((a,b) => a-b);
+    for (let j=1; j<xs.length; j+=2) {
+      const width = xs[j]-xs[j-1];
+      if (!best || width > best.width) best = { width, x:(xs[j]+xs[j-1])/2, y };
+    }
+  }
+  return [best.x/scale,best.y/scale];
+}
+
+function freedRegions(doc, jobs, cutSweep, fixture) {
+  const through = [...jobs.values()].filter(j => j.layer.operation === 'profile' && j.layer.through);
+  if (!through.length) return [];
+  const thickness = doc.blank.thicknessMm;
+  // Close the tab gaps only for identifying everything these profiles would
+  // free. Use actual compensated, emitted XY segments, not nominal winding
+  // or a single sample per input contour. Intersecting cuts can form new cells.
+  const complete = new Map(through.map(job => {
+    const cuts = (job.cuts ?? []).filter(([a,b]) => a[2] <= 0 && b[2] <= 0 && (a[0] !== b[0] || a[1] !== b[1]))
+      .map(([a,b]) => [[a[0],a[1],-thickness-1],[b[0],b[1],-thickness-1]]);
+    return [job.layer.id, cutSweep({ ...job, cuts, sweeps:new Map() }, thickness)];
+  }));
+  const removal = boolean([...complete.values()].flat(), [], Clipper.ClipType.ctUnion);
+  const blank = [grid(blankContour(doc.blank,doc.geometryToleranceMm))];
+  const bounds = Clipper.Clipper.GetBounds([...blank,...removal]);
+  const pad = 10*scale;
+  const box = [{X:bounds.left-pad,Y:bounds.top-pad},{X:bounds.right+pad,Y:bounds.top-pad},
+    {X:bounds.right+pad,Y:bounds.bottom+pad},{X:bounds.left-pad,Y:bounds.bottom+pad}];
+  const cells = components([box],removal);
+  const exterior = cells.find(c => c[0].some(p => p.X === box[0].X));
+  // Tabs must reach actual remaining stock within the declared blank. A tab
+  // connected only to another loose slug, or to imaginary outside stock, fails.
+  const anchors = intersection(exterior ?? [],blank);
+  const cache = new Map();
+  const retained = job => {
+    const margin = job.layer.tabs.widthMm/2-Math.min(doc.geometryToleranceMm,job.layer.tabs.widthMm/4);
+    const plane = thickness-job.layer.tabs.heightMm+0.0001;
+    const key = `${plane}:${margin}`;
+    if (!cache.has(key)) {
+      const actual = boolean([...jobs.values()].flatMap(j => cutSweep(j,plane,{ strict:false })),[],Clipper.ClipType.ctUnion);
+      cache.set(key,components(offset(blank,-margin),offset(actual,margin)));
+    }
+    return cache.get(key);
+  };
+  const result = [];
+  for (const cell of cells) {
+    if (cell === exterior) continue;
+    const material = intersection(cell,blank);
+    if (!material.length) continue;
+    const at = regionPoint(material);
+    const point = { X:at[0]*scale,Y:at[1]*scale };
+    const boundaryJobs = through.filter(j => intersection(offset(cell,0.001),complete.get(j.layer.id)).length);
+    // Prefer the smallest input contour enclosing the witness: a counter's
+    // diagnostic names its own layer rather than the enclosing outside cut.
+    const enclosing = boundaryJobs.flatMap(j => j.layer.geometry.filter(p =>
+      Clipper.Clipper.PointInPolygon(point,grid(p.points)) !== 0).map(p => ({job:j,area:Math.abs(Clipper.Clipper.Area(grid(p.points)))})))
+      .sort((a,b) => a.area-b.area);
+    const layer = (enclosing[0]?.job ?? boundaryJobs[0]).layer.id;
+    const tabbed = boundaryJobs.filter(j => j.layer.tabs && retained(j).some(component =>
+      intersection(component,material).length && intersection(component,anchors).length));
+    result.push({ layer, boundaryLayerIds:boundaryJobs.map(j => j.layer.id), at,
+      areaMm2: material.reduce((sum,p) => sum+Clipper.Clipper.Area(p),0)/(scale*scale),
+      heldBy:fixture ? {mode:'fixture',fixtureRecordId:fixture.id} :
+        tabbed.length ? {mode:'tabs',layerIds:tabbed.map(j => j.layer.id)} : null });
+  }
+  const order = new Map(doc.layers.map((l,i) => [l.id,i]));
+  return result.sort((a,b) => order.get(a.layer)-order.get(b.layer) || a.at[0]-b.at[0] || a.at[1]-b.at[1]);
+}
+module.exports = { channelDepth, planChannel, planRelease, holdingBody, checkHolding, releaseDependencies, freedRegions };

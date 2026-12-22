@@ -23,7 +23,8 @@ function schedule(layers, version = '0.1') {
   if (version === '0.2') {
     const pending = ordered, done = new Set();
     const byId = new Map(layers.map(l => [l.id, l]));
-    const deps = l => [...(l.after ?? []), ...(l.floorLayerId ? [l.floorLayerId] : [])];
+    const releaseDeps = require('./holding').releaseDependencies(layers);
+    const deps = l => [...(l.after ?? []), ...(l.floorLayerId ? [l.floorLayerId] : []), ...(releaseDeps.get(l.id) ?? [])];
     const fail = () => { throw Object.assign(new Error('Cannot satisfy layer prerequisites and mandatory stages'), { code: 'sequence-invalid' }); };
     for (const l of layers) for (const id of deps(l)) {
       if (!byId.has(id) || rank(byId.get(id)) > rank(l)) fail();
