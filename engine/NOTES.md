@@ -2,6 +2,40 @@
 
 The engine is based on OpenBuilds CAM and licensed under AGPL-3.0.
 
+## CB-ENG07-FF — swept webs and writer grid
+
+TRACED `engine/src/job.js:451`: web admission uses emitted cutting sweeps for
+pockets and bowls as well as other removals. Deeper inner sweeps certify
+overlap throughout common depth bands; shallower outer sweeps bound
+separation. Containment uses opposite bounds. Unresolved bands are bisected
+to 0.0001 mm and refused conservatively with both layer IDs and the depth.
+The outline-only preflight no longer makes web decisions.
+
+TRACED `engine/test/clearance.test.js:130`: the existing V-carve/pocket overlap
+of 0.5 mm now refuses because it separates below the surface. Other existing
+overlap expectations retain the tolerance erosion rule.
+The B5 fractional stock-budget control now refuses `depth-beyond-stock`:
+rounding 12.70006 to 12.7001 cannot leave a 3 mm floor in 15.70006 mm stock.
+
+TRACED `engine/src/job.js:522`: bowl floors and roundover program-depth bounds
+use the nearest 0.0001 mm writer grid. Bowl children share the emitted floor.
+Installed envelope checks first prove whether a level pass or stationary
+plunge already clears that section analytically, avoiding reserve-ring stock
+on an equal-diameter shank. Wider envelopes retain conservative checks.
+Roundover file tool summaries add `zFrame: "tip"`; `datum` describes the
+installed cutter and must not be added to program Z a second time.
+
+TRACED `engine/test/support/emitted-bowl-oracle.js:19` and test runners: the independent emitted-bowl oracle also covers holding
+(including the complete key-tray journey), fills, general clearance, floor
+sweeps and the review runner. REVIEW-07 regressions cover the corner strip,
+subsurface V fin, equal shanks, off-grid datum in both holding modes, exact
+bowl fill minimum and the adjacent insufficient depth.
+The oracle attributes shared-file bowl tracks and label samples to their
+declared regions, so every label is checked against its own bowl cavity.
+
+INFERRED: geometric admission is pending the driver's verification; this
+does not establish physical cutting or fixture validation.
+
 ## Upstream Google Fonts key
 
 OpenBuilds' own Google Fonts API key is in `js/basic-cad-text.js` at

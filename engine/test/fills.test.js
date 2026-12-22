@@ -28,6 +28,7 @@ async function run(t, change = () => {}) {
   change(doc, profile, tools);
   for (const [name, data] of Object.entries({ design: doc, profile, tools })) fs.writeFileSync(path.join(root, name+'.json'), JSON.stringify(data));
   const result = await runDesign({ designPath: path.join(root,'design.json'), profilePath: path.join(root,'profile.json'), toolsPath: path.join(root,'tools.json'), outDir: path.join(root,'out') });
+  require('./support/emitted-bowl-oracle').verifyEmittedBowl(result, doc, tools);
   const dir = path.join(root,'out',doc.id.slice(0,8));
   return { result, doc, programs: result.files.map(f => fs.readFileSync(path.join(dir,f.name),'utf8')), dir };
 }

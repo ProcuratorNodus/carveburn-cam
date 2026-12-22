@@ -23,7 +23,11 @@ function verifyEmittedBowl(result, doc, tools) {
     if (parent.operation !== 'bowl-pocket') continue;
     const index = result.layers.find(l => l.id === parent.id).uses[0].file - 1;
     const bowl = tools.find(t => t.id === result.files[index].tool.id);
-    const tracks = segments(result, index + 1);
+    // Several bowls and labels can share a file. Attribute their cuts by
+    // their disjoint declared regions, rather than assigning the whole file
+    // to every label in it.
+    const tracks = segments(result, index + 1).filter(([a,b]) =>
+      wallDistance(parent.geometry, a[0], a[1]) >= 0 || wallDistance(parent.geometry, b[0], b[1]) >= 0);
     const floor = Math.min(...tracks.flatMap(([a, b]) => [a[2], b[2]]));
     const R = bowl.cornerRadiusMm, radius = bowl.diameterMm / 2;
     // Spatial buckets avoid scanning distant tracks for each witness.
@@ -56,6 +60,8 @@ function verifyEmittedBowl(result, doc, tools) {
     for (let i = 0; i < result.files.length; i++) {
       const file = result.files[i];
       if (!result.layers.find(l => l.id === layer.id).uses.some(u => u.file === i + 1)) continue;
+      const peers = doc.layers.filter(l => l !== layer && l.floorLayerId &&
+        result.layers.find(r => r.id === l.id).uses.some(u => u.file === i + 1));
       const tool = tools.find(t => t.id === file.tool.id);
       const slope = tool.kind === 'v' ? Math.tan(tool.angleDeg * Math.PI / 360) : 0;
       for (const [a, b] of segments(result, i + 1)) {
@@ -63,6 +69,8 @@ function verifyEmittedBowl(result, doc, tools) {
         for (let k = 0; k <= n; k++) {
           const q = a.map((v, j) => v + (b[j] - v) * k / n);
           if (q[2] > 0) continue;
+          if (wallDistance(layer.geometry,q[0],q[1]) < 0 &&
+              peers.some(l => wallDistance(l.geometry,q[0],q[1]) >= 0)) continue;
           for (const z of [...heights, q[2], q[2] + (tool.diameterMm / 2) / slope]) {
             if (z < floor || z > 0 || z < q[2]) continue;
             const u = z - q[2];

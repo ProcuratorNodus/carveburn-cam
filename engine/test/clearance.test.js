@@ -21,6 +21,7 @@ async function run(t, change) {
   for (const [name,value] of Object.entries({design:doc,tools,profile})) fs.writeFileSync(path.join(root,name+'.json'),JSON.stringify(value));
   const result = await runDesign({designPath:path.join(root,'design.json'),toolsPath:path.join(root,'tools.json'),profilePath:path.join(root,'profile.json'),outDir:path.join(root,'out')});
   if (!result.ok) { assert.deepEqual(result.files,[]); assert.deepEqual(result.toolpaths,[]); assert.ok(!fs.readdirSync(path.join(root,'out',doc.id.slice(0,8))).some(n=>n.endsWith('.nc'))); }
+  require('./support/emitted-bowl-oracle').verifyEmittedBowl(result, doc, tools);
   return result;
 }
 const child = d => d.layers.push({id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},startDepthMm:6,floorLayerId:'bowl',geometry:[box(-3,-4,2,8)]});
@@ -126,7 +127,7 @@ for(const kind of ['engrave','drill','profile','v-carve','pocket']) for(const ga
       kind==='v-carve'?{id:'other',operation:kind,tool:{kind:'v',angleDeg:60},geometry:[box(15+gap,-4,2,8)]}:
       {id:'other',operation:kind,tool:flat,depthMm:2,...(kind==='profile'?{side:'inside'}:{}),geometry:[box(15+gap,-4,8,8)]}];
   });
-  if (gap===0) refused(r,'edge-web-too-thin');
+  if (gap===0 || kind==='v-carve') refused(r,'edge-web-too-thin');
   else assert.equal(r.ok,true,JSON.stringify(r.checks));
 });
 test('same-layer label components less than minWebMm apart publish',async t=>{
@@ -172,4 +173,23 @@ test('floor V colliding holder refuses solely for envelope collision',async t=>{
  tools[1].envelope={shank:{diameterMm:3,bottomMm:7,topMm:7.2},holder:{diameterMm:40,bottomMm:7.2,topMm:30}};});
  assert.equal(r.ok,false);
  assert.deepEqual([...new Set(r.checks.filter(c=>c.severity==='error').map(c=>c.code))],['tool-envelope-collision']);
+});
+
+for (const kind of ['corner', 'fin']) test('REVIEW-07 swept '+kind+' refuses with layer and depth',async t=>{
+ const r=await run(t,(d,tools)=>{
+   webTools(tools);
+   d.layers=kind==='corner' ?
+     [{id:'pocket',operation:'pocket',tool:flat,depthMm:3,geometry:[box(-15,-15,15,15)]},
+      {id:'corner',operation:'pocket',tool:flat,depthMm:3,geometry:[box(-0.05,-0.05,15,15)]}] :
+     [{id:'pocket',operation:'pocket',tool:flat,depthMm:3,geometry:[box(-20,-15,20,30)]},
+      {id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},geometry:[box(-0.05,-10,2,20)]}];
+ });
+ refused(r,'edge-web-too-thin');
+ assert.ok(r.checks.some(c=>c.code==='edge-web-too-thin' && c.message.includes('pocket') && c.message.includes(kind==='corner'?'corner':'name') && c.message.includes('depth')));
+});
+test('REVIEW-07 thin V wholly inside pocket is one removal',async t=>{
+ const r=await run(t,(d,tools)=>{webTools(tools);d.layers=[
+ {id:'pocket',operation:'pocket',tool:flat,depthMm:3,geometry:[box(-15,-15,30,30)]},
+ {id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},geometry:[box(-0.015,-4,0.03,8)]}];});
+ assert.equal(r.ok,true,JSON.stringify(r.checks));
 });

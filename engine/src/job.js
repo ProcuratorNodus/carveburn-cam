@@ -449,7 +449,7 @@ function productRegion(doc) {
   return regionGrid([{points:[[-b.widthMm/2,-b.heightMm/2],[b.widthMm/2,-b.heightMm/2],[b.widthMm/2,b.heightMm/2],[-b.widthMm/2,b.heightMm/2]].map(([x,y])=>[x+cx,y+cy])}]);
 }
 function checkClearanceWebs(doc, profile, jobs) {
-  if (doc.version !== '0.2') return [];
+  if (doc.version !== '0.2' || !jobs) return [];
   const checks=[];
   const add=(code,message,layer)=>checks.push({code,severity:'error',message,layer});
   if (doc.layers.length > 1 && !(profile?.minWebMm > 0)) {
@@ -462,13 +462,8 @@ function checkClearanceWebs(doc, profile, jobs) {
   const retained=edge ? offsetPaths(outside,-edge.tool.radiusMm*clipScale,Clipper.EndType.etClosedPolygon) : outside;
   const actors=doc.layers.filter(l=>!['edge-roundover','perimeter-channel'].includes(l.operation) && !(l.operation==='profile' && l.through && l.side==='outside'));
   const regions=new Map(actors.map(l=> {
-    const emitted=jobs && [...jobs.values()].filter(j=>(j.parentId ?? j.layer.id)===l.id);
-    // Preflight has no emitted line/point/compensated profile paths;
-    // leave those actors to the execution proof.
-    if (!jobs && ['engrave','drill','profile'].includes(l.operation)) return [l.id,[]];
-    // A floor carve's local cutting width is compared at its entry plane;
-    // access higher in the cavity is checked separately by the envelope check.
-    const r=emitted?.length && !['bowl-pocket','pocket'].includes(l.operation) ? emitted.flatMap(j=>cutSweep(j,l.startDepthMm ?? 0)) : regionGrid(l.geometry);
+    const emitted=[...jobs.values()].filter(j=>(j.parentId ?? j.layer.id)===l.id);
+    const r=clipRegions(emitted.flatMap(j=>cutSweep(j,l.startDepthMm ?? 0)),[],Clipper.ClipType.ctUnion);
     return [l.id,r];
   }));
   const thin=(a,b,gap)=>{ if(gap+0.001 < minimum) add('edge-web-too-thin',`Layers ${a} and ${b}: measured web ${gap.toFixed(4)} mm; minimum ${minimum} mm`,a); };
@@ -489,19 +484,43 @@ function checkClearanceWebs(doc, profile, jobs) {
     if(a.floorLayerId===b.id || b.floorLayerId===a.id) continue;
     const ra=regions.get(a.id), rb=regions.get(b.id);
     if (!ra.length || !rb.length) continue;
-    // Only overlap surviving the document tolerance joins layers into one
-    // removal. Touches/slivers need a web; floor/conflict proofs still apply.
-    const shared=clipRegions(ra,rb,Clipper.ClipType.ctIntersection);
-    if(offsetPaths(shared,-Math.ceil(doc.geometryToleranceMm*clipScale),Clipper.EndType.etClosedPolygon).length) continue;
-    const gap=shared.length ? 0 : boundaryGap(ra,rb);
-    thin(a.id,b.id,gap);
+    const emitted = layer => [...jobs.values()].filter(job => (job.parentId ?? job.layer.id) === layer.id);
+    const aj = emitted(a), bj = emitted(b);
+    const sweep = (list, depth, inner = false) => clipRegions(list.flatMap(job =>
+      cutSweep(job, depth, {strict:false, inner})), [], Clipper.ClipType.ctUnion);
+    const substantive = (x,y) => offsetPaths(clipRegions(x,y,Clipper.ClipType.ctIntersection),
+      -Math.ceil(doc.geometryToleranceMm*clipScale),Clipper.EndType.etClosedPolygon).length;
+    const inside = (x,y) => x.length && !clipRegions(x,y,Clipper.ClipType.ctDifference).length;
+    const depthOf = list => Math.max(...list.map(job=>job.depth));
+    // These cutting sections grow monotonically with height above the tip.
+    // Deeper inner sweeps bound overlap throughout a band; shallower outer
+    // sweeps bound separation. Containment uses opposite bounds, so a narrow
+    // removal wholly in another cannot create a fictitious zero-width web.
+    const band = (lo,hi) => {
+      const al=sweep(aj,lo), bl=sweep(bj,lo);
+      const shared=clipRegions(al,bl,Clipper.ClipType.ctIntersection);
+      const gap=shared.length ? 0 : boundaryGap(al,bl);
+      if(gap+0.001>=minimum) return;
+      const ah=sweep(aj,hi,true), bh=sweep(bj,hi,true);
+      if(substantive(ah,bh) || inside(al,bh) || inside(bl,ah)) return;
+      if(!shared.length || hi-lo<=0.0001) {
+        add('edge-web-too-thin',`Layers ${a.id} and ${b.id}: measured web ${gap.toFixed(4)} mm at depth ${lo.toFixed(4)} mm; minimum ${minimum} mm`,a.id);
+        return;
+      }
+      const mid=(lo+hi)/2;
+      const count=checks.length;
+      band(lo,mid);
+      if(checks.length===count) band(mid,hi);
+    };
+    if(Math.min(depthOf(aj),depthOf(bj)) <= Math.max(a.startDepthMm ?? 0,b.startDepthMm ?? 0)) continue;
+    band(Math.max(a.startDepthMm ?? 0,b.startDepthMm ?? 0),Math.min(depthOf(aj),depthOf(bj)));
+
   }
   return checks;
 }
-// Bowl depths round toward retained stock. Bowl children share this exact
-// emitted datum.
+// Bowl children share the nearest writer-grid datum, without binary floor bias.
 function emittedFloorDepth(layer) {
-  return Math.floor(layer.depthMm * 1e4) / 1e4;
+  return round4(layer.depthMm);
 }
 function toolClearance(doc, jobs, result) {
   for(const job of jobs.values()) {
@@ -527,7 +546,15 @@ function toolClearance(doc, jobs, result) {
       for(const [a,b] of job.cuts ?? []) {
         const plane=Math.max(-a[2],-b[2])-section.bottomMm-datumOffset;
         if(plane<0) continue;
-        const sweep=offsetPaths([[gridPoint({x:a[0],y:a[1]}),gridPoint({x:b[0]+0.0001,y:b[1]})]],Math.ceil(section.diameterMm/2*clipScale)+2,Clipper.EndType.etOpenRound);
+        // At a level pass (or stationary plunge), a section no wider than
+        // the cutting section below it occupies the very same cleared sweep.
+        // Prove that analytically before applying polygon reserve rings.
+        const ownRadius = isFormTool(tool) ? cutterGeometry(tool).cuttingRadiusAtHeight(Math.min(section.bottomMm,tool.cutLengthMm)) :
+          tool.kind==='v' ? Math.min(tool.diameterMm/2,(tool.tipDiameterMm ?? 0)/2+section.bottomMm*Math.tan(tool.angleDeg*Math.PI/360)) :
+          tool.kind==='ball' ? (section.bottomMm>=tool.diameterMm/2 ? tool.diameterMm/2 : Math.sqrt(Math.max(0,tool.diameterMm*section.bottomMm-section.bottomMm**2))) : tool.diameterMm/2;
+        if((a[2]===b[2] || a[0]===b[0] && a[1]===b[1]) && section.diameterMm/2<=ownRadius) continue;
+        const sectionEnd = a[0]===b[0] && a[1]===b[1] ? [b[0]+0.0001,b[1]] : b;
+        const sweep=offsetPaths([[gridPoint({x:a[0],y:a[1]}),gridPoint({x:sectionEnd[0],y:sectionEnd[1]})]],Math.ceil(section.diameterMm/2*clipScale)+2,Clipper.EndType.etOpenRound);
         const parent=job.supportingPocketIds?.map(id=>jobs.get(id)).filter(Boolean) ?? [];
         const air=[...parent,job].flatMap(j=>cutSweep(j,plane,{strict:false,reserve:-2}));
         const stock=clipRegions(sweep,productRegion(doc),Clipper.ClipType.ctIntersection);
@@ -845,7 +872,7 @@ function toolSummary(tool, version) {
   }
   if (isFormTool(tool)) {
     if (kind === 'bowl') summary.cornerRadiusMm = tool.cornerRadiusMm;
-    else Object.assign(summary, { radiusMm: tool.radiusMm, datum: tool.datum });
+    else Object.assign(summary, { radiusMm: tool.radiusMm, datum: tool.datum, zFrame: 'tip' });
   }
   return summary;
 }
@@ -938,7 +965,6 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
     }
     layerConflicts(doc, result);
-    if (profile && doc.layers.some(l=>l.operation==='edge-roundover')) result.checks.push(...checkClearanceWebs(doc,profile));
     if (profile && doc.layers.length>1 && !(profile.minWebMm>0) && !result.checks.some(c=>c.code==='clearance-policy-missing')) report(result,'clearance-policy-missing','Multiple removal layers require the maker minWebMm');
     if (doc.holding) {
       const fixture = profile?.fixtures?.find(f => f.id === doc.holding.fixtureRequirement && f.verified);
@@ -1038,7 +1064,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           if (!tool.id || /[\\/\r\n\0]/.test(tool.id) || tools.filter(t => t.id === tool.id).length !== 1) throw Object.assign(new Error('Invalid roundover tool ID'), { code: 'field-invalid' });
           const roundover = planRoundover({ layer, tool, recipe, blank: doc.blank, toleranceMm: doc.geometryToleranceMm,
             ...(doc.holding?.mode === 'channel-skin' ? { channelDepthMm: channelDepth(doc) } : {}) });
-          jobs.set(layer.id, { layer, tool, recipe, depth: tool.radiusMm + tool.datum.tipBelowDatumMm, roundover });
+          jobs.set(layer.id, { layer, tool, recipe, depth: round4(tool.radiusMm + tool.datum.tipBelowDatumMm), roundover });
         } catch (error) { report(result, generationErrorCode(error), error.message, layer.id); }
         continue;
       }
@@ -1059,6 +1085,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       if (bowl) {
         try {
           if (requestedDepth > tool.usableReachMm) throw Object.assign(new Error('Requested bowl depth exceeds usable reach'), { code: 'tool-reach-insufficient' });
+          if (Number((depth + (doc.limits?.minFloorMm ?? 3)).toPrecision(15)) > doc.blank.thicknessMm) {
+            throw Object.assign(new Error('Written bowl depth leaves less than the minimum stock floor'), { code: 'depth-beyond-stock' });
+          }
           const plan = planBowl({ layer: { ...layer, depthMm: depth }, tool, recipe, toleranceMm: doc.geometryToleranceMm });
           Object.assign(result.layers.find(l => l.id === layer.id), { flatFloor: plan.flatFloor });
           jobs.set(layer.id, { layer, tool, depth, recipe, bowl: plan });
