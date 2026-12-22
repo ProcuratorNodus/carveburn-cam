@@ -116,3 +116,59 @@ test('a pocket declared just below the effective minimum refuses', async t => {
 test('V cap below maker minimum refuses despite a broad floor', async t => {
   refuses((await run(t,d => {Object.assign(d.layers[0],{geometry:[box(6)],depthLimitMm:0.7,floorTool:{kind:'flat',diameterMm:1}});})).result,'fill-depth-insufficient');
 });
+
+function cappedFloor(start, minimum, cap = minimum, sweep = false) {
+  return (d, p, tools) => {
+    // The sweep needs one broad recess, independent of pass count.
+    if (sweep) tools.forEach(tool => {
+      tool.materials.maple.stepdownMm = 10;
+      tool.diameterMm = 3;
+    });
+    if (sweep) tools.push({ ...structuredClone(tools.find(tool => tool.kind === 'flat')),
+      id: 'ava-support-flat', diameterMm: 8 });
+    p.fillPolicy.epoxyMinDepthMm = minimum;
+    d.fills[0].minCarveDepthMm = minimum;
+    Object.assign(d.layers[0], { geometry: [{ closed: true, points: [[-3,-3],[3,-3],[3,3],[-3,3]] }], depthLimitMm: cap,
+      floorTool: { kind: 'flat', diameterMm: sweep ? 3 : 1 } });
+    if (start > 0) {
+      Object.assign(d.layers[0], { startDepthMm: start, floorLayerId: 'floor' });
+      d.layers.unshift({ id: 'floor', operation: 'pocket', tool: { kind: 'flat', diameterMm: sweep ? 8 : 1 },
+        depthMm: start, geometry: [{ closed: true, points: sweep
+          ? [[-7,-7],[7,-7],[7,7],[-7,7]]
+          : [[-10,-10],[10,-10],[10,10],[-10,10]] }] });
+    }
+  };
+}
+test('review R-01: floor at 2.1 with cap 0.8 publishes at written Z-2.9000', async t => {
+  const { result, programs } = await run(t, cappedFloor(2.1, 0.8));
+  passes(result);
+  assert.ok(programs.some(p => p.includes('Z-2.9000')));
+});
+test('review R-01 partner: floor at 2.1 with cap 0.7999 refuses', async t => {
+  refuses((await run(t, cappedFloor(2.1, 0.8, 0.7999))).result, 'fill-depth-insufficient');
+});
+test('one-decimal floor/minimum sweep distinguishes exact caps from one writer quantum short', async t => {
+  for (let tenth = 0; tenth <= 80; tenth++) for (const minimum of [0.3, 0.5, 0.8, 1.0]) {
+    for (const short of [false, true]) await t.test(`start ${tenth/10}, minimum ${minimum}, short ${short}`, async t => {
+      const { result } = await run(t, cappedFloor(tenth/10, minimum, minimum - (short ? 0.0001 : 0), true));
+      if (short) refuses(result, 'fill-depth-insufficient'); else passes(result);
+    });
+  }
+});
+test('a minimum between writer grid planes requires the deeper plane', async t => {
+  refuses((await run(t, cappedFloor(2.1, 0.80001, 0.8))).result, 'fill-depth-insufficient');
+  passes((await run(t, cappedFloor(2.1, 0.80001, 0.8001))).result);
+});
+test('a shallow V ring cannot borrow its bold nested island depth', async t => {
+  for (const index of [0, 2]) {
+    const { result } = await run(t, d => {
+      d.layers[0].geometry = [
+        { closed: true, points: [[-5,-5],[5,-5],[5,5],[-5,5]] },
+        { closed: true, points: [[-4.7,-4.7],[-4.7,4.7],[4.7,4.7],[4.7,-4.7]] },
+        { closed: true, points: [[-2,-2],[2,-2],[2,2],[-2,2]] }
+      ];
+      d.fills[0].outerPathIndex = index;
+    });
+    if (index === 0) refuses(result, 'fill-depth-insufficient'); else passes(result);
+  }
+});

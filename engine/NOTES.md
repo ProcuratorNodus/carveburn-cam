@@ -1119,3 +1119,29 @@ sampled solid-removal oracle over final NC preview coordinates, finite flutes,
 horizontal segments and vertical entries. It samples tool discs and heights,
 including both sides of flute ends; it is regression evidence rather than a
 continuous geometric proof. Existing analytic and floor-coverage tests remain.
+
+
+## CB-FILL1E-FF: fill depth on the written grid
+
+Fill eligibility measures at the next 0.0001 mm writer plane at or below
+start + effective minimum (depth increases downward). The ceiling allows
+the same 1e-9 mm floating-point slack as holding's emitted-depth check and
+is bounded by the starting floor. Thus 2.1 + 0.8 measures at written depth
+2.9000 rather than the float 2.9000000000000004; a cap one writer quantum
+short still refuses. Minima between writer planes require the deeper plane.
+No toolpaths or wire interfaces change.
+
+`fills.test.js` pins the review's 2.1/0.8 publication and 0.7999 refusal,
+sweeps all 81 one-decimal starts from 0 through 8 against minima 0.3, 0.5,
+0.8 and 1.0 with exact/one-quantum-short caps, and checks a fractional-grid
+minimum. The sweep uses synthetic 3 mm label tools and 8 mm one-pass supporting floors;
+the separate review regression retains the 1 mm flat and 12.7 mm V tools.
+The shallow 0.3 mm V ring and bold nested island have opposite verdicts;
+removing hole exclusion makes that regression fail. The existing pocket
+hole/island publication control remains.
+
+The two shared `format-v02.test.js` refusal fixtures now have matching
+synthetic holding records and the review probe's installed tools/workspace.
+They must reach their manifest `engineRefusal` (fill-depth-insufficient or
+edge-inaccessible), reject holding-unverified as a substitute, and still
+publish no programs or toolpaths. Existing expectations only get stricter.
