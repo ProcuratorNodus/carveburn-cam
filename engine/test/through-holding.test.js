@@ -46,7 +46,9 @@ test('0.2 coaster outline with tabs publishes and records held area', async t =>
   assert.deepEqual(JSON.parse(fs.readFileSync(dir + '/result.json')).freedRegions, result.freedRegions);
 });
 test('0.2 bare outline refuses part-unretained even if profile has an undeclared fixture', async t => {
-  refused(await run(t, coaster(false)), 'part-unretained', 'outline');
+  const output = await run(t, coaster(false));
+  refused(output, 'part-unretained', 'outline');
+  assert.ok(output.result.checks.some(c => c.code === 'holding-required'));
 });
 test('0.2 verified declared retaining fixture publishes an outline without tabs', async t => {
   const { result, dir } = await run(t, fixture(coaster(false)));

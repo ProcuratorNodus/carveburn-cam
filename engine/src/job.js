@@ -1528,6 +1528,12 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   // Keep all ordinary diagnostics, including generated-program checks, before
   // refusing publication. Programs are held in memory until publish sees ok.
   for (const id of flatStartRefusals) report(result, 'floor-reference-invalid', 'Declared V start is below the emitted flat-pocket floor; use its writer-grid datum', id);
+  // Keep the legacy missing-holding diagnostic on refused bare releases,
+  // alongside the precise region or tool error. Do not reject a retained
+  // region merely because one of its boundary profiles has no tabs itself.
+  if (doc?.version === '0.2' && !doc.holding && hasErrors(result) &&
+      doc.layers.some(l => l.operation === 'profile' && l.through && !l.tabs))
+    report(result,'holding-required','Holding is required for unretained through work');
   if (fixtureUnverified) report(result,'holding-unverified','Declared fixture must have a verified profile record with retainsAfterRelease');
   if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');
   result.ok = !hasErrors(result);

@@ -37,3 +37,4 @@ for this measurement), and `heldBy` (`{ mode: "tabs", layerIds }`,
 `{ mode: "fixture", fixtureRecordId }`, or `null` on refusal). Through cuts
 run after operations inside their contours, including nested through cuts;
 conflicting prerequisites refuse `sequence-invalid`. Design 0.1 is unchanged.
+Bare through-work refusals also retain the legacy `holding-required` diagnostic.
