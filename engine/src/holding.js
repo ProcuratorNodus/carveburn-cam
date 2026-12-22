@@ -144,9 +144,16 @@ function releaseDependencies(layers) {
         // each other; keep their stable order and prove every resulting cell
         // against all emitted cuts, rather than inventing a dependency cycle.
         if (inside && other.through) {
-          const outside = new Clipper.PolyTree();
-          c.Execute(Clipper.ClipType.ctDifference, outside, Clipper.PolyFillType.pftNonZero, Clipper.PolyFillType.pftNonZero);
-          inside = Clipper.Clipper.OpenPathsFromPolyTree(outside).length === 0;
+          // Containment is per contour: one layer can cut counters in several
+          // separate products, and must precede each enclosing release.
+          inside = paths.some(path => {
+            const local = new Clipper.Clipper(), hit = new Clipper.PolyTree(), outside = new Clipper.PolyTree();
+            local.AddPath(path,Clipper.PolyType.ptSubject,false);
+            local.AddPaths(interiors,Clipper.PolyType.ptClip,true);
+            local.Execute(Clipper.ClipType.ctIntersection,hit,Clipper.PolyFillType.pftNonZero,Clipper.PolyFillType.pftNonZero);
+            local.Execute(Clipper.ClipType.ctDifference,outside,Clipper.PolyFillType.pftNonZero,Clipper.PolyFillType.pftNonZero);
+            return Clipper.Clipper.OpenPathsFromPolyTree(hit).length > 0 && Clipper.Clipper.OpenPathsFromPolyTree(outside).length === 0;
+          });
         }
         // A clearing operation can surround the released region without any
         // of its boundary segments lying inside it.

@@ -176,3 +176,15 @@ test('fixture holding fields are strict and remain unavailable to design 0.1', (
   const doc = fixture(coaster(false)); doc.version = '0.1';
   assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'field-invalid'));
 });
+test('one counter layer inside two separate outlines precedes both releases', () => {
+  const shift = (path,x) => ({...path,points:path.points.map(([px,py]) => [+(px+x).toFixed(4),py])});
+  const left = cut('left',20), right = cut('right',20), counters = cut('counters',8,'inside');
+  left.geometry = [shift(left.geometry[0],-25)];
+  right.geometry = [shift(right.geometry[0],25)];
+  counters.geometry = [shift(counters.geometry[0],-25),shift(counters.geometry[0],25)];
+  const plan = [left,right,counters].map(l => ({...l,toolId:l.id}));
+  assert.deepEqual(schedule(plan,'0.2').flatMap(f => f.layerIds),['counters','left','right']);
+  const doc = fixture(coaster(false)); doc.layers = [left,right,counters];
+  counters.after = ['left'];
+  assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'sequence-invalid'));
+});
