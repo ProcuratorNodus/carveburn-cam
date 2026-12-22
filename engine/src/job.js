@@ -19,6 +19,15 @@ const { channelDepth, planChannel, planRelease, holdingBody, checkHolding } = re
 const { vCarveJob, floorCorners, linkFloorRows } = require('./vcarve');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
+// Canonical execution bytes: recursive key order, compact JSON, no numeric
+// rounding or trailing newline. Hash and publication use this same string.
+function executionJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(executionJson).join(',') + ']';
+  if (value !== null && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + executionJson(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
 // Written Z has 4 decimals, so the checker's bound must use the same value.
 const round4 = value => Math.round(value * 1e4) / 1e4;
 const stageNames = ['clear', 'carve', 'blind', 'channel', 'edge', 'release'];
@@ -68,6 +77,7 @@ function refuseDestination(result) {
   report(result, 'destination-exists', 'The job directory already exists');
   result.ok = false;
   delete result.holding;
+  delete result.inputs.executionSha256;
   result.files = [];
   result.toolpaths = [];
   result.estimateMin = 0;
@@ -75,7 +85,7 @@ function refuseDestination(result) {
   return result;
 }
 
-function publish(outDir, destination, result, programs) {
+function publish(outDir, destination, result, programs, executionBytes) {
   if (exists(destination)) return refuseDestination(result);
   fs.mkdirSync(outDir, { recursive: true });
   const temp = fs.mkdtempSync(join(outDir, '.cb-job-'));
@@ -83,6 +93,7 @@ function publish(outDir, destination, result, programs) {
     if (result.ok) {
       for (const { name, text } of programs) fs.writeFileSync(join(temp, name), text);
       fs.writeFileSync(join(temp, 'preview.svg'), preview(result.toolpaths));
+      if (executionBytes !== undefined) fs.writeFileSync(join(temp, 'execution.json'), executionBytes);
     }
     fs.writeFileSync(join(temp, 'result.json'), JSON.stringify(result, null, 2) + '\n');
     if (exists(destination)) return refuseDestination(result);
@@ -933,6 +944,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     return refuseDestination(result);
   }
   if (doc) result.layers = doc.layers.map(({ id }) => ({ id, uses: [] }));
+  const execution = {};
   if (doc?.version === '0.2') {
     for (const layer of doc.layers) if (['bowl-pocket', 'edge-roundover', 'perimeter-channel'].includes(layer.operation)) {
       let admitted;
@@ -973,7 +985,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         report(result, 'holding-unverified', 'Channel fixture requires a maker minSkinMm and retention after release');
       } else if (doc.holding.mode === 'channel-skin' && doc.holding.skinMm < fixture.minSkinMm) {
         report(result, 'holding-region-removed', 'Skin is below the verified fixture minimum');
-      } else result.holding = { mode: doc.holding.mode, fixtureRecordId: fixture.id, verified: true };
+      } else {
+        result.holding = { mode: doc.holding.mode, fixtureRecordId: fixture.id, verified: true };
+        execution.fixture = fixture;
+      }
     }
     if (profile && !profile.fillPolicy && doc.fills?.some(f => f.kind !== 'none')) {
       report(result, 'fill-policy-missing', 'Epoxy and paint fills require the maker fillPolicy');
@@ -1367,8 +1382,17 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   // refusing publication. Programs are held in memory until publish sees ok.
   if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');
   result.ok = !hasErrors(result);
+  let executionBytes;
   if (result.ok) {
     result.estimateMin = result.files.reduce((sum, file) => sum + file.estimateMin, 0);
+    if (doc.version === '0.2') {
+      if (doc.fills?.some(fill => fill.kind !== 'none')) execution.fillPolicy = profile.fillPolicy;
+      if (doc.layers.length > 1) execution.minWebMm = Math.max(doc.limits?.minWebMm ?? 3, profile.minWebMm);
+      if (Object.keys(execution).length) {
+        executionBytes = executionJson(execution);
+        result.inputs.executionSha256 = sha256(executionBytes);
+      }
+    }
   } else {
     delete result.holding;
     result.files = [];
@@ -1377,7 +1401,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   }
   // Without a usable UUID there is no job directory to name. The caller
   // still receives the refusal and exact input digests.
-  return destination ? publish(outDir, destination, result, programs) : result;
+  return destination ? publish(outDir, destination, result, programs, executionBytes) : result;
 }
 
 module.exports = { runDesign };

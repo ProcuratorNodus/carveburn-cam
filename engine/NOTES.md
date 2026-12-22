@@ -2,6 +2,35 @@
 
 The engine is based on OpenBuilds CAM and licensed under AGPL-3.0.
 
+## CB-EXECSHA-E — stored execution record
+
+Pending the driver's verification.
+
+TRACED `engine/src/job.js`, `runDesign` and `publish`: successful 0.2 jobs
+publish `execution.json` beside their programs when holding, a non-`none`
+fill, or multiple removal layers require execution data. The record contains
+only the resolved `fixture` record, the complete `fillPolicy` when a fill
+uses it, and `minWebMm` for multiple layers. The latter is the effective
+maximum of the document minimum (default 3 mm) and the maker minimum.
+Unused fixture records and unrelated profile fields are excluded. A single
+layer without holding or actual fills, and legacy 0.1 jobs, retain no
+execution file or digest. Explicit `none` and finish metadata do not add one.
+
+TRACED `engine/src/job.js`, `executionJson`: the file is compact UTF-8 JSON
+with recursively sorted object keys and no trailing newline. Numbers use
+JSON numeric serialization without toolpath/writer rounding. The lowercase
+`inputs.executionSha256` hashes these exact file bytes. The original three
+input hashes still cover the exact input bytes. Publication remains atomic;
+refused jobs retain only `result.json`, without an execution digest.
+
+TRACED `engine/test/execution.test.js`: channel, fill, multi-layer and
+single-layer controls cover presence and absence; written-file rehashing,
+literal canonical bytes, reordered profile keys, changed execution values,
+unused profile data, default/document/maker web minima and diagnostics-only
+refusals cover the record. Frozen base program digests cover all five
+channel-skin stages; existing CLI goldens continue to cover 0.1 programs.
+Program generation is unchanged by this addition.
+
 ## CB-ENG07-FF — swept webs and writer grid
 
 TRACED `engine/src/job.js:451`: web admission uses emitted cutting sweeps for
@@ -976,8 +1005,9 @@ the named verified record, its maker skin minimum and affirmative retention
 of the product after release; missing capabilities refuse `holding-unverified`.
 The declared skin must be below stock thickness and at least that minimum
 (`holding-region-removed`). Fixture and policy records stay in the exact
-profile snapshot covered by `inputs.profileSha256`; no separate execution
-input is introduced. All checked-in values and tooling are synthetic Ava data.
+profile snapshot covered by `inputs.profileSha256`; CB-EXECSHA-E above adds
+the separately hashed execution snapshot required by result readers.
+All checked-in values and tooling are synthetic Ava data.
 
 TRACED `src/profile.js:73`: the existing fixture record contract has no
 registered support/remaining-stock polygons or extruded keep-out volumes.
