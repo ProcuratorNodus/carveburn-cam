@@ -248,14 +248,120 @@ function clearSegments(lines, outlines, tan, tip) {
   });
 }
 
+// Winding number of a point against closed rings (outers positive, holes negative).
+function windingNumber(rings, x, y) {
+  let w = 0;
+  for (const pts of rings) for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+    const side = (bx - ax) * (y - ay) - (x - ax) * (by - ay);
+    if (ay <= y) { if (by > y && side > 0) w++; } else if (by <= y && side < 0) w--;
+  }
+  return w;
+}
+
+function ringDistance(rings, x, y) {
+  let d = Infinity;
+  for (const pts of rings) for (let i = 0; i < pts.length; i++) {
+    d = Math.min(d, edgeDistance({ x, y }, pts[i], pts[(i + 1) % pts.length]));
+  }
+  return d;
+}
+
+// The bundle's exterior Voronoi edges between nearly parallel sites end at a
+// vertex thousands of millimetres away. The bundle keeps an edge when its
+// straight chord crosses filled area, so such an edge is emitted whole: far
+// points, with depths beyond the span limit (which lifts the span above the
+// stock top). A genuine medial point is inside the glyph and its cone radius
+// equals its clearance. Drop every segment with a point that is not finite,
+// above the stock, outside the glyph, or cutting deeper than its clearance by
+// more than OVER_DEPTH_MM. Runs keep the bundle's z=0 retract ends.
+const OUTSIDE_MM = 0.001, OVER_DEPTH_MM = 0.05;
+// 5400 mm * 390625 units stays below the bundle's signed 32-bit coordinate range.
+const WIDE_PASS_MM = 5400;
+function stripMedial(rings, lines, tan) {
+  const bad = p => {
+    if (![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0) return true;
+    const d = ringDistance(rings, p.x, p.y);
+    if (windingNumber(rings, p.x, p.y) === 0 && d > OUTSIDE_MM) return true;
+    return -p.z * tan > d + OVER_DEPTH_MM;
+  };
+  const result = [];
+  for (const line of lines) {
+    const flags = line.map(bad);
+    const segmentBad = i => flags[i - 1] || flags[i] || bad({
+      x: (line[i - 1].x + line[i].x) / 2, y: (line[i - 1].y + line[i].y) / 2,
+      z: (line[i - 1].z + line[i].z) / 2 });
+    if (!flags.some(Boolean) && line.every((_, i) => !i || !segmentBad(i))) { result.push(line); continue; }
+    let run = [];
+    const flush = () => {
+      if (run.length >= 2) {
+        if (run[0].z !== 0) run.unshift({ x: run[0].x, y: run[0].y, z: 0 });
+        if (run.at(-1).z !== 0) run.push({ x: run.at(-1).x, y: run.at(-1).y, z: 0 });
+        result.push(run);
+      }
+      run = [];
+    };
+    for (let i = 0; i < line.length; i++) {
+      if (i && segmentBad(i)) flush();
+      if (!flags[i]) run.push(line[i]);
+    }
+    flush();
+  }
+  return result;
+}
+
+// True when every sample of the original boundary lies within `gap` mm of a
+// medial cone footprint, so a repaired graph has not lost a stroke. Cone
+// radius at a medial point is -z*tan. The footprint distance along a segment
+// is convex, so ternary search finds its minimum.
+function medialCovers(rings, lines, tan, gap = 0.02) {
+  const segs = [];
+  for (const line of lines) for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i], r = Math.max(-a.z, -b.z, 0) * tan;
+    segs.push({ a, b, r, x0: Math.min(a.x, b.x) - r - gap, x1: Math.max(a.x, b.x) + r + gap,
+      y0: Math.min(a.y, b.y) - r - gap, y1: Math.max(a.y, b.y) + r + gap });
+  }
+  const covered = (x, y) => {
+    for (const s of segs) {
+      if (x < s.x0 || x > s.x1 || y < s.y0 || y > s.y1) continue;
+      const f = t => Math.hypot(s.a.x + (s.b.x - s.a.x) * t - x, s.a.y + (s.b.y - s.a.y) * t - y) +
+        (s.a.z + (s.b.z - s.a.z) * t) * tan;
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 40; k++) {
+        const l = (2 * lo + hi) / 3, r = (lo + 2 * hi) / 3;
+        if (f(l) < f(r)) hi = r; else lo = l;
+      }
+      if (Math.min(f(0), f(1), f((lo + hi) / 2)) < gap) return true;
+    }
+    return false;
+  };
+  for (const pts of rings) for (let i = 0; i < pts.length; i++) {
+    const u = pts[i], v = pts[(i + 1) % pts.length];
+    const n = Math.max(1, Math.ceil(Math.hypot(v[0] - u[0], v[1] - u[1]) / 0.1));
+    for (let k = 0; k < n; k++) {
+      if (!covered(u[0] + (v[0] - u[0]) * k / n, u[1] + (v[1] - u[1]) * k / n)) return false;
+    }
+  }
+  return true;
+}
+
 // Rounded, nearly coincident sites can destabilise the bundle's parabola
 // projection (reference vCarve.cpp:132-148). Retry only a failed component,
 // removing joins below two writer-grid units. Certify both region directions
 // so cleanup cannot silently erase a stroke or enlarge a counter.
 function componentVCarve(group, angleDeg, maxDepth) {
   const run = paths => bundledVCarve(paths.map(p => p.points), angleDeg, maxDepth);
+  // A medial point lies inside its glyph's bounding box and its cone radius
+  // cannot exceed half the box diagonal. Points beyond either are exterior
+  // edges (see stripMedial), even when a span lift left their Z at or below 0.
+  const box = group.flatMap(p => p.points).reduce((b, [x, y]) =>
+    [Math.min(b[0], x), Math.max(b[1], x), Math.min(b[2], y), Math.max(b[3], y)], [Infinity, -Infinity, Infinity, -Infinity]);
+  const reach = Math.hypot(box[1] - box[0], box[3] - box[2]) / 2 + 0.01;
+  const coneTan = Math.tan(angleDeg * Math.PI / 360);
   const invalid = paths => paths.some(line => line.some(p =>
-    ![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0));
+    ![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0 ||
+    p.x < box[0] - 0.01 || p.x > box[1] + 0.01 || p.y < box[2] - 0.01 || p.y > box[3] + 0.01 ||
+    -p.z * coneTan > reach));
   let raw = run(group);
   if (!invalid(raw)) return raw;
   const original = toGrid(group);
@@ -266,6 +372,15 @@ function componentVCarve(group, angleDeg, maxDepth) {
       !difference(original, offset(cleaned, 0.0002)).length &&
       !difference(cleaned, offset(original, 0.0002)).length) {
     raw = run(fromGrid(cleaned));
+  }
+  // Still invalid: the bundle emitted far exterior edges (see stripMedial).
+  // Re-run with the deepest pass depth its integer coordinates allow, so no
+  // span is lifted, strip the edges that are not medial, and accept the rest
+  // only when the original boundary is still covered by cone footprints.
+  if (invalid(raw)) {
+    const rings = group.map(p => p.points), tan = coneTan;
+    const stripped = stripMedial(rings, bundledVCarve(rings, angleDeg, WIDE_PASS_MM), tan);
+    if (stripped.length && !invalid(stripped) && medialCovers(rings, stripped, tan)) return stripped;
   }
   // A physically impossible depth from finite XY is a bundle numerical
   // failure. Small positive/nonfinite corruption retains the strict decoder
@@ -462,4 +577,4 @@ function linkFloorRows(lines, flatPocket, spacing) {
   return result;
 }
 
-module.exports = { linkFloorRows, bundledVCarve, vCarveJob, verifyFloor, floorCorners };
+module.exports = { stripMedial, medialCovers, linkFloorRows, bundledVCarve, vCarveJob, verifyFloor, floorCorners };
