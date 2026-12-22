@@ -492,10 +492,10 @@ function checkClearanceWebs(doc, profile, jobs) {
   }
   return checks;
 }
-// Bowl depths round toward retained stock; ordinary pockets use the writer's
-// nearest grid value. Floor children share this exact datum.
+// Bowl depths round toward retained stock. Bowl children share this exact
+// emitted datum.
 function emittedFloorDepth(layer) {
-  return layer.operation === 'bowl-pocket' ? Math.floor(layer.depthMm * 1e4) / 1e4 : round4(layer.depthMm);
+  return Math.floor(layer.depthMm * 1e4) / 1e4;
 }
 function toolClearance(doc, jobs, result) {
   for(const job of jobs.values()) {
@@ -963,10 +963,11 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         try {
           const supportingPocketIds = startPocket(doc, layer);
           if (layer.startDepthMm > 0 && (tool.tipDiameterMm ?? 0) !== 0) throw Object.assign(new Error('Floor V-carve requires an actual zero tip'), { code: 'operation-not-supported' });
-          // Resolve the same physical floor as the parent, independently of
-          // document order. Exact declared-depth equality is checked above.
+          // Resolve the emitted bowl floor independently of document order.
+          // Flat-pocket children retain their existing declared-start rounding;
+          // exact declared-depth equality is checked above.
           const parentFloor = doc.layers.find(p => p.id === layer.floorLayerId);
-          const startDepth = parentFloor ? emittedFloorDepth(parentFloor) : 0;
+          const startDepth = parentFloor?.operation === 'bowl-pocket' ? emittedFloorDepth(parentFloor) : Math.ceil((layer.startDepthMm ?? 0) * 1e4) / 1e4;
           const material = tool.materials[doc.blank.material];
           const recipe = { ...material, stepdownMm: Math.floor(material.stepdownMm * 1e4 + 1e-7) / 1e4 };
           const floorTool = layer.floorTool ? matchTool(layer.floorTool, tools, doc.blank.material) : undefined;

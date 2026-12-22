@@ -995,8 +995,9 @@ profile changes; both one-sided flute-end limits are retained. Within each
 interval the deepest active flute supplies the widest concave radius, so the
 maximum required inset occurs at an endpoint.
 
-Floor children resolve their datum with the same depth rounding as their
+Bowl floor children resolve their datum with the same depth rounding as their
 parent, including flat floor clearing, installed envelope and fill checks.
+Flat-pocket parents retain their existing declared-start rounding contract.
 Exact declared parent/child depth equality remains required. Contact at stock
 top is included. Non-cutting sections reserve one writer Z quantum (0.0001 mm),
 and the emitted below-floor footprint is bounded against the label with that
