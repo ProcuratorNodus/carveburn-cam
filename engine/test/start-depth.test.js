@@ -109,12 +109,11 @@ test('start-depth matching requires exact equality', async t => {
   const { result } = await run(t, d => { d.layers[0].depthMm = 6.02; });
   refused(result, 'floor-reference-invalid');
 });
-test('non-grid start depths never round a written V point above the requested start', async t => {
-  const { result, dir } = await run(t, d => { d.layers[0].depthMm = d.layers[1].startDepthMm = 6.00001; });
-  assert.equal(result.ok, true, JSON.stringify(result.checks));
-  const text = fs.readFileSync(path.join(dir, '2-v-60.nc'), 'utf8');
-  const zs = [...text.matchAll(/^G1[^;\n]*Z(-?[\d.]+)/gm)].map(m => Number(m[1]));
-  assert.ok(zs.length && zs.every(z => z <= -6.00001));
+test('non-grid flat start rounded above the declared surface refuses', async t => {
+  const { result } = await run(t, d => { d.layers[0].depthMm = d.layers[1].startDepthMm = 6.00001; });
+  refused(result, 'floor-reference-invalid');
+  assert.deepEqual(result.files, []);
+  assert.deepEqual(result.toolpaths, []);
 });
 test('floor tool reach includes start depth', async t => {
   const { result } = await run(t, (d, tools) => {

@@ -503,33 +503,70 @@ function checkClearanceWebs(doc, profile, jobs) {
       -Math.ceil(doc.geometryToleranceMm*clipScale),Clipper.EndType.etClosedPolygon).length;
     const inside = (x,y) => x.length && !clipRegions(x,y,Clipper.ClipType.ctDifference).length;
     const depthOf = list => Math.max(...list.map(job=>job.depth));
+    // A transverse intersection of emitted centre segments below the band's
+    // bottom proves connection throughout the band, even when a pointed
+    // groove's horizontal bottom section has zero area. Require substantive
+    // overlap of the full swept sections as well; merely touching corners
+    // and near-parallel strips do not earn this certificate.
+    const crossing = (hi, ar, br) => {
+      const segments = list => list.flatMap(job => (job.cuts ?? []).flatMap(([a,b]) => {
+        if (Math.max(-a[2],-b[2]) < hi) return [];
+        const mix = (a,b,t) => a.map((v,k)=>v+(b[k]-v)*t);
+        if (-a[2] < hi) a=mix(a,b,(-hi-a[2])/(b[2]-a[2]));
+        if (-b[2] < hi) b=mix(b,a,(-hi-b[2])/(a[2]-b[2]));
+        return [[a,b]];
+      }));
+      if (!substantive(ar,br)) return false;
+      for (const [p,q] of segments(aj)) for (const [r,s] of segments(bj)) {
+        const ux=q[0]-p[0], uy=q[1]-p[1], vx=s[0]-r[0], vy=s[1]-r[1];
+        const det=ux*vy-uy*vx;
+        if (Math.abs(det)<1e-12) continue;
+        const dx=r[0]-p[0],dy=r[1]-p[1];
+        const t=(dx*vy-dy*vx)/det, u=(dx*uy-dy*ux)/det;
+        const margin=doc.geometryToleranceMm;
+        if (Math.min(t,1-t)*Math.hypot(ux,uy)<=margin ||
+            Math.min(u,1-u)*Math.hypot(vx,vy)<=margin) continue;
+        const point=gridPoint({x:p[0]+t*ux,y:p[1]+t*uy});
+        const containsPoint = region => {
+          const hits=region.map(poly=>({hit:Clipper.Clipper.PointInPolygon(point,poly),sign:Math.sign(Clipper.Clipper.Area(poly))}));
+          return !hits.some(p=>p.hit===-1) && hits.reduce((w,p)=>w+(p.hit===1?p.sign:0),0)>0;
+        };
+        if (containsPoint(ar) && containsPoint(br)) return true;
+      }
+      return false;
+    };
     // These cutting sections grow monotonically with height above the tip.
     // Deeper inner sweeps bound overlap throughout a band; shallower outer
     // sweeps bound separation. Containment uses opposite bounds, so a narrow
     // removal wholly in another cannot create a fictitious zero-width web.
-    const band = (lo,hi) => {
-      const al=sweep(aj,lo), bl=sweep(bj,lo);
+    const band = (lo,hi,ac,bc) => {
+      const local = (list,depth,component,inner=false) => clipRegions(sweep(list,depth,inner),component,Clipper.ClipType.ctIntersection);
+      const al=local(aj,lo,ac), bl=local(bj,lo,bc);
       const shared=clipRegions(al,bl,Clipper.ClipType.ctIntersection);
       const gap=shared.length ? 0 : boundaryGap(al,bl);
       if(gap+0.001>=minimum) return;
-      const ah=sweep(aj,hi,true), bh=sweep(bj,hi,true);
-      if(substantive(ah,bh) || inside(al,bh) || inside(bl,ah)) return;
+      const ah=local(aj,hi,ac,true), bh=local(bj,hi,bc,true);
+      if(substantive(ah,bh) || inside(al,bh) || inside(bl,ah) || crossing(hi,al,bl)) return;
       if(!shared.length || hi-lo<=0.0001) {
         add('edge-web-too-thin',`Layers ${a.id} and ${b.id}: measured web ${gap.toFixed(4)} mm at depth ${lo.toFixed(4)} mm; minimum ${minimum} mm`,a.id);
         return;
       }
       const mid=(lo+hi)/2;
       const count=checks.length;
-      band(lo,mid);
-      if(checks.length===count) band(mid,hi);
+      band(lo,mid,ac,bc);
+      if(checks.length===count) band(mid,hi,ac,bc);
     };
     if(Math.min(depthOf(aj),depthOf(bj)) <= Math.max(a.startDepthMm ?? 0,b.startDepthMm ?? 0)) continue;
-    band(Math.max(a.startDepthMm ?? 0,b.startDepthMm ?? 0),Math.min(depthOf(aj),depthOf(bj)));
+    // Pair disconnected removals independently, retaining each outer's holes.
+    const components = region => region.filter(p=>Clipper.Clipper.Area(p)>0).map(p=>[p,
+      ...region.filter(h=>Clipper.Clipper.Area(h)<0 && Clipper.Clipper.PointInPolygon(h[0],p)!==0)]);
+    for (const ac of components(ra)) for (const bc of components(rb))
+      band(Math.max(a.startDepthMm ?? 0,b.startDepthMm ?? 0),Math.min(depthOf(aj),depthOf(bj)),ac,bc);
 
   }
   return checks;
 }
-// Bowl children share the nearest writer-grid datum, without binary floor bias.
+// Pocket children share the nearest writer-grid datum, without binary floor bias.
 function emittedFloorDepth(layer) {
   return round4(layer.depthMm);
 }
@@ -541,8 +578,8 @@ function toolClearance(doc, jobs, result) {
     const {tool,layer}=job, id=job.parentId ?? layer.id;
     const reach=tool.kind==='v' ? Math.min(tool.cutLengthMm,(tool.diameterMm-(tool.tipDiameterMm ?? 0))/(2*Math.tan(tool.angleDeg*Math.PI/360))) : tool.cutLengthMm;
     const datumOffset=tool.kind==='roundover' ? tool.datum.tipBelowDatumMm : 0;
-    if(job.depth-(job.startDepth ?? 0)-datumOffset > reach+0.0001) report(result,'tool-reach-insufficient',`Tool ${tool.id} depth ${job.depth} mm exceeds cutting reach ${reach} mm`,id);
-    if(tool.usableReachMm !== undefined && job.depth > tool.usableReachMm) report(result,'tool-reach-insufficient',`Tool ${tool.id} exceeds installed usable reach`,id);
+    if(round4(job.depth-(job.startDepth ?? 0)) > round4(reach+datumOffset)) report(result,'tool-reach-insufficient',`Tool ${tool.id} depth ${job.depth} mm exceeds cutting reach ${reach} mm`,id);
+    if(tool.usableReachMm !== undefined && round4(job.depth) > round4(tool.usableReachMm)) report(result,'tool-reach-insufficient',`Tool ${tool.id} exceeds installed usable reach`,id);
     if(job.depth <= tool.cutLengthMm+datumOffset && !tool.envelope) continue;
     const e=tool.envelope;
     const valid=s=>s && Number.isFinite(s.diameterMm) && s.diameterMm>0 && Number.isFinite(s.bottomMm) && s.bottomMm>=0 && Number.isFinite(s.topMm) && s.topMm>s.bottomMm;
@@ -995,6 +1032,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     }
   }
   const programs = [];
+  const flatStartRefusals = [];
   if (!hasErrors(result)) {
     const rapidSpeed = profile.post.rapidSpeed ?? 1000; // parity writer default
     if (!Number.isFinite(rapidSpeed) || rapidSpeed <= 0) report(result, 'field-invalid', 'post.rapidSpeed must be positive');
@@ -1012,11 +1050,15 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         try {
           const supportingPocketIds = startPocket(doc, layer);
           if (layer.startDepthMm > 0 && (tool.tipDiameterMm ?? 0) !== 0) throw Object.assign(new Error('Floor V-carve requires an actual zero tip'), { code: 'operation-not-supported' });
-          // Resolve the emitted bowl floor independently of document order.
-          // Flat-pocket children retain their existing declared-start rounding;
+          // Resolve the emitted pocket floor independently of document order.
+          // All pocket children use the same nearest-quantum floor;
           // exact declared-depth equality is checked above.
           const parentFloor = doc.layers.find(p => p.id === layer.floorLayerId);
-          const startDepth = parentFloor?.operation === 'bowl-pocket' ? emittedFloorDepth(parentFloor) : Math.ceil((layer.startDepthMm ?? 0) * 1e4) / 1e4;
+          const startDepth = parentFloor ? emittedFloorDepth(parentFloor) : round4(layer.startDepthMm ?? 0);
+          // A flat-floor label may not start above its declared surface.
+          // Refuse a fractional declaration rounded shallower rather than
+          // inventing a deeper datum than the pocket actually emitted.
+          if (parentFloor?.operation === 'pocket' && startDepth + 1e-9 < layer.startDepthMm) flatStartRefusals.push(layer.id);
           const material = tool.materials[doc.blank.material];
           const recipe = { ...material, stepdownMm: Math.floor(material.stepdownMm * 1e4 + 1e-7) / 1e4 };
           const floorTool = layer.floorTool ? matchTool(layer.floorTool, tools, doc.blank.material) : undefined;
@@ -1380,6 +1422,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   }
   // Keep all ordinary diagnostics, including generated-program checks, before
   // refusing publication. Programs are held in memory until publish sees ok.
+  for (const id of flatStartRefusals) report(result, 'floor-reference-invalid', 'Declared V start is below the emitted flat-pocket floor; use its writer-grid datum', id);
   if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');
   result.ok = !hasErrors(result);
   let executionBytes;

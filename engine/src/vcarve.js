@@ -525,9 +525,13 @@ function vCarveJob(outlines, options) {
   if (repaired) {
     // Last-depth passes dominate earlier footprints. Match the writer XY
     // and already quantized Z; include floor contours and the actual tip.
-    const final = vPaths.slice(-cleared.length).map(line => line.map(p => ({
-      x:Number(p.x.toFixed(4)),y:Number(p.y.toFixed(4)),z:p.z-tipRaise
-    })));
+    const final = vPaths.slice(-cleared.length).flatMap(line => line.slice(1).flatMap((b,i) => {
+      const a=line[i];
+      // A Z0 traverse removes no stock, even with a flat tip. Endpoints on
+      // the surface bound the closure of an adjoining below-surface cut.
+      if (a.z >= 0 && b.z >= 0) return [];
+      return [[a,b].map(p=>({x:Number(p.x.toFixed(4)),y:Number(p.y.toFixed(4)),z:p.z-tipRaise}))];
+    }));
     let worst={gapMm:-Infinity}, covered=true;
     for(const group of groups) {
       const w={};

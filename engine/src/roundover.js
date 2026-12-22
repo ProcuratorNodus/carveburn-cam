@@ -56,7 +56,7 @@ function planRoundover({ layer, tool, recipe, toleranceMm, blank, channelDepthMm
   if (step <= 0) fail('tool-recipe-incomplete', 'Roundover stepdown is below output precision');
   if (Math.abs(R * 1e4 - Math.round(R * 1e4)) > 1e-7)
     fail('tool-geometry-incomplete', 'Roundover datum depth must be representable at four decimal places');
-  if (R + tool.datum.tipBelowDatumMm > Math.min(tool.usableReachMm, blank.thicknessMm)) fail('tool-reach-insufficient', 'Roundover tip exceeds usable stock or tool reach');
+  if (Math.round((R + tool.datum.tipBelowDatumMm) * 1e4) > Math.round(tool.usableReachMm * 1e4) || R + tool.datum.tipBelowDatumMm > blank.thicknessMm) fail('tool-reach-insufficient', 'Roundover tip exceeds usable stock or tool reach');
   if (channelDepthMm !== undefined && R + tool.datum.tipBelowDatumMm >= channelDepthMm)
     fail('holding-region-removed', 'Roundover physical tip must stay above the skin');
   if (recipe.finishAllowanceMm !== 0) fail('operation-not-supported', 'Roundover finish allowance is not implemented');
