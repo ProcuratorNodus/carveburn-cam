@@ -985,3 +985,30 @@ rounding and the complete unscaled section 10 tray exercise execution.
 The worked tray uses a larger synthetic test window and publishes five
 programs: bowls, labels, channel, roundover, release. Existing pre-cut and
 0.1 golden tests remain in the suite. No physical trial is asserted.
+
+## CB-BOWLV2-FF: emitted bowl cavity and a shared floor datum
+
+Floor clearance uses the final bowl's emitted pass levels and each pass's
+finite flute interval. Non-cutting shanks never count as removed material.
+The height proof partitions at pass starts, fillet ends, flute ends and child
+profile changes; both one-sided flute-end limits are retained. Within each
+interval the deepest active flute supplies the widest concave radius, so the
+maximum required inset occurs at an endpoint.
+
+Floor children resolve their datum with the same depth rounding as their
+parent, including flat floor clearing, installed envelope and fill checks.
+Exact declared parent/child depth equality remains required. Contact at stock
+top is included. Non-cutting sections reserve one writer Z quantum (0.0001 mm),
+and the emitted below-floor footprint is bounded against the label with that
+quantum's radial amplification. This conservatively refuses both 179.5 degree
+boundary controls: one quantum is about 0.0229 mm laterally, beyond their
+0.02 mm geometry tolerance. The fractional shank control also cannot certify
+separation by just one quantum.
+
+`bowl-emitted-floor.test.js` pins the three review refusals, grid controls,
+long-flute publication, curved-fillet contact and fractional flat/V datums.
+The shared label runner additionally checks publications using an independent
+sampled solid-removal oracle over final NC preview coordinates, finite flutes,
+horizontal segments and vertical entries. It samples tool discs and heights,
+including both sides of flute ends; it is regression evidence rather than a
+continuous geometric proof. Existing analytic and floor-coverage tests remain.

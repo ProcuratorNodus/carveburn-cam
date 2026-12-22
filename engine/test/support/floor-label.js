@@ -36,8 +36,14 @@ async function run(t, doc, tools = [h.bowlTool(), vTool()]) {
   profile.jig.originMm = [250, 250];
   profile.jig.xyWindowMm = { minX: -200, maxX: 200, minY: -200, maxY: 200 };
   for (const [name, value] of Object.entries({ design: doc, tools, profile })) fs.writeFileSync(path.join(root, name + '.json'), JSON.stringify(value));
-  return runDesign({ designPath: path.join(root, 'design.json'), toolsPath: path.join(root, 'tools.json'),
+  const result = await runDesign({ designPath: path.join(root, 'design.json'), toolsPath: path.join(root, 'tools.json'),
     profilePath: path.join(root, 'profile.json'), outDir: path.join(root, 'out') });
+  if (!result.ok) {
+    const dir = path.join(root, 'out', doc.id.slice(0, 8));
+    require('node:assert/strict').ok(!fs.existsSync(dir) || !fs.readdirSync(dir).some(name => name.endsWith('.nc')), 'refusal writes no NC');
+  }
+  require('./emitted-bowl-oracle').verifyEmittedBowl(result, doc, tools);
+  return result;
 }
 
 // Cone radius of a V at tool height u above its tip.
