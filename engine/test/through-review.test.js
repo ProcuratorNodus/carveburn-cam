@@ -126,6 +126,16 @@ test('designs without through cuts omit freedRegions',async t => {
     assert.equal(Object.hasOwn(o.result,'freedRegions'),false);
   }
 });
+test('legacy no-through refusal result is byte-identical including diagnostic order',async t => {
+  const {designFor} = require('./support/bowl-data');
+  const d = designFor(circle(10));
+  d.layers = [{id:'clear',operation:'pocket',depthMm:1,tool:{kind:'flat',diameterMm:6.35},geometry:[circle(10,96)]},
+    {id:'tiny',operation:'profile',side:'inside',depthMm:1,tool:{kind:'flat',diameterMm:6.35},geometry:[shift(circle(1,96),25)]}];
+  const profile = holdingProfile(); profile.post.startGcode += '\nG0 X1000 Z5';
+  const o = await runHolding(t,d,holdingTools(),profile); refuses(o,'feature-narrower-than-tool');
+  assert.equal(createHash('sha256').update(fs.readFileSync(path.join(o.dir,'result.json'))).digest('hex'),
+    channelResults.sha256['legacy-refusal-result.json']);
+});
 for (const small of [false,true]) test(`channel-skin result is byte-identical: ${small ? 'v02_channel_skin_small' : 'v02_channel_skin'}`,async t => {
   const d = holdingDesign();
   if (small) {

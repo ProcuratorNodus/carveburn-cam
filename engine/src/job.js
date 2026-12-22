@@ -1378,6 +1378,43 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
       const bodies = new Map(), generatedFiles = [];
       let topology;
+      const needsCellOrder = doc.version === '0.2' && throughLayers.length &&
+        (!doc.holding || doc.holding.mode === 'fixture');
+      const assembleFile = (file,writtenIds) => {
+        const parts = writtenIds.map(id => bodies.get(id));
+        const minZ = Math.min(0,...writtenIds.map(id => -jobs.get(id).depth));
+        if (profile.spindle.mode === 'program') {
+          let start = 'M3 S' + profile.spindle.rpm + '\n';
+          if (profile.spindle.spinUpSec !== undefined) start += 'G4 P' + profile.spindle.spinUpSec + '\n';
+          parts.unshift(start);
+          parts.push('M5\n');
+        }
+        const text = assembleProgram(parts, post, stamp ?? doc.createdAt);
+        const checked = checkProgram(text, profile, { minZ, ...(doc.version === '0.2' ? { tool: jobs.get(file.layerIds[0]).tool } : {}) });
+        if (!checked.ok) {
+          for (const message of checked.errors) report(result, message.includes('Cutting envelope') ? 'tool-envelope-collision' : 'program-unsafe', 'File ' + file.file + ': ' + message);
+          return;
+        }
+        const { moves, estimateMin } = parseFinal(text, rapidSpeed);
+        const fileNumber = result.files.length + 1;
+        const name = fileNumber + '-' + file.toolId + '.nc';
+        programs.push({ name, text });
+        const entry = { name, tool: toolSummary(jobs.get(file.layerIds[0]).tool, doc.version), estimateMin, sha256: sha256(text) };
+        if (doc.version === '0.2') {
+          // Stage and prerequisites from the same plan the schedule followed.
+          const byId = new Map(plan.map(l => [l.id, l]));
+          const needs = new Set(file.layerIds.flatMap(id => [...(byId.get(id).after ?? []), ...(byId.get(id).floorLayerId ? [byId.get(id).floorLayerId] : [])]));
+          entry.stage = stageNames[stageV02(byId.get(file.layerIds[0])) - 1];
+          entry.dependsOn = [...new Set(result.files.filter(f => fileLayers.get(f.name).some(id => needs.has(id))).map(f => f.name))];
+        }
+        fileLayers.set(name, [...writtenIds]);
+        result.files.push(entry);
+        result.toolpaths.push({ file: fileNumber, moves });
+        for (const id of writtenIds) {
+          const job = jobs.get(id);
+          result.layers.find(layer => layer.id === (job.parentId ?? id)).uses.push({ file: fileNumber, toolId: file.toolId, role: job.role ?? 'cut' });
+        }
+      };
       for (const file of scheduled) {
         const writtenIds = [];
         const firstCheck = result.checks.length;
@@ -1569,11 +1606,13 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           }
         }
         if (fileHasErrors() || !writtenIds.length) continue;
-        generatedFiles.push({...file,layerIds:writtenIds});
+        // Keep legacy generation/program diagnostics interleaved exactly as
+        // before. Only through work needs assembly deferred for cell ordering.
+        if (needsCellOrder) generatedFiles.push({...file,layerIds:writtenIds});
+        else assembleFile(file,writtenIds);
       }
       scheduled = generatedFiles;
-      if (!hasErrors(result) && doc.version === '0.2' && throughLayers.length &&
-          (!doc.holding || doc.holding.mode === 'fixture')) {
+      if (!hasErrors(result) && needsCellOrder) {
         try {
           topology = releaseCells(doc,jobs,cutSweep);
           const deps = cellDependencies(plan,topology,jobs,cutSweep);
@@ -1586,42 +1625,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
       // Generate each body once, then assemble in the order proved from the
       // actual compensated, emitted cells. No file is published before proof.
-      for (const file of scheduled) {
-        const writtenIds = file.layerIds;
-        const parts = writtenIds.map(id => bodies.get(id));
-        const minZ = Math.min(0,...writtenIds.map(id => -jobs.get(id).depth));
-        if (profile.spindle.mode === 'program') {
-          let start = 'M3 S' + profile.spindle.rpm + '\n';
-          if (profile.spindle.spinUpSec !== undefined) start += 'G4 P' + profile.spindle.spinUpSec + '\n';
-          parts.unshift(start);
-          parts.push('M5\n');
-        }
-        const text = assembleProgram(parts, post, stamp ?? doc.createdAt);
-        const checked = checkProgram(text, profile, { minZ, ...(doc.version === '0.2' ? { tool: jobs.get(file.layerIds[0]).tool } : {}) });
-        if (!checked.ok) {
-          for (const message of checked.errors) report(result, message.includes('Cutting envelope') ? 'tool-envelope-collision' : 'program-unsafe', 'File ' + file.file + ': ' + message);
-          continue;
-        }
-        const { moves, estimateMin } = parseFinal(text, rapidSpeed);
-        const fileNumber = result.files.length + 1;
-        const name = fileNumber + '-' + file.toolId + '.nc';
-        programs.push({ name, text });
-        const entry = { name, tool: toolSummary(jobs.get(file.layerIds[0]).tool, doc.version), estimateMin, sha256: sha256(text) };
-        if (doc.version === '0.2') {
-          // Stage and prerequisites from the same plan the schedule followed.
-          const byId = new Map(plan.map(l => [l.id, l]));
-          const needs = new Set(file.layerIds.flatMap(id => [...(byId.get(id).after ?? []), ...(byId.get(id).floorLayerId ? [byId.get(id).floorLayerId] : [])]));
-          entry.stage = stageNames[stageV02(byId.get(file.layerIds[0])) - 1];
-          entry.dependsOn = [...new Set(result.files.filter(f => fileLayers.get(f.name).some(id => needs.has(id))).map(f => f.name))];
-        }
-        fileLayers.set(name, [...writtenIds]);
-        result.files.push(entry);
-        result.toolpaths.push({ file: fileNumber, moves });
-        for (const id of writtenIds) {
-          const job = jobs.get(id);
-          result.layers.find(layer => layer.id === (job.parentId ?? id)).uses.push({ file: fileNumber, toolId: file.toolId, role: job.role ?? 'cut' });
-        }
-      }
+      for (const file of scheduled) assembleFile(file,file.layerIds);
       if (!hasErrors(result) && doc.version === '0.2') {
         try { checkHolding(doc, jobs, cutSweep); }
         catch (error) { report(result, generationErrorCode(error), error.message); }
