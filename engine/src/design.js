@@ -414,12 +414,18 @@ function checkV02(doc, report) {
   const edges = byOp('edge-roundover'), channels = byOp('perimeter-channel');
   const releases = doc.layers.filter(l => l.through);
   const h = doc.holding;
+  const legacyHolding = h && h.mode !== 'fixture';
   for (const layer of releases) {
-    if (layer.operation !== 'profile' || layer.side !== 'outside' || layer.tool.kind !== 'flat' ||
-        layer.geometry.length !== 1 || layer.tabs) report('operation-not-supported', 'Only one flat outside release is supported; inside through cuts, slugs and tabs need a later holding contract', layer.id);
+    if (legacyHolding ? layer.operation !== 'profile' || layer.side !== 'outside' || layer.tool.kind !== 'flat' ||
+        layer.geometry.length !== 1 || layer.tabs : layer.operation !== 'profile' ||
+        !['outside', 'inside'].includes(layer.side) || layer.tool.kind !== 'flat' || !layer.geometry.length)
+      report('operation-not-supported', legacyHolding ? 'Only one flat outside release is supported; inside through cuts, slugs and tabs need a later holding contract' :
+        'Through cuts require closed inside or outside flat profiles', layer.id);
   }
-  if (releases.length > 1) report('operation-not-supported', 'Multiple releases need a later holding contract');
-  if ((edges.length || channels.length || releases.length) && !h) report('holding-required', 'Holding is required for edge, channel or release work');
+  if (legacyHolding && releases.length > 1) report('operation-not-supported', 'Multiple releases need a later holding contract');
+  if ((edges.length || channels.length) && !h) report('holding-required', 'Holding is required for edge, channel or release work');
+  if (h?.mode === 'fixture' && (edges.length || channels.length)) report('operation-not-supported', 'Edge and channel work require precut-jig or channel-skin holding');
+  const releaseDeps = legacyHolding ? new Map() : require('./holding').releaseDependencies(doc.layers);
   const dependencies = new Map();
   for (const layer of doc.layers) {
     const fail = code => report(code, code + ': ' + layer.id, layer.id);
@@ -430,7 +436,7 @@ function checkV02(doc, report) {
       if (start > 0 && layer.operation !== 'v-carve' && layer.depthMm <= start) fail('floor-reference-invalid');
       if (start >= doc.blank.thicknessMm - (doc.limits?.minFloorMm ?? 3)) fail('depth-beyond-stock');
     }
-    const deps = [...(layer.after ?? []), ...(layer.floorLayerId ? [layer.floorLayerId] : [])];
+    const deps = [...(layer.after ?? []), ...(layer.floorLayerId ? [layer.floorLayerId] : []), ...(releaseDeps.get(layer.id) ?? [])];
     dependencies.set(layer.id, deps);
     if (new Set(layer.after).size !== (layer.after?.length ?? 0)) fail('sequence-invalid');
     for (const id of deps) {
@@ -463,6 +469,10 @@ function checkV02(doc, report) {
   }
   if (doc.finish) fields(doc.finish, 'finish', { id: versionedName }, {}, invalid);
   if (!h) return;
+  if (h.mode === 'fixture') {
+    fields(h, 'holding', { mode: oneOf('fixture'), fixtureId: nonempty }, {}, invalid);
+    return;
+  }
   const required = { mode: oneOf('precut-jig', 'channel-skin'), fixtureRequirement: nonempty };
   if (h.mode === 'channel-skin') Object.assign(required, { channelLayerId: nonempty, edgeLayerId: nonempty, releaseLayerId: nonempty, skinMm: positive });
   if (!fields(h, 'holding', required, h.mode === 'precut-jig' ? { edgeLayerId: nonempty } : {}, invalid)) return;
@@ -519,7 +529,7 @@ function readDesign(json) {
   if (checks.length) return { doc: null, checks };
   if (!allNumbersFinite(doc)) invalid('Every number in the document must be finite');
   if (doc.version === '0.2') {
-    if (object(doc.holding) && Object.hasOwn(doc.holding, 'mode') && !['precut-jig', 'channel-skin'].includes(doc.holding.mode)) report('operation-not-supported', 'Unsupported holding mode');
+    if (object(doc.holding) && Object.hasOwn(doc.holding, 'mode') && !['precut-jig', 'channel-skin', 'fixture'].includes(doc.holding.mode)) report('operation-not-supported', 'Unsupported holding mode');
     for (const l of Array.isArray(doc.layers) ? doc.layers : []) {
       const kind = l?.tool?.kind, op = l?.operation;
       if ((kind === 'bowl' && op !== 'bowl-pocket') || (kind === 'roundover' && op !== 'edge-roundover') ||

@@ -15,7 +15,7 @@ const { schedule, stageV02 } = require('./schedule');
 const { planBowl, bowlGroup } = require('./bowl');
 const { contactMargin, cutterRadiusAtU } = require('./floorClearance');
 const { planRoundover, roundoverGroup, roundoverBody } = require('./roundover');
-const { channelDepth, planChannel, planRelease, holdingBody, checkHolding } = require('./holding');
+const { channelDepth, planChannel, planRelease, holdingBody, checkHolding, releaseDependencies, freedRegions } = require('./holding');
 const { vCarveJob, floorCorners, linkFloorRows } = require('./vcarve');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -469,7 +469,12 @@ function boundaryGap(a, b) {
 }
 function productRegion(doc) {
   const edge = doc.layers.find(l => l.operation === 'edge-roundover');
-  const release = doc.layers.find(l => l.operation === 'profile' && l.through && l.side === 'outside');
+  const releases = doc.layers.filter(l => l.operation === 'profile' && l.through && l.side === 'outside');
+  const release = releases[0];
+  if (!edge && (releases.some(l => l.geometry.length > 1) || releases.length > 1)) {
+    const paths = releases.flatMap(l => regionGrid(l.geometry)).map(p => Clipper.Clipper.Area(p)<0 ? p.reverse() : p);
+    return clipRegions(paths,[],Clipper.ClipType.ctUnion);
+  }
   if (edge || release) return regionGrid((edge ?? release).geometry);
   const b=doc.blank;
   if (b.shape === 'outline') return regionGrid([b.outline]);
@@ -1012,7 +1017,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   // The 0.2 result shape carries the document's own production metadata.
   if (wireVersion === '0.2') result.production = { fills: structuredClone(doc?.fills ?? []), ...(doc?.finish ? { finish: structuredClone(doc.finish) } : {}) };
   const destination = destinationFor(outDir, result.documentId);
-  let profile, tools, unverified = false;
+  let profile, tools, unverified = false, retainingFixture, fixtureUnverified = false;
   try {
     // Read the state even when TODO markers prevent loading the machine limits.
     const snapshot = JSON.parse(profileBytes);
@@ -1064,7 +1069,15 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     }
     layerConflicts(doc, result);
     if (profile && doc.layers.length>1 && !(profile.minWebMm>0) && !result.checks.some(c=>c.code==='clearance-policy-missing')) report(result,'clearance-policy-missing','Multiple removal layers require the maker minWebMm');
-    if (doc.holding) {
+    if (doc.holding?.mode === 'fixture') {
+      const fixture = profile?.fixtures?.find(f => f.id === doc.holding.fixtureId && f.verified && f.retainsAfterRelease === true);
+      if (!fixture) fixtureUnverified = true;
+      else {
+        retainingFixture = fixture;
+        result.holding = { mode:'fixture',fixtureRecordId:fixture.id,verified:true };
+        execution.fixture = fixture;
+      }
+    } else if (doc.holding) {
       const fixture = profile?.fixtures?.find(f => f.id === doc.holding.fixtureRequirement && f.verified);
       if (!fixture) report(result, 'holding-unverified', 'Required fixture has no verified profile record');
       else if (doc.holding.mode === 'channel-skin' && (!fixture.minSkinMm || fixture.retainsAfterRelease !== true)) {
@@ -1074,6 +1087,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       } else {
         result.holding = { mode: doc.holding.mode, fixtureRecordId: fixture.id, verified: true };
         execution.fixture = fixture;
+        if (fixture.retainsAfterRelease === true) retainingFixture = fixture;
       }
     }
     if (profile && !profile.fillPolicy && doc.fills?.some(f => f.kind !== 'none')) {
@@ -1237,7 +1251,14 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           continue;
         }
       }
-      jobs.set(layer.id, { layer, tool, depth, recipe, ...floorStart });
+      let plannedLayer = layer;
+      if (doc.version === '0.2' && layer.operation === 'profile' && layer.through && layer.geometry.length > 1) {
+        // Within one release layer, cut every nested counter before the
+        // enclosing outline. Keep disjoint contours in the producer's order.
+        const depth = p => layer.geometry.filter(q => q !== p && contains(q.points,{x:p.points[0][0],y:p.points[0][1]})).length;
+        plannedLayer = { ...layer, geometry:[...layer.geometry].sort((a,b) => depth(b)-depth(a)) };
+      }
+      jobs.set(layer.id, { layer:plannedLayer, tool, depth, recipe, ...floorStart });
     }
     if (doc.version === '0.2') {
       for (const { tool, layer, parentId } of jobs.values()) {
@@ -1264,10 +1285,11 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             after: [...(parent.after ?? []), ...(floor ? [floor.layer.id] : [])],
             ...(parent.floorLayerId ? { floorLayerId: parent.floorLayerId } : {}) };
         });
+        const releaseDeps = doc.version === '0.2' ? releaseDependencies(plan) : new Map();
         if (doc.version === '0.2') for (const layer of plan) {
           // Stage order also belongs in the manifest, even when the producer
           // omitted every optional after. Internal floor jobs stay in carve.
-          layer.after = [...new Set([...layer.after, ...plan.filter(p => stageV02(p) < stageV02(layer)).map(p => p.id)])];
+          layer.after = [...new Set([...layer.after, ...plan.filter(p => stageV02(p) < stageV02(layer)).map(p => p.id), ...(releaseDeps.get(layer.id) ?? [])])];
         }
         scheduled = schedule(plan, doc.version);
       } catch (error) {
@@ -1338,6 +1360,20 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
                 request.userData.inflated = require('./pocket').collapsedPocket(paths,
                   tool.diameterMm / 2, recipe.stepover, relativeDepth, recipe.stepdownMm, legacy.THREE);
                 output = request;
+              }
+            }
+            let profileTabsProved;
+            if (doc.version === '0.2' && layer.operation === 'profile' && layer.through && layer.tabs) {
+              // The worker measures raised travel, while the contract asks
+              // for surviving bridge width. Curvature can shorten that bridge.
+              // Widen only the raised interval, with a bounded re-plan, and
+              // keep the existing physical-width proof as the acceptance gate.
+              for (let attempt=0; attempt<=8; attempt++) {
+                if (output.userData.inflated.userData.profileOffsetFailed) break;
+                profileTabsProved = holdingTabsRemain(output.userData.inflated,layer,tool,depth,tabTop,doc.geometryToleranceMm);
+                if (profileTabsProved || attempt === 8) break;
+                request.userData.camTabWidth *= 1.25;
+                output = await legacy.runWorker(JSON.stringify(request.toJSON()),index);
               }
             }
             const group = output.userData.inflated;
@@ -1411,7 +1447,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             if (fileHasErrors()) continue;
-            if (layer.through && layer.tabs && !holdingTabsRemain(group, layer, tool, depth, tabTop, doc.geometryToleranceMm)) {
+            if (layer.through && layer.tabs && !(profileTabsProved ?? holdingTabsRemain(group, layer, tool, depth, tabTop, doc.geometryToleranceMm))) {
               report(result, 'feature-narrower-than-tool', 'Full-depth cutter sweep leaves no adequate holding tab', id);
               continue;
             }
@@ -1489,6 +1525,11 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       if (!hasErrors(result) && doc.version === '0.2') {
         try { checkHolding(doc, jobs, cutSweep); }
         catch (error) { report(result, generationErrorCode(error), error.message); }
+        if (doc.layers.some(l => l.operation === 'profile' && l.through)) {
+          result.freedRegions = freedRegions(doc,jobs,cutSweep,retainingFixture);
+          for (const region of result.freedRegions) if (!region.heldBy)
+            report(result,'part-unretained','Through cut frees a region without surviving tabs to stock or a verified retaining fixture',region.layer,'error',region.at);
+        }
         checkFillDepths(doc,profile,jobs,result);
         toolClearance(doc,jobs,result);
         result.checks.push(...checkClearanceWebs(doc,profile,jobs));
@@ -1501,6 +1542,13 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   // Keep all ordinary diagnostics, including generated-program checks, before
   // refusing publication. Programs are held in memory until publish sees ok.
   for (const id of flatStartRefusals) report(result, 'floor-reference-invalid', 'Declared V start is below the emitted flat-pocket floor; use its writer-grid datum', id);
+  // Keep the legacy missing-holding diagnostic on refused bare releases,
+  // alongside the precise region or tool error. Do not reject a retained
+  // region merely because one of its boundary profiles has no tabs itself.
+  if (doc?.version === '0.2' && !doc.holding && hasErrors(result) &&
+      doc.layers.some(l => l.operation === 'profile' && l.through && !l.tabs))
+    report(result,'holding-required','Holding is required for unretained through work');
+  if (fixtureUnverified) report(result,'holding-unverified','Declared fixture must have a verified profile record with retainsAfterRelease');
   if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');
   result.ok = !hasErrors(result);
   let executionBytes;
