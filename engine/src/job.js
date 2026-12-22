@@ -283,6 +283,17 @@ function regionGrid(geometry) {
   return geometry.map(path => path.points.map(([x, y]) => gridPoint({ x, y })));
 }
 
+// A layer's whole floor chain: its floor parent, that parent's parent, and so
+// on to the stock top. Stops on a missing reference or a repeated id.
+function floorChain(doc, id) {
+  const chain = [], seen = new Set([id]);
+  for (let at = doc.layers.find(l => l.id === id)?.floorLayerId; at !== undefined && !seen.has(at); ) {
+    chain.push(at); seen.add(at);
+    at = doc.layers.find(l => l.id === at)?.floorLayerId;
+  }
+  return chain;
+}
+
 function startPocket(doc, layer) {
   if (!(layer.startDepthMm > 0)) return [];
   const pocket = doc.layers.find(p => p.id === layer.floorLayerId);
@@ -620,7 +631,7 @@ function toolClearance(doc, jobs, result) {
         if((a[2]===b[2] || a[0]===b[0] && a[1]===b[1]) && section.diameterMm/2<=ownRadius) continue;
         const sectionEnd = a[0]===b[0] && a[1]===b[1] ? [b[0]+0.0001,b[1]] : b;
         const sweep=offsetPaths([[gridPoint({x:a[0],y:a[1]}),gridPoint({x:sectionEnd[0],y:sectionEnd[1]})]],Math.ceil(section.diameterMm/2*clipScale)+2,Clipper.EndType.etOpenRound);
-        const parent=job.supportingPocketIds?.map(id=>jobs.get(id)).filter(Boolean) ?? [];
+        const parent=job.supportingPocketIds?.length ? floorChain(doc,id).map(cid=>jobs.get(cid)).filter(Boolean) : [];
         const air=[...parent,job].flatMap(j=>cutSweep(j,plane,{strict:false,reserve:-2}));
         const stock=clipRegions(sweep,productRegion(doc),Clipper.ClipType.ctIntersection);
         if(clipRegions(stock,air,Clipper.ClipType.ctDifference).length) {
@@ -713,7 +724,9 @@ function floorConflicts(doc, jobs) {
     if ((job.parentId && job.role !== 'v') || !job.supportingPocketIds?.length) continue;
     // The parent surface is the emitted floor, never the upward-rounded V start.
     const surface = jobs.get(job.supportingPocketIds[0]).depth;
-    const others = doc.layers.filter(other => other.id !== job.layer.id && other.floorLayerId !== job.layer.id && !job.supportingPocketIds.includes(other.id));
+    // The layer's own chain (ancestors and every layer stacked on it) is its floor, not a rival.
+    const chain = new Set(floorChain(doc, job.layer.id));
+    const others = doc.layers.filter(other => other.id !== job.layer.id && !chain.has(other.id) && !floorChain(doc, other.id).includes(job.layer.id));
     if (!others.length) continue;
     const children = [...jobs.values()].filter(j => (j.parentId ?? j.layer.id) === job.layer.id);
     // Protect the floor under the child's entire in-stock cutting envelope,
@@ -1379,7 +1392,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               // drilling and compensated profiles. A floor child is intentional.
               group.updateMatrixWorld(true);
               const owner = doc.layers.find(l => l.id === parentId) ?? layer;
-              const others = doc.layers.filter(b => b.operation === 'bowl-pocket' && b.id !== id && owner.floorLayerId !== b.id);
+              const ownChain = floorChain(doc, owner.id);
+              const others = doc.layers.filter(b => b.operation === 'bowl-pocket' && b.id !== id && !ownChain.includes(b.id));
               for (const b of others) {
                 let conflict = false;
                 for (const line of cuttingLines(group)) {

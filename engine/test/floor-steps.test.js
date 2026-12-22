@@ -176,3 +176,87 @@ for (const [minimum, ok] of [[3, true], [3.1, false]]) test('floor pocket fill r
     assert.deepEqual(r.result.production, { fills: r.doc.fills, finish: r.doc.finish });
   } else refused(r, 'fill-depth-insufficient');
 });
+
+// Floor chains: every check walks the whole chain, not only the direct parent.
+const layerOf = (id, operation, diameterMm, depthMm, geometry, floorLayerId, startDepthMm) => ({ id, operation,
+  tool: { kind: 'flat', diameterMm }, depthMm, geometry, ...(floorLayerId ? { floorLayerId, startDepthMm } : {}) });
+const veeTool = (diameterMm = 12.7, cutLengthMm = 25) => ({ id: 'ava-v60-' + diameterMm, kind: 'v', diameterMm, angleDeg: 60, tipDiameterMm: 0,
+  cutLengthMm, materials: { maple: { feed: 900, plunge: 250, stepdownMm: 1.5, stepover: 0.4 } },
+  model: { id: 'ava-v60', version: '1', source: 'Synthetic Ava drawing' } });
+const vLayer = (floor, start, diameterMm = 12.7) => ({ id: 'label', operation: 'v-carve', tool: { kind: 'v', angleDeg: 60, diameterMm },
+  startDepthMm: start, floorLayerId: floor, geometry: [box(-1.5, -1.5, 3, 3)] });
+const flatTool = diameterMm => ({ id: 'ava-flat-' + diameterMm, kind: 'flat', diameterMm, cutLengthMm: 25,
+  materials: { maple: { feed: 900, plunge: 250, stepdownMm: 1, stepover: 0.4 } },
+  model: { id: 'ava-flat-' + diameterMm, version: '1', source: 'Synthetic Ava drawing' } });
+const line = (...points) => ({ closed: false, points });
+const bowlLayer = () => ({ id: 'bowl', operation: 'bowl-pocket', tool: { kind: 'bowl', diameterMm: 12.7, cornerRadiusMm: 3.175 },
+  depthMm: 6, geometry: [h.circle(29, 48)] });
+const chainRun = (t, layers, extraTools = [], change = () => {}) => run(t, 'pocket', (d, tools, p) => {
+  d.layers = layers(); tools.push(...extraTools); change(d, tools, p);
+});
+const published = r => assert.equal(r.result.ok, true, JSON.stringify(r.result.checks));
+const nested = () => [layerOf('P', 'pocket', 6.35, 3, [h.circle(29, 48)]),
+  layerOf('A', 'pocket', 2, 5, [h.circle(24, 48)], 'P', 3), layerOf('C', 'pocket', 2, 7, [h.circle(19, 48)], 'A', 5)];
+
+test('four nested pocket steps publish', async t => {
+  const r = await chainRun(t, () => [...nested(), layerOf('D', 'pocket', 2, 9, [h.circle(14, 48)], 'C', 7)]);
+  published(r);
+  assert.equal(r.result.layers.find(l => l.id === 'D').startDepthMm, 7);
+});
+test('an engrave as the fourth level publishes', async t => {
+  published(await chainRun(t, () => [...nested(), layerOf('D', 'engrave', 2, 8, [line([-10, 0], [10, 0])], 'C', 7)]));
+});
+test('a V-carve as the fourth level publishes', async t => {
+  published(await chainRun(t, () => [...nested(), vLayer('C', 7)], [veeTool()]));
+});
+test('a step, an engrave and a V-carve on a step inside a bowl publish', async t => {
+  const step = () => layerOf('A', 'pocket', 3, 8, [h.circle(20, 48)], 'bowl', 6);
+  const extra = [h.bowlTool(), flatTool(3)];
+  for (const top of [layerOf('T', 'pocket', 2, 10, [h.circle(14, 48)], 'A', 8),
+    layerOf('T', 'engrave', 2, 9, [line([-10, 0], [10, 0])], 'A', 8), vLayer('A', 8)]) {
+    published(await chainRun(t, () => [bowlLayer(), step(), top], top.operation === 'v-carve' ? [...extra, veeTool()] : extra));
+  }
+});
+const wideShank = (shankMm, diameterMm = 8, cutLengthMm = 6.92) => ({ ...veeTool(diameterMm, cutLengthMm), envelope: { pilot: false, bearing: false,
+  shank: { diameterMm: shankMm, bottomMm: cutLengthMm, topMm: cutLengthMm + 10 }, holder: { diameterMm: 40, bottomMm: cutLengthMm + 10, topMm: cutLengthMm + 30 } } });
+test('a V-carve on a step is clear of stock the grandparent already cleared', async t => {
+  const layers = () => [layerOf('P', 'pocket', 6.35, 6, [box(-28, -28, 56, 56)]), layerOf('A', 'pocket', 2, 9, [h.circle(7, 48)], 'P', 6), vLayer('A', 9, 8)];
+  published(await chainRun(t, layers, [wideShank(12.7)]));
+});
+test('a V-carve whose wide shank meets stock no chain floor cleared still refuses', async t => {
+  const layers = () => [layerOf('P', 'pocket', 6.35, 6, [box(-12, -12, 24, 24)]), layerOf('A', 'pocket', 2, 9, [h.circle(7, 48)], 'P', 6), vLayer('A', 9, 8)];
+  const r = await chainRun(t, layers, [wideShank(30)]);
+  assert.equal(r.result.ok, false);
+  assert.ok(r.result.checks.some(c => c.code === 'tool-envelope-collision'), JSON.stringify(r.result.checks));
+});
+test('a third layer cutting below any chain floor still refuses', async t => {
+  for (const [depthMm, line_] of [[4, line([-20, 0], [20, 0])], [6, line([-15, 0], [15, 0])], [8, line([-10, 0], [10, 0])]]) {
+    const r = await chainRun(t, () => [...nested(), layerOf('D', 'pocket', 2, 9, [h.circle(14, 48)], 'C', 7),
+      layerOf('T', 'engrave', 1, depthMm, [line_])], [flatTool(1)]);
+    assert.equal(r.result.ok, false, 'depth ' + depthMm);
+    assert.ok(r.result.checks.some(c => c.code === 'layer-conflict'), JSON.stringify(r.result.checks));
+  }
+});
+test('a third layer cutting through a bowl step on a step still refuses', async t => {
+  const r = await chainRun(t, () => [bowlLayer(), layerOf('A', 'pocket', 3, 8, [h.circle(20, 48)], 'bowl', 6),
+    layerOf('T', 'engrave', 2, 9, [line([-10, 0], [10, 0])], 'A', 8),
+    layerOf('S', 'engrave', 2, 2, [line([-26, 20], [26, 20])])], [h.bowlTool(), flatTool(3)]);
+  assert.equal(r.result.ok, false);
+  assert.ok(r.result.checks.some(c => c.code === 'layer-conflict'), JSON.stringify(r.result.checks));
+});
+test('a step in a narrow neck refuses by name', async t => {
+  const neck = { closed: true, points: [[-40, -10], [-20, -10], [-20, -2], [20, -2], [20, -10], [40, -10], [40, 10], [20, 10], [20, 2], [-20, 2], [-20, 10], [-40, 10]] };
+  const r = await chainRun(t, () => [layerOf('parent', 'pocket', 6.35, 6, [neck]), layerOf('Ava', 'engrave', 2, 7, [line([-30, 0], [30, 0])], 'parent', 6)],
+    [], d => { d.blank.widthMm = 119; });
+  refused(r, 'floor-carve-outside-flat');
+});
+test('a child tool wider than the parent floor refuses by name', async t => {
+  const r = await chainRun(t, () => [layerOf('parent', 'pocket', 3, 6, [box(-20, -4, 40, 8)]), layerOf('Ava', 'engrave', 10, 7, [line([-15, 0], [15, 0])], 'parent', 6)],
+    [flatTool(3), flatTool(10)]);
+  refused(r, 'floor-carve-outside-flat');
+});
+test('a step on a step cuts each level between its own floor and depth', async t => {
+  const r = await chainRun(t, () => [layerOf('parent', 'pocket', 6.35, 6, [box(-30, -30, 60, 60)]),
+    layerOf('mid', 'pocket', 6.35, 9, [h.circle(15, 48)], 'parent', 6), layerOf('Ava', 'pocket', 2, 11, [h.circle(5, 48)], 'mid', 9)]);
+  floorProgram(r, 11, 9);
+});
