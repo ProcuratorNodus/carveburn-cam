@@ -257,44 +257,9 @@ const clipScale = 10000;
 const gridPoint = ({ x, y }) => ({ X: Math.round(Number(x.toFixed(4)) * clipScale),
   Y: Math.round(Number(y.toFixed(4)) * clipScale) });
 
-// Offset independent components separately. Round joins/caps stay within the
-// offset radius plus one integer rounding unit. Keep two units on each side
-// and retain touching boxes in the same batch. A final union restores Clipper's
-// normal path ordering; no intersecting offset edges move between batches.
-function offsetGroups(paths, distance) {
-  const pad = Math.ceil(Math.abs(distance)) + 2;
-  const boxes = paths.map(path => {
-    const box = { minX:Infinity, minY:Infinity, maxX:-Infinity, maxY:-Infinity, path };
-    for (const p of path) {
-      box.minX=Math.min(box.minX,p.X); box.maxX=Math.max(box.maxX,p.X);
-      box.minY=Math.min(box.minY,p.Y); box.maxY=Math.max(box.maxY,p.Y);
-    }
-    return box;
-  });
-  for (const axis of ['X','Y']) {
-    const sorted = [...boxes].sort((a,b)=>a['min'+axis]-b['min'+axis]);
-    const groups=[];
-    let end=-Infinity;
-    for (const box of sorted) {
-      if (!groups.length || box['min'+axis]-pad > end) groups.push([]);
-      groups.at(-1).push(box);
-      end=Math.max(end,box['max'+axis]+pad);
-    }
-    if (groups.length>1) {
-      // Original input order within each batch also preserves offset rooting.
-      const membership=new Map(groups.flatMap((g,i)=>g.map(b=>[b.path,i])));
-      const ordered=groups.map(()=>[]);
-      for (const path of paths) ordered[membership.get(path)].push(path);
-      return ordered;
-    }
-  }
-  return [paths];
-}
 function offsetPaths(paths, distance, endType) {
-  // Closed erosion has special frame removal/order rules; leave it intact.
-  const groups = paths.length > 1 && endType === Clipper.EndType.etOpenRound && distance > 0 ? offsetGroups(paths, distance) : [paths];
-  if (groups.length > 1) return clipRegions(groups.flatMap(group =>
-    offsetPaths(group, distance, endType)), [], Clipper.ClipType.ctUnion);
+  // One offset over all paths, as at 747380c: splitting open sweeps into independent groups and re-uniting them moved
+  // vertices that the web proof measures (REVIEW-PERF1 R-01, both readers), so the partition is gone.
 
   // One grid unit of arc tolerance, with a sweep radius padded below for
   // the maximum chord and coordinate rounding error.
