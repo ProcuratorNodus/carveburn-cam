@@ -88,8 +88,9 @@ function checkHolding(doc, jobs, cutSweep) {
     fail('geometry-outside-blank', 'Emitted channel cutting envelope leaves the blank');
   for (const job of jobs.values()) {
     if (job === release) continue;
-    const extension = job.tool.kind === 'roundover' ? job.tool.datum.tipBelowDatumMm : 0;
-    const bottom = (job.cuts ?? []).reduce((depth, [a,b]) => Math.max(depth, -a[2], -b[2]), 0) + extension;
+    // Emitted Z already measures the physical tip, including the roundover's
+    // extension below its radius datum. All installed sections are above it.
+    const bottom = (job.cuts ?? []).reduce((depth, [a,b]) => Math.max(depth, -a[2], -b[2]), 0);
     if (bottom > channel.depth + 1e-9 || job === edge && bottom >= channel.depth)
       fail('holding-region-removed', 'A pre-release cutting envelope removes the skin');
   }

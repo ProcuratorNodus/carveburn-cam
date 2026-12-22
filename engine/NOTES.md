@@ -1029,3 +1029,48 @@ the repository in the run's `PARKED-WEB.patch`. No tests are weakened to admit
 the literal rule. Recommended resolution: compare webs only for actors sharing
 a cutting depth range, and update the stage-order fixture to provide adequate
 webs or substantive overlap. This requires the driver's decision.
+
+
+## REVIEW-ENGINE-05 on the holding tip (CB-ENG05-FF2)
+
+Pending the driver's verification.
+
+TRACED `src/roundover.js:78-89`, `src/job.js:1016-1018`: the FF merge
+preserves HOLD1's compact cleared-channel entry and channel-depth admission,
+while both channel and pre-cut plans emit physical-tip depths d+b and use
+R+b as the file depth. Clearances still measure the lowest physical tip.
+`src/holding.js:91-96` now checks emitted tip Z directly: the extension below
+the radius datum is already included, so adding b again would double count
+it. Installed noncutting sections remain above that tip; channel access and
+skin checks remain mandatory until the final release.
+
+MEASURED `test/holding.test.js`: the new channel b=3.5 RED refused a tip
+0.025 mm above the skin as `holding-region-removed`. It now publishes with
+minimum edge Z=-(3.175+3.5)=-6.675; an independent emitted-word reader checks
+every lateral rapid against the profile minimum. The skin oracle checks
+all pre-release segment endpoints in the physical-tip frame, and the final
+release crosses the stock bottom. Exact skin contact and penetration still
+refuse without programs. The existing finite-tip and skin controls remain.
+
+TRACED `src/job.js:487-493`: d3's FF2 overlap ruling supersedes the parked
+half-web erosion described above. Different layers form one removal only
+when their shared region survives erosion by `geometryToleranceMm`, rounded
+up to the boolean grid. Touches and slivers measure as separate removals
+and refuse inadequate webs. The structural web minimum remains the maximum
+of the document and maker minima; independent floor and bowl conflicts stay.
+No wire interface or format 0.1 path changes.
+
+MEASURED `test/clearance.test.js`: touching r15 bowls and 0.0001 mm overlaps
+were RED (published); both now refuse `edge-web-too-thin`. Exact touches
+refuse for engraving, drilling, blind profiles, V-carves and flat pockets;
+0.5 mm overlaps still publish under the new ruling. Shared-strip controls
+at tolerances 0.01 and 0.02 pin the erosion threshold independently of the
+3 mm web minimum. `test/floor-sweeps.test.js` retains its pocket F1c and
+exact-floor-crossing publication controls; stage-order and other existing
+publication controls retain their assertions.
+
+Reviewer probes are copied into the run directory with local worktree/temp
+paths. The original P1 and P3 formulas assume datum-frame program Z; separate
+copies explicitly adapt only their frame conversions/labels to tip-frame Z.
+Both versions and their logs are retained so those obsolete assumptions are
+visible. The run's EVIDENCE.md records the results and the final suite gate.

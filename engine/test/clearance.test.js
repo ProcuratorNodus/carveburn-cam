@@ -126,7 +126,8 @@ for(const kind of ['engrave','drill','profile','v-carve','pocket']) for(const ga
       kind==='v-carve'?{id:'other',operation:kind,tool:{kind:'v',angleDeg:60},geometry:[box(15+gap,-4,2,8)]}:
       {id:'other',operation:kind,tool:flat,depthMm:2,...(kind==='profile'?{side:'inside'}:{}),geometry:[box(15+gap,-4,8,8)]}];
   });
-  assert.equal(r.ok,true,JSON.stringify(r.checks));
+  if (gap===0) refused(r,'edge-web-too-thin');
+  else assert.equal(r.ok,true,JSON.stringify(r.checks));
 });
 test('same-layer label components less than minWebMm apart publish',async t=>{
   const r=await run(t,d=>{d.layers=[{id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},geometry:[box(-3,-4,2,8),box(0,-4,2,8)]}];});
@@ -139,6 +140,33 @@ test('inside through profile still requires holding admission',async t=>{
   refused(await run(t,(d,tools)=>{webTools(tools);d.layers.push({id:'inside',operation:'profile',side:'inside',through:true,tool:flat,geometry:[box(17,-4,8,8)]});}),'holding-required');
 });
 
+for(const overlap of [0,0.0001]) test('r15 bowls touching/sliver overlap '+overlap+' refuse a zero web',async t=>{
+ const r=await run(t,d=>{
+   d.layers[0].geometry=[move(h.circle(15),-15)];
+   d.layers.push({...structuredClone(d.layers[0]),id:'other',geometry:[move(h.circle(15),15-overlap)]});
+ });
+ refused(r,'edge-web-too-thin');
+});
+test('substantively overlapping pockets publish as one shape',async t=>{
+ const r=await run(t,(d,tools)=>{
+   webTools(tools);
+   d.layers=[{id:'left',operation:'pocket',tool:flat,depthMm:2,geometry:[box(-15,-15,20,30)]},
+     {id:'right',operation:'pocket',tool:flat,depthMm:2,geometry:[box(0,-15,20,30)]}];
+ });
+ assert.equal(r.ok,true,JSON.stringify(r.checks));
+});
+// A long shared strip survives erosion iff its width exceeds twice the
+// document tolerance. The maker's web minimum does not set this threshold.
+for (const tolerance of [0.01,0.02]) for (const overlap of [0.015,0.03,0.05])
+test('pocket overlap '+overlap+' with geometry tolerance '+tolerance,async t=>{
+ const r=await run(t,(d,tools)=>{
+   webTools(tools); d.geometryToleranceMm=tolerance;
+   d.layers=[{id:'left',operation:'pocket',tool:flat,depthMm:2,geometry:[box(-15,-15,15,30)]},
+     {id:'right',operation:'pocket',tool:flat,depthMm:2,geometry:[box(-overlap,-15,15,30)]}];
+ });
+ if (overlap>2*tolerance) assert.equal(r.ok,true,JSON.stringify(r.checks));
+ else refused(r,'edge-web-too-thin');
+});
 test('floor V colliding holder refuses solely for envelope collision',async t=>{
  const r=await run(t,(d,tools)=>{child(d);tools[1].cutLengthMm=7;
  tools[1].envelope={shank:{diameterMm:3,bottomMm:7,topMm:7.2},holder:{diameterMm:40,bottomMm:7.2,topMm:30}};});

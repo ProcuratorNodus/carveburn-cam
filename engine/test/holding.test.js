@@ -41,7 +41,7 @@ test('Ava channel skin publishes bowl, floor label, channel, roundover, release'
 });
 
 // Linear moves attain their lowest Z at an endpoint. Check both endpoints
-// with the physical tip extension; every non-release segment preserves skin.
+// in the physical tip frame; every non-release segment preserves skin.
 function skinOracle(result, doc) {
   const skinTop = -doc.blank.thicknessMm+doc.holding.skinMm;
   for (const [i,tp] of result.toolpaths.entries()) {
@@ -50,8 +50,7 @@ function skinOracle(result, doc) {
     for (const move of tp.moves) for (const p of move.points) {
       if (move.kind === 'rapid' && p[2]<0) assert.fail('Rapid below stock');
       if (move.kind === 'cut' && result.files[i].stage !== 'release') {
-        const extension = tool.datum?.tipBelowDatumMm ?? 0;
-        assert.ok(Math.min(previous[2],p[2])-extension >= skinTop-1e-9);
+        assert.ok(Math.min(previous[2],p[2]) >= skinTop-1e-9);
         if (tool.kind === 'roundover' && p[2]<previous[2] && p[2]<0) {
           const radius = tool.radiusMm+tool.tipDiameterMm/2;
           // Independent straight right-side entry: the whole cylinder fits.
@@ -149,6 +148,50 @@ test('finite tip and physical extension enter a wider cleared channel', async t 
   const {result}=await runHolding(t,doc,tools);
   assert.equal(result.ok,true,JSON.stringify(result.checks));
   skinOracle(result,doc);
+});
+test('channel roundover b=3.5 writes tip Z, clears rapids and preserves skin until release', async t => {
+  const doc=holdingDesign(), tools=holdingTools(), profile=holdingProfile();
+  // The tip is 0.025 mm above the skin. Counting b twice would refuse this.
+  doc.holding.skinMm=18.7;
+  doc.layers[0].depthMm=doc.layers[1].startDepthMm=3.5;
+  doc.layers[2].widthMm=10;
+  for (const tool of [doc.layers[3].tool,tools[1]]) {
+    tool.tipDiameterMm=2; tool.datum.tipBelowDatumMm=3.5;
+  }
+  const {result,programs}=await runHolding(t,doc,tools,profile);
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  assert.deepEqual(result.files.map(f=>f.stage),['clear','carve','channel','edge','release']);
+  const edgeIndex=result.files.findIndex(f=>f.stage==='edge');
+  const words=[...programs[edgeIndex].matchAll(/\bZ(-?[\d.]+)/g)].map(m=>Number(m[1]));
+  assert.equal(Math.min(...words),-(tools[1].radiusMm+3.5));
+  // Read the emitted words independently: all coordinates are physical-tip Z.
+  for (const program of programs) {
+    let previous=[0,0,0], laterals=0;
+    for (const line of program.split('\n')) {
+      const code=line.replace(/;.*/,''), next=previous.slice();
+      for (const [i,axis] of ['X','Y','Z'].entries()) {
+        const word=new RegExp(axis+'(-?[\\d.]+)').exec(code);
+        if (word) next[i]=Number(word[1]);
+      }
+      if (/^G0\b/.test(code) && (next[0]!==previous[0] || next[1]!==previous[1])) {
+        assert.ok(Math.min(previous[2],next[2])>=profile.clearanceMm.min);
+        laterals++;
+      }
+      previous=next;
+    }
+    assert.ok(laterals>0);
+  }
+  skinOracle(result,doc);
+  const skinTop=-doc.blank.thicknessMm+doc.holding.skinMm;
+  const edgePoints=result.toolpaths[edgeIndex].moves.flatMap(m=>m.points);
+  assert.ok(edgePoints.every(p=>p[2]>skinTop));
+  const release=result.toolpaths.at(-1).moves.filter(m=>m.kind==='cut').flatMap(m=>m.points);
+  assert.ok(release.some(p=>p[2]<-doc.blank.thicknessMm));
+});
+for (const b of [6.825,6.8251]) test('tip at or below channel skin refuses b='+b, async t => {
+  await refusal(t,'holding-region-removed',d=>{
+    d.holding.skinMm=15.4; d.layers[3].tool.datum.tipBelowDatumMm=b;
+  },tools=>{tools[1].datum.tipBelowDatumMm=b;});
 });
 test('release references accept a contour mismatch within geometry tolerance', async t => {
   const doc=holdingDesign();

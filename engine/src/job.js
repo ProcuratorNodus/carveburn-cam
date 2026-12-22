@@ -484,11 +484,11 @@ function checkClearanceWebs(doc, profile, jobs) {
     if(a.floorLayerId===b.id || b.floorLayerId===a.id) continue;
     const ra=regions.get(a.id), rb=regions.get(b.id);
     if (!ra.length || !rb.length) continue;
-    // Overlapping or touching sweeps form one removal and leave no divider.
-    // Independent floor-support and bowl-conflict checks still apply.
-    if(clipRegions(ra,rb,Clipper.ClipType.ctIntersection).length) continue;
-    const gap=boundaryGap(ra,rb);
-    if (gap === 0) continue;
+    // Only overlap surviving the document tolerance joins layers into one
+    // removal. Touches/slivers need a web; floor/conflict proofs still apply.
+    const shared=clipRegions(ra,rb,Clipper.ClipType.ctIntersection);
+    if(offsetPaths(shared,-Math.ceil(doc.geometryToleranceMm*clipScale),Clipper.EndType.etClosedPolygon).length) continue;
+    const gap=shared.length ? 0 : boundaryGap(ra,rb);
     thin(a.id,b.id,gap);
   }
   return checks;
