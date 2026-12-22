@@ -54,14 +54,14 @@ test('web proof reuses layer/plane unions across disconnected component pairs', 
   assert.equal(job.unions(),8);
 });
 
-test('disconnected offset batches preserve Clipper output without one huge offset', () => {
+test('open offsets run as one Clipper offset over all paths (REVIEW-PERF1 R-01: no partition)', () => {
   const C = require('../../lib/clipperjs/clipper_unminified');
   const paths = [0,10000,20000,30000].map(x=>[{X:x,Y:0},{X:x+100,Y:100},{X:x+200,Y:0}]);
   const co = new C.ClipperOffset(3,1), expected = new C.Paths();
   co.AddPaths(paths,C.JoinType.jtRound,C.EndType.etOpenRound); co.Execute(expected,100);
   const job=seam(), actual=job.offsetPaths(paths,100,C.EndType.etOpenRound);
   assert.deepEqual(actual,expected);
-  assert.equal(job.maxOffsetPaths(),1);
+  assert.equal(job.maxOffsetPaths(),4);
 });
 test('floor conflicts skip distant cuts before building a full surface sweep', () => {
   const parent={layer:{id:'ava-bowl'},depth:5,tool:{kind:'flat',diameterMm:2},cuts:[]};
