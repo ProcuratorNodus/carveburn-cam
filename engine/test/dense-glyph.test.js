@@ -78,3 +78,11 @@ test('the formerly unresolved medial graph publishes inside the glyph with every
     if (p.z < -0.0001) assert.ok(-p.z * tan <= ringClearance(rings, p) + 0.0005, `cone crosses the boundary at ${p.x},${p.y}`);
   }
 });
+
+// Real native-bundle input from the review: conditioning cannot preserve it.
+test('a real unresolved medial component retains its named refusal', () => {
+  const outlines = require('./fixtures/ava-review-fallback.json').layers[0].geometry;
+  assert.throws(() => vCarveJob(outlines, options), e =>
+    e.code === 'program-unsafe' && /vcarve-numerical-instability/.test(e.message) &&
+    /cannot preserve/.test(e.message) && /z=/.test(e.message));
+});
