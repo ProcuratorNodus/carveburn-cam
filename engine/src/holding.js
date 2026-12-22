@@ -239,7 +239,7 @@ function freedRegions(doc, jobs, cutSweep, fixture) {
       Clipper.Clipper.PointInPolygon(point,grid(p.points)) !== 0).map(p => ({job:j,area:Math.abs(Clipper.Clipper.Area(grid(p.points)))})))
       .sort((a,b) => a.area-b.area);
     const layer = (enclosing[0]?.job ?? boundaryJobs[0]).layer.id;
-    const tabbed = boundaryJobs.filter(j => j.layer.tabs && retained(j).some(component =>
+    const tabbed = fixture ? [] : boundaryJobs.filter(j => j.layer.tabs && retained(j).some(component =>
       intersection(component,material).length && intersection(component,anchors).length));
     result.push({ layer, boundaryLayerIds:boundaryJobs.map(j => j.layer.id), at,
       areaMm2: material.reduce((sum,p) => sum+Clipper.Clipper.Area(p),0)/(scale*scale),

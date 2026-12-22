@@ -26,7 +26,8 @@ and `retainsAfterRelease` must both be `true`. This explicit id distinguishes
 the selected make-time fixture from the requirements used by the existing
 `precut-jig` and `channel-skin` modes, which keep their rules. Omitting holding
 is allowed for tabbed profiles; an available but undeclared fixture does not
-count. Every enclosed part and inside slug must retain a tab connection to
+count. Fixture retention is the maker's declaration covering every freed
+region. Every enclosed part and inside slug must retain a tab connection to
 remaining stock within the blank, including after the other cuts, or have
 the declared retaining fixture; otherwise the job refuses `part-unretained`
 with `layer` and an interior `at` point. `result.json.freedRegions` lists
