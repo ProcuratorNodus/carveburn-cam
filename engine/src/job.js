@@ -257,7 +257,45 @@ const clipScale = 10000;
 const gridPoint = ({ x, y }) => ({ X: Math.round(Number(x.toFixed(4)) * clipScale),
   Y: Math.round(Number(y.toFixed(4)) * clipScale) });
 
+// Offset independent components separately. Round joins/caps stay within the
+// offset radius plus one integer rounding unit. Keep two units on each side
+// and retain touching boxes in the same batch. A final union restores Clipper's
+// normal path ordering; no intersecting offset edges move between batches.
+function offsetGroups(paths, distance) {
+  const pad = Math.ceil(Math.abs(distance)) + 2;
+  const boxes = paths.map(path => {
+    const box = { minX:Infinity, minY:Infinity, maxX:-Infinity, maxY:-Infinity, path };
+    for (const p of path) {
+      box.minX=Math.min(box.minX,p.X); box.maxX=Math.max(box.maxX,p.X);
+      box.minY=Math.min(box.minY,p.Y); box.maxY=Math.max(box.maxY,p.Y);
+    }
+    return box;
+  });
+  for (const axis of ['X','Y']) {
+    const sorted = [...boxes].sort((a,b)=>a['min'+axis]-b['min'+axis]);
+    const groups=[];
+    let end=-Infinity;
+    for (const box of sorted) {
+      if (!groups.length || box['min'+axis]-pad > end) groups.push([]);
+      groups.at(-1).push(box);
+      end=Math.max(end,box['max'+axis]+pad);
+    }
+    if (groups.length>1) {
+      // Original input order within each batch also preserves offset rooting.
+      const membership=new Map(groups.flatMap((g,i)=>g.map(b=>[b.path,i])));
+      const ordered=groups.map(()=>[]);
+      for (const path of paths) ordered[membership.get(path)].push(path);
+      return ordered;
+    }
+  }
+  return [paths];
+}
 function offsetPaths(paths, distance, endType) {
+  // Closed erosion has special frame removal/order rules; leave it intact.
+  const groups = paths.length > 1 && endType === Clipper.EndType.etOpenRound && distance > 0 ? offsetGroups(paths, distance) : [paths];
+  if (groups.length > 1) return clipRegions(groups.flatMap(group =>
+    offsetPaths(group, distance, endType)), [], Clipper.ClipType.ctUnion);
+
   // One grid unit of arc tolerance, with a sweep radius padded below for
   // the maximum chord and coordinate rounding error.
   const offset = new Clipper.ClipperOffset(3, 1);
@@ -398,6 +436,7 @@ function cutSweep(job, plane, { strict = true, reserve = 2, inner = false } = {}
 // Each selected outer owns only its immediate holes; nested islands are
 // independent carve components. Other layers cannot supply this fill's depth.
 function checkFillDepths(doc, profile, jobs, result) {
+  const removedByLayer = new Map();
   for (const fill of doc.fills ?? []) {
     if (fill.kind === 'none') continue;
     const layer = doc.layers.find(l => l.id === fill.layerId);
@@ -414,9 +453,14 @@ function checkFillDepths(doc, profile, jobs, result) {
     // A fractional-grid minimum still needs the next deeper written plane;
     // the measuring plane must never be shallower than the starting floor.
     const plane = Math.max(start, Math.ceil((start + minimum - 1e-9) * 1e4) / 1e4);
-    const sweeps = [...jobs.values()].filter(j => j.layer.id === layer.id || j.parentId === layer.id)
-      .flatMap(j => cutSweep(j, plane, { strict: false, inner: true }));
-    const removed = clipRegions(sweeps, [], Clipper.ClipType.ctUnion);
+    if (!removedByLayer.has(layer.id)) removedByLayer.set(layer.id,new Map());
+    const planes=removedByLayer.get(layer.id);
+    if (!planes.has(plane)) {
+      const sweeps = [...jobs.values()].filter(j => j.layer.id === layer.id || j.parentId === layer.id)
+        .flatMap(j => cutSweep(j, plane, { strict: false, inner: true }));
+      planes.set(plane,clipRegions(sweeps, [], Clipper.ClipType.ctUnion));
+    }
+    const removed=planes.get(plane);
     const qualified = clipRegions(removed, regionGrid([outer, ...holes]), Clipper.ClipType.ctIntersection);
     const eroded = offsetPaths(qualified, -Math.ceil(doc.geometryToleranceMm * clipScale), Clipper.EndType.etClosedPolygon);
     if (!eroded.some(p => Math.abs(Clipper.Clipper.Area(p)) > 0)) {
@@ -472,8 +516,17 @@ function checkClearanceWebs(doc, profile, jobs) {
   const edge=doc.layers.find(l=>l.operation==='edge-roundover');
   const retained=edge ? offsetPaths(outside,-edge.tool.radiusMm*clipScale,Clipper.EndType.etClosedPolygon) : outside;
   const actors=doc.layers.filter(l=>!['edge-roundover','perimeter-channel'].includes(l.operation) && !(l.operation==='profile' && l.through && l.side==='outside'));
+  const actorJobs=new Map(actors.map(l=>[l.id,[...jobs.values()].filter(j=>(j.parentId ?? j.layer.id)===l.id)]));
+  const sweepCache=new Map();
+  const sweep = (list, depth, inner = false) => {
+    if (!sweepCache.has(list)) sweepCache.set(list,new Map());
+    const levels=sweepCache.get(list), key=`${depth}:${inner}`;
+    if (!levels.has(key)) levels.set(key,clipRegions(list.flatMap(job =>
+      cutSweep(job, depth, {strict:false, inner})), [], Clipper.ClipType.ctUnion));
+    return levels.get(key);
+  };
   const regions=new Map(actors.map(l=> {
-    const emitted=[...jobs.values()].filter(j=>(j.parentId ?? j.layer.id)===l.id);
+    const emitted=actorJobs.get(l.id);
     const r=clipRegions(emitted.flatMap(j=>cutSweep(j,l.startDepthMm ?? 0)),[],Clipper.ClipType.ctUnion);
     return [l.id,r];
   }));
@@ -495,10 +548,7 @@ function checkClearanceWebs(doc, profile, jobs) {
     if(a.floorLayerId===b.id || b.floorLayerId===a.id) continue;
     const ra=regions.get(a.id), rb=regions.get(b.id);
     if (!ra.length || !rb.length) continue;
-    const emitted = layer => [...jobs.values()].filter(job => (job.parentId ?? job.layer.id) === layer.id);
-    const aj = emitted(a), bj = emitted(b);
-    const sweep = (list, depth, inner = false) => clipRegions(list.flatMap(job =>
-      cutSweep(job, depth, {strict:false, inner})), [], Clipper.ClipType.ctUnion);
+    const aj = actorJobs.get(a.id), bj = actorJobs.get(b.id);
     const substantive = (x,y) => offsetPaths(clipRegions(x,y,Clipper.ClipType.ctIntersection),
       -Math.ceil(doc.geometryToleranceMm*clipScale),Clipper.EndType.etClosedPolygon).length;
     const inside = (x,y) => x.length && !clipRegions(x,y,Clipper.ClipType.ctDifference).length;
@@ -678,6 +728,18 @@ function bowlFloorClear(runs, sweep, support, tool, floorStart, toleranceMm) {
   return true;
 }
 
+// Broad phase only: cutSweep's rounded caps and circumscribed hulls extend
+// less than 0.001 mm beyond the maximum cutting radius (including its grid
+// reserve). This deliberately loose box never certifies a nearby contact.
+function cutBoxes(list, plane) {
+  return list.flatMap(job => {
+    const radius=(isFormTool(job.tool) ? cutterGeometry(job.tool).maxRadiusMm : job.tool.diameterMm/2)+0.001;
+    return (job.cuts ?? []).filter(([a,b])=>Math.max(-a[2],-b[2])>plane).map(([a,b])=>({
+      minX:Math.min(a[0],b[0])-radius, maxX:Math.max(a[0],b[0])+radius,
+      minY:Math.min(a[1],b[1])-radius, maxY:Math.max(a[1],b[1])+radius
+    }));
+  });
+}
 function floorConflicts(doc, jobs) {
   const conflicts = [];
   for (const job of jobs.values()) {
@@ -690,10 +752,17 @@ function floorConflicts(doc, jobs) {
     // Protect the floor under the child's entire in-stock cutting envelope,
     // including the wider V sides above the floor. Other actors must actually
     // remove material below the supporting surface to invalidate that support.
-    const region = children.flatMap(j => cutSweep(j, 0));
+    const boxes=cutBoxes(children,0);
+    if (!boxes.length) continue;
+    const bounds=boxes.reduce((b,p)=>({minX:Math.min(b.minX,p.minX),maxX:Math.max(b.maxX,p.maxX),
+      minY:Math.min(b.minY,p.minY),maxY:Math.max(b.maxY,p.maxY)}));
+    let region;
     for (const other of others) {
-      const removal = [...jobs.values()].filter(j => (j.parentId ?? j.layer.id) === other.id)
-        .flatMap(j => cutSweep(j, surface));
+      const actors=[...jobs.values()].filter(j => (j.parentId ?? j.layer.id) === other.id);
+      if (!cutBoxes(actors,surface).some(b=>b.minX<=bounds.maxX && b.maxX>=bounds.minX &&
+          b.minY<=bounds.maxY && b.maxY>=bounds.minY)) continue;
+      region ??= children.flatMap(j => cutSweep(j, 0));
+      const removal = actors.flatMap(j => cutSweep(j, surface));
       if (region.length && removal.length && clipRegions(region, removal, Clipper.ClipType.ctIntersection).length) {
         conflicts.push({ layer: job.layer.id, other: other.id });
       }
