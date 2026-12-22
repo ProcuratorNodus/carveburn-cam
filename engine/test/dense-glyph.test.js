@@ -3,7 +3,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { vCarveJob } = require('../src/vcarve');
+const { vCarveJob, medialCovers } = require('../src/vcarve');
+const ringClearance = (rings, p) => Math.min(...rings.flatMap(r => r.map((u, k) => {
+  const v = r[(k + 1) % r.length], dx = v[0] - u[0], dy = v[1] - u[1];
+  const q = Math.max(0, Math.min(1, ((p.x - u[0]) * dx + (p.y - u[1]) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(p.x - u[0] - q * dx, p.y - u[1] - q * dy);
+})));
 // Ava-labelled geometry: one connected contour of U+660E, reduced from
 // the supplied synthetic coaster. No name, font or machine metadata.
 const glyph = [[3.645,36.1472],[7.3732,35.2274],[9.7265,44.7654],
@@ -58,8 +63,18 @@ for (const [name, points] of [['Ava glyph contour', glyph],
   });
 }
 
-test('an unresolved medial graph refuses with a named numerical reason', () => {
-  assert.throws(() => vCarveJob(require('./fixtures/ava-unstable-medial.json'), options),
-    error => error.code === 'program-unsafe' && error.message.startsWith('vcarve-numerical-instability:') &&
-      error.message.includes('cannot preserve this contour') && /z=\d/.test(error.message));
+// CB-V6: this connected graph used to refuse as vcarve-numerical-instability.
+// Its exterior far edges are now stripped and the rest certified, so it
+// publishes, stays inside the glyph and keeps every stroke.
+test('the formerly unresolved medial graph publishes inside the glyph with every stroke', () => {
+  const outlines = require('./fixtures/ava-unstable-medial.json');
+  const rings = outlines.map(o => o.points);
+  const result = vCarveJob(outlines, options);
+  const tan = Math.tan(Math.PI / 6);
+  assert.ok(result.vPaths.length);
+  assert.ok(result.vPaths.flat().every(p => [p.x, p.y, p.z].every(Number.isFinite) && p.z <= 0 && p.z >= -8));
+  assert.ok(medialCovers(rings, result.vPaths, tan, 0.02));
+  for (const p of result.vPaths.flat()) {
+    if (p.z < -0.0001) assert.ok(-p.z * tan <= ringClearance(rings, p) + 0.0005, `cone crosses the boundary at ${p.x},${p.y}`);
+  }
 });

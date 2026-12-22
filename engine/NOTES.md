@@ -610,6 +610,23 @@ refusal. Existing sign, tip, floor and golden tests remain unchanged.
 Pending the driver's verification; no physical cut approval is implied.
 
 
+### CB-V6: exterior parabola edges from nearly parallel sites (Latin names on a curve or ring, 60 degree V)
+
+MEASURED root cause (cases JMS curved Cinzel, Elizabeth ring Arvo, Ava curved Anton; probes `rootcause.cjs`, `garbage.cjs`
+in the run directory). The bundle (reference `vCarve.cpp@aeee010`) keeps a Voronoi edge when its straight chord
+crosses filled area, then emits the WHOLE edge. An exterior parabolic edge whose far Voronoi vertex lies thousands of mm
+away (nearly parallel sites in warped, many-segment glyphs) therefore comes out as 20 samples running far outside the
+glyph, with Z down to -4500..-5400 mm. `processSpan` (`vCarve.cpp:451`) then lifts any span deeper than the pass depth
+by `-passDepth - minZ`, so the points that look wrong to the adapter are positive. Identity measured on JMS: 143.847 =
+-9.864 + (222.887 - 69.176). CB-V5's join cleanup does not touch these sites: at 0.00001..0.001 mm vertex thinning the
+far edge stays (59 of 59 to 58 of 59 garbage points).
+
+Fix (`engine/src/vcarve.js`): only when the raw and CB-V5-cleaned graphs are still invalid, re-run the bundle for the
+failed component with pass depth 5400 mm (no span lift), `stripMedial` drops every segment with a point that is not
+finite, above the stock, outside the glyph (winding, beyond 0.001 mm) or deeper than its clearance by 0.05 mm, and
+`medialCovers` certifies that every 0.1 mm boundary sample is within 0.02 mm of a cone footprint. Otherwise the earlier
+named refusal stands. Valid graphs are returned untouched.
+
 ## V-carve on a bowl floor (CB-BOWLV)
 
 Pending the driver's verification.
