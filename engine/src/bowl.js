@@ -144,7 +144,7 @@ function planBowl({ layer, tool, recipe, toleranceMm }) {
   const D = tool.diameterMm, R = tool.cornerRadiusMm, radius = D / 2, a = radius - R, flatWidth = D - 2 * R;
   const depth = layer.depthMm;
   if (depth < R) fail('bowl-depth-below-radius', `Depth ${depth} mm is below the bit corner radius ${R} mm`);
-  if (depth > tool.usableReachMm) fail('tool-reach-insufficient', `Depth ${depth} mm exceeds the usable reach ${tool.usableReachMm} mm of ${tool.id}`);
+  if (Math.round(depth * 1e4) > Math.round(tool.usableReachMm * 1e4)) fail('tool-reach-insufficient', `Depth ${depth} mm exceeds the usable reach ${tool.usableReachMm} mm of ${tool.id}`);
   const region = layer.geometry.map(path => path.points);
   const grid = toGrid(region);
 

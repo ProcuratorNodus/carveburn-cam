@@ -48,7 +48,13 @@ for (const parent of ['pocket', 'bowl']) {
     // Design 0.2 section 4: any unrelated removal overlapping a bowl is a layer conflict (CB-ENG03-FF1 B2), so with a bowl
     // parent every case that adds another actor over the bowl refuses, attributed to that actor (d3 merge adaptation).
     const overBowl = parent === 'bowl' && name !== 'F2 declared stock budget';
-    assert.equal(result.ok, overBowl ? false : ok, JSON.stringify(result.checks));
+    const fractionalFlat = parent === 'pocket' && name === 'F2 declared stock budget';
+    assert.equal(result.ok, overBowl || fractionalFlat ? false : ok, JSON.stringify(result.checks));
+    if (fractionalFlat) {
+      assert.ok(result.checks.some(c => c.code === 'floor-reference-invalid'));
+      assert.deepEqual(result.files, []);
+      assert.deepEqual(result.toolpaths, []);
+    }
     if (overBowl) {
       assert.ok(result.checks.some(c => c.code === 'layer-conflict' && c.layer !== 'name' && /cuts across bowl parent/.test(c.message)), JSON.stringify(result.checks));
       assert.deepEqual(result.files, []);
@@ -69,8 +75,15 @@ for (const parent of ['pocket', 'bowl']) test(parent + ' fractional cap keeps em
     d.layers[1].geometry = [box(-10,-10,20,20)];
     d.layers[1].floorTool = { kind: 'flat', diameterMm: 6.35 };
   });
-  assert.equal(result.ok, true, JSON.stringify(result.checks));
   assert.equal(result.layers.find(l => l.id === 'name').limitMm, 1.123446);
-  const zs = result.toolpaths.flatMap(tp => tp.moves.filter(m => m.kind === 'cut').flatMap(m => m.points.map(p => p[2])));
-  assert.ok(zs.every(z => z >= -(10.123456 - 3)));
+  if (parent === 'pocket') {
+    assert.equal(result.ok, false);
+    assert.ok(result.checks.some(c => c.code === 'floor-reference-invalid'));
+    assert.deepEqual(result.files, []);
+    assert.deepEqual(result.toolpaths, []);
+  } else {
+    assert.equal(result.ok, true, JSON.stringify(result.checks));
+    const zs = result.toolpaths.flatMap(tp => tp.moves.filter(m => m.kind === 'cut').flatMap(m => m.points.map(p => p[2])));
+    assert.ok(zs.every(z => z >= -(10.123456 - 3)));
+  }
 });

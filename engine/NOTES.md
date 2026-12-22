@@ -1266,3 +1266,45 @@ Root-cause replays and corpus/control ledgers live in the run directory.
 The three site/depth identities reproduce the reviewer record; V5's two-grid
 join cleanup leaves the bad positive spans (120, 159 and 2383 positive points
 respectively) and cannot clip the offending exterior medial edges.
+
+
+## REVIEW-ENGINE-08: crossing cuts, coverage and writer-grid reach
+
+Clearance bands check disconnected swept components in pairs, including their
+holes. A layer-wide containment or intersection cannot exempt a separate nearby
+component. Existing inner/outer bounds still prove substantive overlap or
+containment through each depth band. A further certificate handles transverse
+crossings: emitted centre segments clipped below the band's bottom must cross
+in their interiors, inside both swept components, and the full sections must
+have a tolerance-eroded overlap. This proves connection throughout the band
+without mistaking a pointed groove's vanishing bottom ribbon for a stock fin.
+Corner-pocket strips, parallel V/pocket fins, small flat overlaps and unrelated
+close components still refuse with a layer pair and depth.
+
+Flat-pocket and bowl labels resolve the same nearest writer-grid floor as their
+parent. An on-grid 2.0003 mm floor no longer becomes a 2.0004 mm V start through
+binary ceil noise. Three existing expectations are stricter (the start-depth fractional start,
+floor-sweeps pocket declared budget and pocket fractional cap): a fractional flat
+start (6.00001) that rounds above its declared surface now refuses
+floor-reference-invalid, with no programs. It cannot simultaneously use the
+actual nearest-grid pocket floor and preserve the previous promise that no V
+move starts above the declared surface. No expectation was relaxed.
+
+Repaired V coverage discards every segment whose two emitted endpoints are Z0
+before adding the flat-tip radius. Surface endpoints of adjoining negative-Z
+segments bound their below-surface closure; an entirely surface-level traverse
+cannot certify any removed stock. The synthetic Alfa Slab One Ava ring with a
+0.2 mm tip now refuses vcarve-coverage-insufficient. Pointed-bit corpus replay
+results and logs are recorded in the run-directory handoff and evidence.
+
+Bowl and roundover usable reach, including roundover admission, compare both
+sides on the four-decimal writer grid. General cutting reach compares the total
+tip depth and cutting reach plus datum offset on that same grid, replacing the
+old one-quantum slack. Equal fractional reach publishes; a real extra quantum
+still refuses. Declared bowl requests still must fit the installed reach before rounding
+(the existing B5 refusal); emitted-depth comparisons use the writer grid.
+Stock-floor and installed-envelope policies retain their own conservative bounds.
+
+TRACED: engine/test/review08.test.js pins the reader cases and the paired fin
+controls. Verification results are MEASURED in the run-directory EVIDENCE.md;
+all work remains pending the driver's verification.
