@@ -397,7 +397,12 @@ function checkFillDepths(doc, profile, jobs, result) {
         Math.abs(area(q.points)) < Math.abs(area(outer.points)) &&
         contains(q.points, { x: p.points[0][0], y: p.points[0][1] })));
     const minimum = Math.max(fill.minCarveDepthMm, profile.fillPolicy[fill.kind + 'MinDepthMm']);
-    const plane = (jobs.get(layer.id)?.startDepth ?? 0) + minimum;
+    const start = jobs.get(layer.id)?.startDepth ?? 0;
+    // Cuts carry four decimal places. Round the required plane upward to
+    // that grid, allowing holding.js's 1e-9 mm slack for floating-point ties.
+    // A fractional-grid minimum still needs the next deeper written plane;
+    // the measuring plane must never be shallower than the starting floor.
+    const plane = Math.max(start, Math.ceil((start + minimum - 1e-9) * 1e4) / 1e4);
     const sweeps = [...jobs.values()].filter(j => j.layer.id === layer.id || j.parentId === layer.id)
       .flatMap(j => cutSweep(j, plane, { strict: false, inner: true }));
     const removed = clipRegions(sweeps, [], Clipper.ClipType.ctUnion);

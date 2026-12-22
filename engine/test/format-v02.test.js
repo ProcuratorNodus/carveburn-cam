@@ -29,24 +29,42 @@ for (const fixture of require('./fixtures/manifest.json')) {
 const { tmpdir } = require('node:os');
 const { runDesign } = require('../src/job');
 const { toolsFor } = require('./support/cutter-data');
+const { holdingTools, holdingProfile } = require('./support/holding-data');
 // Geometry/recipe admission is implemented; other engineRefusal codes await later units.
 for (const fixture of require('./fixtures/manifest.json').filter(f => f.schema === 'accept')) {
   test('admission or unsupported intent prevents publication: ' + fixture.file, async t => {
     const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-v02-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const doc = JSON.parse(fs.readFileSync(path.join(fixtures, fixture.file)));
-    const tools = toolsFor(doc);
+    const namedRefusal = ['fill-depth-insufficient', 'edge-inaccessible'].includes(fixture.engineRefusal);
+    const profile = holdingProfile();
+    const tools = namedRefusal ? holdingTools() : toolsFor(doc);
+    if (namedRefusal) {
+      profile.workMm.x = profile.workMm.y = 500;
+      profile.jig.originMm = [250, 250];
+      profile.jig.xyWindowMm = { minX: -200, maxX: 200, minY: -200, maxY: 200 };
+      profile.fixtures[0].id = doc.holding.fixtureRequirement;
+      Object.assign(tools[0], { diameterMm: 19.05, cornerRadiusMm: 6.35 });
+      tools[0].materials.maple.stepover = 0.3;
+      tools[3].diameterMm = 12.7;
+      tools[3].cutLengthMm = 25;
+    }
+    const profilePath = path.join(root, 'profile.json');
+    fs.writeFileSync(profilePath, JSON.stringify(profile));
     const owed = ['tool-geometry-incomplete', 'tool-recipe-incomplete'].includes(fixture.engineRefusal);
     if (fixture.engineRefusal === 'tool-geometry-incomplete') for (const tool of tools) delete tool.envelope;
     if (fixture.engineRefusal === 'tool-recipe-incomplete') for (const tool of tools) delete tool.materials.maple.plunge;
     const toolsPath = path.join(root, 'tools.json');
     fs.writeFileSync(toolsPath, JSON.stringify(tools));
     const result = await runDesign({ designPath: path.join(fixtures, fixture.file),
-      toolsPath, profilePath: path.join(fixtures, 'profile-test.json'), outDir: root });
+      toolsPath, profilePath, outDir: root });
     assert.equal(result.ok, false);
     assert.deepEqual(result.files, []);
     assert.deepEqual(result.toolpaths, []);
-    if (owed) {
+    if (namedRefusal) {
+      assert.ok(result.checks.some(c => c.code === fixture.engineRefusal), JSON.stringify(result.checks));
+      assert.ok(!result.checks.some(c => c.code === 'holding-unverified'), JSON.stringify(result.checks));
+    } else if (owed) {
       for (const layer of doc.layers.filter(l => ['bowl', 'roundover'].includes(l.tool.kind))) {
         assert.deepEqual(result.checks.filter(c => c.layer === layer.id).map(c => c.code), [fixture.engineRefusal]);
       }
