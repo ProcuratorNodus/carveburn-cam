@@ -379,7 +379,10 @@ function checkLayer(layer, index, ids, withinStock, region, tolerance, addCheck,
     optional.tabs = object;
   }
   if (layer?.operation === 'v-carve') Object.assign(optional, { depthLimitMm: positive, floorTool: object, startDepthMm: value => v02 ? Number.isFinite(value) && value >= 0 : value === 0 });
-  if (v02 && layer?.operation === 'v-carve') optional.floorLayerId = nonempty;
+  if (v02 && ['v-carve', 'pocket', 'engrave'].includes(layer?.operation)) {
+    optional.floorLayerId = nonempty;
+    optional.startDepthMm = value => Number.isFinite(value) && value >= 0;
+  }
   if (v02 && layer?.operation === 'edge-roundover') required.retainedSide = oneOf('inside');
   if (v02 && layer?.operation === 'perimeter-channel') required.widthMm = positive;
   if (!fields(layer, label, required, optional, invalid)) return;
@@ -421,9 +424,10 @@ function checkV02(doc, report) {
   for (const layer of doc.layers) {
     const fail = code => report(code, code + ': ' + layer.id, layer.id);
     if (layer.operation === 'bowl-pocket' && layer.depthMm < layer.tool.cornerRadiusMm) fail('bowl-depth-below-radius');
-    if (layer.operation === 'v-carve') {
+    if (['v-carve', 'pocket', 'engrave'].includes(layer.operation)) {
       const start = layer.startDepthMm ?? 0, parent = layers.get(layer.floorLayerId);
       if (start > 0 ? !parent || !['pocket', 'bowl-pocket'].includes(parent.operation) || start !== parent.depthMm : layer.floorLayerId !== undefined) fail('floor-reference-invalid');
+      if (start > 0 && layer.operation !== 'v-carve' && layer.depthMm <= start) fail('floor-reference-invalid');
       if (start >= doc.blank.thicknessMm - (doc.limits?.minFloorMm ?? 3)) fail('depth-beyond-stock');
     }
     const deps = [...(layer.after ?? []), ...(layer.floorLayerId ? [layer.floorLayerId] : [])];

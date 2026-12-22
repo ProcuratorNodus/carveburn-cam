@@ -291,8 +291,10 @@ function startPocket(doc, layer) {
       pocket.depthMm !== layer.startDepthMm) {
     throw Object.assign(new Error('Floor reference must name a pocket or bowl pocket at exactly the start depth'), { code: 'floor-reference-invalid' });
   }
-  if (clipRegions(regionGrid(layer.geometry), regionGrid(pocket.geometry), Clipper.ClipType.ctDifference).length) {
-    throw Object.assign(new Error('V-carve region leaves the referenced flat floor'), { code: 'floor-carve-outside-flat' });
+  // Engrave geometry is a centreline, possibly open. Its complete cutter
+  // sweep is checked after generation instead of treating it as a filled area.
+  if (layer.operation !== 'engrave' && clipRegions(regionGrid(layer.geometry), regionGrid(pocket.geometry), Clipper.ClipType.ctDifference).length) {
+    throw Object.assign(new Error(`${layer.operation === 'v-carve' ? 'V-carve' : 'Pocket'} region leaves the referenced flat floor`), { code: 'floor-carve-outside-flat' });
   }
   return [pocket.id];
 }
@@ -708,12 +710,12 @@ function cutBoxes(list, plane) {
 function floorConflicts(doc, jobs) {
   const conflicts = [];
   for (const job of jobs.values()) {
-    if (job.role !== 'v' || !job.supportingPocketIds?.length) continue;
+    if ((job.parentId && job.role !== 'v') || !job.supportingPocketIds?.length) continue;
     // The parent surface is the emitted floor, never the upward-rounded V start.
     const surface = jobs.get(job.supportingPocketIds[0]).depth;
-    const others = doc.layers.filter(other => other.id !== job.layer.id && !job.supportingPocketIds.includes(other.id));
+    const others = doc.layers.filter(other => other.id !== job.layer.id && other.floorLayerId !== job.layer.id && !job.supportingPocketIds.includes(other.id));
     if (!others.length) continue;
-    const children = [...jobs.values()].filter(j => j.parentId === job.layer.id);
+    const children = [...jobs.values()].filter(j => (j.parentId ?? j.layer.id) === job.layer.id);
     // Protect the floor under the child's entire in-stock cutting envelope,
     // including the wider V sides above the floor. Other actors must actually
     // remove material below the supporting surface to invalidate that support.
@@ -1204,7 +1206,25 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         } catch (error) { report(result, generationErrorCode(error), error.message, layer.id); }
         continue;
       }
-      jobs.set(layer.id, { layer, tool, depth, recipe });
+      let floorStart = {};
+      if (layer.startDepthMm > 0) {
+        try {
+          const supportingPocketIds = startPocket(doc, layer);
+          const parentFloor = doc.layers.find(p => p.id === layer.floorLayerId);
+          const startDepth = emittedFloorDepth(parentFloor);
+          if (parentFloor.operation === 'pocket' && startDepth + 1e-9 < layer.startDepthMm) flatStartRefusals.push(layer.id);
+          if (!(depth > startDepth)) throw Object.assign(new Error('Written final depth must be below the starting floor'), { code: 'floor-reference-invalid' });
+          if (Number((depth + (doc.limits?.minFloorMm ?? 3)).toPrecision(15)) > doc.blank.thicknessMm) {
+            throw Object.assign(new Error('Written final depth leaves less than the minimum stock floor'), { code: 'depth-beyond-stock' });
+          }
+          floorStart = { startDepth, supportingPocketIds };
+          result.layers.find(l => l.id === layer.id).startDepthMm = startDepth;
+        } catch (error) {
+          report(result, generationErrorCode(error), error.message, layer.id);
+          continue;
+        }
+      }
+      jobs.set(layer.id, { layer, tool, depth, recipe, ...floorStart });
     }
     if (doc.version === '0.2') {
       for (const { tool, layer, parentId } of jobs.values()) {
@@ -1252,19 +1272,19 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           minZ = Math.min(minZ, -depth);
           const index = doc.layers.findIndex(l => l.id === (parentId ?? id));
           try {
-            if (supportingPocketIds?.length) {
-              const region = regionGrid(jobs.get(parentId).layer.geometry);
+            if (supportingPocketIds?.length && layer.operation !== 'engrave') {
+              const region = regionGrid(jobs.get(parentId ?? id).layer.geometry);
               const covered = supportingPocketIds.some(pocketId => {
                 const sweep = clearedPockets.get(pocketId);
                 return sweep && clipRegions(region, sweep, Clipper.ClipType.ctDifference).length === 0;
               });
               if (!covered) {
-                report(result, 'floor-carve-outside-flat', 'V-carve region leaves the actual cleared flat pocket floor', parentId);
+                report(result, 'floor-carve-outside-flat', `${parentId ? 'V-carve' : 'Pocket'} region leaves the actual cleared flat pocket floor`, parentId ?? id);
                 continue;
               }
             }
             // Generate floor clearing relative to its own surface, then translate.
-            const relativeDepth = flatPocket ? flatPocket.depthMm : depth;
+            const relativeDepth = flatPocket ? flatPocket.depthMm : !vPaths && startDepth > 0 ? round4(depth - startDepth) : depth;
             const tabTop = layer.tabs ? tabTopFor(layer, doc.blank.thicknessMm) : 0;
             if (!validateTabs(result, layer, doc.blank.thicknessMm, depth, tabTop)) continue;
             const paths = layer.operation === 'drill' ? layer.geometry.map(drillSquare) : layer.geometry;
@@ -1327,6 +1347,11 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             }
             if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
             else if (!vPaths && !flatPocket && !bowl && !roundover && !channel && !release) contourChecks(result, layer, group, tabTop, tool);
+            // Pocket and engrave passes are generated relative to the floor.
+            // Translate before proving the physical sweep, just like V paths.
+            if (startDepth > 0 && !vPaths && !flatPocket) {
+              for (const line of cuttingLines(group)) for (const p of line.geometry.vertices) p.z = round4(p.z - startDepth);
+            }
             if (supportingPocketIds?.length) {
               group.updateMatrixWorld(true);
               const runs = cuttingLines(group).map(line => line.geometry.vertices.map(vertex => line.localToWorld(vertex.clone())));
@@ -1347,7 +1372,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
                 return envelope.length > 0 && !clipRegions(envelope, sweep, Clipper.ClipType.ctDifference).length;
               });
               if (!proved && failure === 'envelope') report(result, 'tool-envelope-collision', `Tool ${tool.id} shank or holder meets the bowl surface above the label floor`, parentId ?? id);
-              else if (!proved) report(result, 'floor-carve-outside-flat', 'Cutter swept envelope leaves the proved flat floor', parentId);
+              else if (!proved) report(result, 'floor-carve-outside-flat', 'Cutter swept envelope leaves the proved flat floor', parentId ?? id);
             }
             if (doc.version === '0.2') {
               // Use generated paths for every removal, including open engraving,
@@ -1382,11 +1407,16 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             writtenIds.push(id);
-            const body = channel || release ? holdingBody(channel ?? release, recipe, profile.clearanceMm.min) : roundover ? roundoverBody(roundover, recipe, Math.max(profile.clearanceMm.min, recipe.clearanceMm)) : adaptBody(toolpathGcode(output, index, post), recipe,
+            let body = channel || release ? holdingBody(channel ?? release, recipe, profile.clearanceMm.min) : roundover ? roundoverBody(roundover, recipe, Math.max(profile.clearanceMm.min, recipe.clearanceMm)) : adaptBody(toolpathGcode(output, index, post), recipe,
               vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined);
+            if (startDepth > 0 && !vPaths && !flatPocket) {
+              // Retain the checker's ban on subzero rapids. Feed through the
+              // proved air to the floor before plunging the first depth step.
+              body = body.replace(/^G0 Z0$/gm, `G0 Z0\nG1 F${recipe.plunge} Z${(-startDepth).toFixed(4)}; Approach cleared floor`);
+            }
             const emitted = jobs.get(id);
             emitted.cuts = emittedCuts(body);
-            if (supportingPocketIds?.length) {
+            if (supportingPocketIds?.length && layer.operation !== 'engrave') {
               // Bound the emitted below-floor footprint, including one writer
               // Z quantum. Wide cones amplify that quantum beyond XY tolerance.
               const owner = parentId ? jobs.get(parentId) : emitted;
