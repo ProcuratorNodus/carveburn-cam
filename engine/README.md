@@ -14,4 +14,9 @@ from the floor, feeding through cleared air to that floor before plunging.
 The result layer reports the emitted `startDepthMm`. Invalid references refuse
 `floor-reference-invalid`; leaving the actual cleared floor (including an
 island, rounded corner or bowl fillet) refuses `floor-carve-outside-flat`.
+A parent may itself be a child, so floors stack to any depth. Every conflict
+and tool-envelope check walks the whole floor chain: a layer's own chain
+(its floors and the layers stacked on it) is never a conflict against it, while
+any other layer that removes material below a chain floor still refuses
+`layer-conflict`.
 Omitting both fields retains surface cutting; design 0.1 is unchanged.
