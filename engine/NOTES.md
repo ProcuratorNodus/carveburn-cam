@@ -1091,3 +1091,31 @@ paths. The original P1 and P3 formulas assume datum-frame program Z; separate
 copies explicitly adapt only their frame conversions/labels to tip-frame Z.
 Both versions and their logs are retained so those obsolete assumptions are
 visible. The run's EVIDENCE.md records the results and the final suite gate.
+
+## CB-BOWLV2-FF: emitted bowl cavity and a shared floor datum
+
+Floor clearance uses the final bowl's emitted pass levels and each pass's
+finite flute interval. Non-cutting shanks never count as removed material.
+The height proof partitions at pass starts, fillet ends, flute ends and child
+profile changes; both one-sided flute-end limits are retained. Within each
+interval the deepest active flute supplies the widest concave radius, so the
+maximum required inset occurs at an endpoint.
+
+Bowl floor children resolve their datum with the same depth rounding as their
+parent, including flat floor clearing, installed envelope and fill checks.
+Flat-pocket parents retain their existing declared-start rounding contract.
+Exact declared parent/child depth equality remains required. Contact at stock
+top is included. Non-cutting sections reserve one writer Z quantum (0.0001 mm),
+and the emitted below-floor footprint is bounded against the label with that
+quantum's radial amplification. This conservatively refuses both 179.5 degree
+boundary controls: one quantum is about 0.0229 mm laterally, beyond their
+0.02 mm geometry tolerance. The fractional shank control also cannot certify
+separation by just one quantum.
+
+`bowl-emitted-floor.test.js` pins the three review refusals, grid controls,
+long-flute publication, curved-fillet contact and fractional flat/V datums.
+The shared label runner additionally checks publications using an independent
+sampled solid-removal oracle over final NC preview coordinates, finite flutes,
+horizontal segments and vertical entries. It samples tool discs and heights,
+including both sides of flute ends; it is regression evidence rather than a
+continuous geometric proof. Existing analytic and floor-coverage tests remain.

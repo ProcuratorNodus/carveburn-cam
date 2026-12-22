@@ -1,20 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
 
-// How far a cutter working on a bowl floor must stay from the bowl's
-// specified surface. Heights are measured above the bowl's floor plane. At
-// height z the bowl cavity is the bit-centre region grown by the bowl bit's
-// own radius at that height (the fillet up to the corner radius, then the
-// full radius). A cutter whose tip is at height `tip` has, at height z, the
-// radius of its profile u = z - tip above the tip: the cone of a V (capped at
-// its diameter), a flat bit's cylinder, then its shank and holder.
-//
-// The cutter disc of radius rc fits the cavity of radius rb around a centre
-// when that centre lies at least rc - rb inside the bit-centre region. The
-// required inset is the largest rc - rb over the heights the cutter occupies.
-// Between the breakpoints below, rb is concave in z (the fillet arc, then a
-// constant) and rc is linear or constant, so rc - rb is convex and its largest
-// value is at a breakpoint: no height is sampled.
+// Clearance above a bowl floor, using the finite cutting intervals at the
+// emitted pass levels. Heights are relative to the emitted final floor.
 
 const { cutterGeometry } = require('./cutters');
 
@@ -42,25 +30,33 @@ function uBreakpoints(tool) {
   return points.filter(Number.isFinite);
 }
 
-// Bowl cavity radius at height z above the floor plane. Above the fillet the
-// wall is cut at the full bit radius by every pass up to the stock top.
-function bowlRadiusAt(bowlTool) {
+// All passes use the same tracks. At a height, only the finite cutting
+// interval of a pass contributes air; a shank never contributes removal.
+// The final pass covers the centre region with flat discs. Every radius here
+// is at least that flat radius, so those tracks also cover its dilation.
+function bowlRadiusAt(bowlTool, topMm, levels = [topMm]) {
   const geometry = cutterGeometry(bowlTool);
-  return z => geometry.cuttingRadiusAtHeight(Math.min(Math.max(z, 0), bowlTool.cornerRadiusMm));
+  return z => Math.max(0, ...levels.map(depth => geometry.cuttingRadiusAtHeight(z - topMm + depth)));
 }
 
-// The inset from the bit-centre region a cutter with its tip at height `tip`
-// (negative: below the floor plane) needs for every height up to topMm.
-// marginMm is negative when the cutter is always narrower than the cavity;
-// heightMm is where it comes closest to the surface.
-function contactMargin(tool, bowlTool, tip, topMm) {
-  const rb = bowlRadiusAt(bowlTool);
-  const heights = new Set([0, topMm, bowlTool.cornerRadiusMm, ...uBreakpoints(tool).map(u => tip + u)]);
+// On each interval the deepest active pass has the largest radius. Its
+// fillet is concave (then constant), so cutter radius minus cavity radius is
+// convex. Evaluate both ends with that interval's active passes: this retains
+// the narrower one-sided limit when a flute ends, without a sampling epsilon.
+function contactMargin(tool, bowlTool, tip, topMm, levels = [topMm]) {
+  const geometry = cutterGeometry(bowlTool);
+  const heights = [...new Set([0, topMm, ...uBreakpoints(tool).map(u => tip + u),
+    ...levels.flatMap(d => [topMm - d, topMm - d + bowlTool.cornerRadiusMm, topMm - d + bowlTool.cutLengthMm])])]
+    .filter(z => z >= 0 && z <= topMm).sort((a, b) => a - b);
   let best = { marginMm: -Infinity, heightMm: 0 };
-  for (const z of heights) {
-    if (!(z >= 0 && z <= topMm)) continue;
-    const margin = cutterRadiusAtU(tool, z - tip) - rb(z);
-    if (margin > best.marginMm) best = { marginMm: margin, heightMm: z };
+  for (let i = 1; i < heights.length; i++) {
+    const mid = (heights[i - 1] + heights[i]) / 2;
+    const active = levels.filter(d => mid - topMm + d >= 0 && mid - topMm + d <= bowlTool.cutLengthMm);
+    for (const z of [heights[i - 1], heights[i]]) {
+      const rb = Math.max(0, ...active.map(d => geometry.cuttingRadiusAtHeight(Math.max(0, Math.min(bowlTool.cutLengthMm, z - topMm + d)))));
+      const margin = cutterRadiusAtU(tool, z - tip) - rb;
+      if (margin >= best.marginMm) best = { marginMm: margin, heightMm: z };
+    }
   }
   return best;
 }

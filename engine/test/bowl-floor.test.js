@@ -34,6 +34,7 @@ async function run(t, doc, tools = [h.bowlTool(), vTool()]) {
   for (const [name, value] of Object.entries({ design: doc, tools, profile })) fs.writeFileSync(path.join(root, name + '.json'), JSON.stringify(value));
   const result = await runDesign({ designPath: path.join(root, 'design.json'), toolsPath: path.join(root, 'tools.json'),
     profilePath: path.join(root, 'profile.json'), outDir: path.join(root, 'out') });
+  require('./support/emitted-bowl-oracle').verifyEmittedBowl(result, doc, tools);
   return { result, dir: path.join(root, 'out', doc.id.slice(0, 8)) };
 }
 const box = (x, y, w, height) => ({ closed: true, points: [[x, y], [x + w, y], [x + w, y + height], [x, y + height]] });

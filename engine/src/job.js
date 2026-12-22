@@ -397,7 +397,7 @@ function checkFillDepths(doc, profile, jobs, result) {
         Math.abs(area(q.points)) < Math.abs(area(outer.points)) &&
         contains(q.points, { x: p.points[0][0], y: p.points[0][1] })));
     const minimum = Math.max(fill.minCarveDepthMm, profile.fillPolicy[fill.kind + 'MinDepthMm']);
-    const plane = (layer.startDepthMm ?? 0) + minimum;
+    const plane = (jobs.get(layer.id)?.startDepth ?? 0) + minimum;
     const sweeps = [...jobs.values()].filter(j => j.layer.id === layer.id || j.parentId === layer.id)
       .flatMap(j => cutSweep(j, plane, { strict: false, inner: true }));
     const removed = clipRegions(sweeps, [], Clipper.ClipType.ctUnion);
@@ -493,6 +493,11 @@ function checkClearanceWebs(doc, profile, jobs) {
   }
   return checks;
 }
+// Bowl depths round toward retained stock. Bowl children share this exact
+// emitted datum.
+function emittedFloorDepth(layer) {
+  return Math.floor(layer.depthMm * 1e4) / 1e4;
+}
 function toolClearance(doc, jobs, result) {
   for(const job of jobs.values()) {
     // Bowl admission already proves per-pass cutting reach and the installed
@@ -510,12 +515,13 @@ function toolClearance(doc, jobs, result) {
       report(result,'tool-geometry-incomplete',`Tool ${tool.id} needs a coherent installed shank and holder envelope`,id); continue;
     }
     for(const section of [e.shank,e.holder]) {
-      if(job.depth<=section.bottomMm+datumOffset) continue;
+      if(job.depth<section.bottomMm+datumOffset) continue;
       // The bottom of a cylindrical section is its deepest contact. Use the
       // full segment at its deepest Z: a conservative bound on a sloping move.
+      // Contact exactly at the stock top counts (REVIEW-BOWLV2 R-02).
       for(const [a,b] of job.cuts ?? []) {
         const plane=Math.max(-a[2],-b[2])-section.bottomMm-datumOffset;
-        if(plane<=0) continue;
+        if(plane<0) continue;
         const sweep=offsetPaths([[gridPoint({x:a[0],y:a[1]}),gridPoint({x:b[0]+0.0001,y:b[1]})]],Math.ceil(section.diameterMm/2*clipScale)+2,Clipper.EndType.etOpenRound);
         const parent=job.supportingPocketIds?.map(id=>jobs.get(id)).filter(Boolean) ?? [];
         const air=[...parent,job].flatMap(j=>cutSweep(j,plane,{strict:false,reserve:-2}));
@@ -538,6 +544,15 @@ function toolClearance(doc, jobs, result) {
 // inset of its deeper end, which a shallower point never exceeds.
 // `floorStart` is the depth of the floor plane in the group's own z.
 const stepMm = 0.02;
+// Reserve one emitted coordinate quantum at non-cutting contacts. A section
+// one grid unit above the rim cannot be certified as separated from stock.
+function guardedEnvelope(tool) {
+  const envelope = { ...tool.envelope };
+  for (const name of ['shank', 'holder']) {
+    if (envelope[name]) envelope[name] = { ...envelope[name], bottomMm: envelope[name].bottomMm - 0.0001 };
+  }
+  return { ...tool, envelope };
+}
 function bowlFloorClear(runs, sweep, support, tool, floorStart, toleranceMm) {
   // Split a sloping segment so that no piece drops more than stepMm: each piece
   // then takes the radius and inset of its deeper end.
@@ -570,7 +585,7 @@ function bowlFloorClear(runs, sweep, support, tool, floorStart, toleranceMm) {
   const topMm = support.depth;
   const insets = new Map();
   for (const [tip, segments] of buckets(t => Math.floor(t / stepMm) * stepMm)) {
-    const { marginMm } = contactMargin(tool, support.tool, tip, topMm);
+    const { marginMm } = contactMargin(tool, support.tool, tip, topMm, support.bowl.levels);
     const units = Math.ceil((marginMm + toleranceMm) * clipScale);
     // Erode by a positive margin (plus the grid reserve); grow only by what the
     // cutter is narrower than the cavity (less the reserve).
@@ -951,8 +966,11 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         try {
           const supportingPocketIds = startPocket(doc, layer);
           if (layer.startDepthMm > 0 && (tool.tipDiameterMm ?? 0) !== 0) throw Object.assign(new Error('Floor V-carve requires an actual zero tip'), { code: 'operation-not-supported' });
-          // Round toward the floor: no written V point may be above the requested start.
-          const startDepth = Math.ceil((layer.startDepthMm ?? 0) * 1e4) / 1e4;
+          // Resolve the emitted bowl floor independently of document order.
+          // Flat-pocket children retain their existing declared-start rounding;
+          // exact declared-depth equality is checked above.
+          const parentFloor = doc.layers.find(p => p.id === layer.floorLayerId);
+          const startDepth = parentFloor?.operation === 'bowl-pocket' ? emittedFloorDepth(parentFloor) : Math.ceil((layer.startDepthMm ?? 0) * 1e4) / 1e4;
           const material = tool.materials[doc.blank.material];
           const recipe = { ...material, stepdownMm: Math.floor(material.stepdownMm * 1e4 + 1e-7) / 1e4 };
           const floorTool = layer.floorTool ? matchTool(layer.floorTool, tools, doc.blank.material) : undefined;
@@ -980,7 +998,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             passDepthMm: recipe.stepdownMm, flatToolDiameterMm: floorTool?.diameterMm
           });
           const summary = result.layers.find(l => l.id === layer.id);
-          Object.assign(summary, { limitMm: carved.limitedBy === 'stock'
+          Object.assign(summary, { ...(parentFloor ? { startDepthMm: startDepth } : {}), limitMm: carved.limitedBy === 'stock'
             ? Number((declaredStockBudget - (doc.limits?.minFloorMm ?? 3)).toPrecision(15))
             : carved.limitMm, limitedBy: carved.limitedBy });
           if (carved.limitedBy !== 'look') report(result, 'depth-limited', 'V-carve depth is limited by ' + carved.limitedBy, layer.id, 'warning');
@@ -1021,7 +1039,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
       const requestedDepth = layer.operation === 'perimeter-channel' ? channelDepth(doc) :
         layer.through ? doc.blank.thicknessMm + profile.breakthroughMm : layer.depthMm;
-      const depth = layer.operation === 'bowl-pocket' ? Math.floor(requestedDepth * 1e4) / 1e4 : round4(requestedDepth);
+      const depth = layer.operation === 'bowl-pocket' ? emittedFloorDepth(layer) : round4(requestedDepth);
       const material = tool.materials[doc.blank.material];
       const release = doc.holding?.mode === 'channel-skin' && layer.id === doc.holding.releaseLayerId;
       const recipe = { ...material, stepdownMm: layer.operation === 'perimeter-channel' || release ? Math.floor(material.stepdownMm*1e4+1e-8)/1e4 : round4(material.stepdownMm) };
@@ -1194,9 +1212,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
                 // A bowl floor is checked against the cutter's real radius at
                 // each height; a flat pocket keeps the complete cutter disc.
                 if (support?.bowl) {
-                  const floorStart = flatPocket ? 0 : startDepth, cutting = { ...tool, envelope: undefined };
+                  const floorStart = flatPocket ? 0 : support.depth, cutting = { ...tool, envelope: undefined };
                   if (!bowlFloorClear(runs, sweep, support, cutting, floorStart, doc.geometryToleranceMm)) return false;
-                  if (tool.envelope && !bowlFloorClear(runs, sweep, support, tool, floorStart, doc.geometryToleranceMm)) { failure = 'envelope'; return false; }
+                  if (tool.envelope && !bowlFloorClear(runs, sweep, support, guardedEnvelope(tool), floorStart, doc.geometryToleranceMm)) { failure = 'envelope'; return false; }
                   return true;
                 }
                 const grid = runs.map(run => run.map(gridPoint));
@@ -1243,6 +1261,18 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined);
             const emitted = jobs.get(id);
             emitted.cuts = emittedCuts(body);
+            if (supportingPocketIds?.length) {
+              // Bound the emitted below-floor footprint, including one writer
+              // Z quantum. Wide cones amplify that quantum beyond XY tolerance.
+              const owner = parentId ? jobs.get(parentId) : emitted;
+              const guarded = { ...emitted, sweeps: new Map(), tool: tool.kind === 'v' ?
+                { ...tool, tipDiameterMm: (tool.tipDiameterMm ?? 0) + 2 * 0.0001 * Math.tan(tool.angleDeg * Math.PI / 360) } : tool };
+              const removal = cutSweep(guarded, startDepth, { strict: false });
+              const allowed = offsetPaths(regionGrid(owner.layer.geometry), Math.floor(doc.geometryToleranceMm * clipScale) - 4, Clipper.EndType.etClosedPolygon);
+              if (clipRegions(removal, allowed, Clipper.ClipType.ctDifference).length) {
+                report(result, 'floor-carve-outside-flat', 'Emitted below-floor footprint cannot be proved inside the label at writer precision', parentId ?? id);
+              }
+            }
             if (supportingPockets.has(id)) {
               // Prove only the physical flat cross-section of emitted parent
               // cuts. The bowl's published floor additionally excludes fillets.
