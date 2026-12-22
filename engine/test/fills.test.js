@@ -147,13 +147,23 @@ test('review R-01: floor at 2.1 with cap 0.8 publishes at written Z-2.9000', asy
 test('review R-01 partner: floor at 2.1 with cap 0.7999 refuses', async t => {
   refuses((await run(t, cappedFloor(2.1, 0.8, 0.7999))).result, 'fill-depth-insufficient');
 });
-test('one-decimal floor/minimum sweep distinguishes exact caps from one writer quantum short', async t => {
+test('one-decimal floor/minimum sweep distinguishes exact caps from one writer quantum short (full with CB_FULL_SWEEP=1)', async t => {
+  const fullSweep = process.env.CB_FULL_SWEEP === '1';
+  const controlStarts = [0, 1.2, 8.0];
+  let pairs = 0;
   for (let tenth = 0; tenth <= 80; tenth++) for (const minimum of [0.3, 0.5, 0.8, 1.0]) {
-    for (const short of [false, true]) await t.test(`start ${tenth/10}, minimum ${minimum}, short ${short}`, async t => {
-      const { result } = await run(t, cappedFloor(tenth/10, minimum, minimum - (short ? 0.0001 : 0), true));
+    const start = tenth / 10;
+    // Keep every float sum that differs from the writer's four-decimal
+    // value, on either side, plus exact controls. Opt in to all 648 runs.
+    const plane = start + minimum;
+    if (!fullSweep && plane === Number(plane.toFixed(4)) && !controlStarts.includes(start)) continue;
+    pairs++;
+    for (const short of [false, true]) await t.test(`start ${start}, minimum ${minimum}, short ${short}`, async t => {
+      const { result } = await run(t, cappedFloor(start, minimum, minimum - (short ? 0.0001 : 0), true));
       if (short) refuses(result, 'fill-depth-insufficient'); else passes(result);
     });
   }
+  t.diagnostic(`${fullSweep ? 'Full sweep' : 'Float-tie subset and exact controls'}: ${pairs} pairs, ${pairs * 2} engine runs`);
 });
 test('a minimum between writer grid planes requires the deeper plane', async t => {
   refuses((await run(t, cappedFloor(2.1, 0.80001, 0.8))).result, 'fill-depth-insufficient');

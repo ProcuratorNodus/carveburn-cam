@@ -1140,6 +1140,26 @@ The shallow 0.3 mm V ring and bold nested island have opposite verdicts;
 removing hole exclusion makes that regression fail. The existing pocket
 hole/island publication control remains.
 
+## CB-FILL1E-FF2: default fill sweep subset
+
+The default `fills.test.js` sweep computes which `start + minimum` float
+sums differ from the writer's four-decimal value, in either direction, and
+keeps every such pair. It also keeps starts 0, 1.2 and 8.0 for every minimum
+as exact controls. Each selected pair still checks both the exact cap and
+its one-quantum-short refusal: 37 float-difference pairs plus 12 controls,
+98 engine runs in the default sweep.
+
+Set `CB_FULL_SWEEP=1` to run all 648 cases (81 starts from 0 through 8 in
+tenths, four minima, exact and short caps). From the repository root:
+
+```sh
+CB_FULL_SWEEP=1 node --test --test-name-pattern='one-decimal floor/minimum sweep' engine/test/fills.test.js
+```
+
+The test reports the selected pair/run counts. The dedicated review R-01
+regression and fractional-grid minimum tests remain in the default suite.
+Pending the driver's verification.
+
 The two shared `format-v02.test.js` refusal fixtures now have matching
 synthetic holding records and the review probe's installed tools/workspace.
 They must reach their manifest `engineRefusal` (fill-depth-insufficient or
