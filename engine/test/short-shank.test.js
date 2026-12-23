@@ -45,11 +45,11 @@ for (const kind of ['bowl', 'roundover']) {
   });
 }
 
-async function run(t, kind, state) {
+async function run(t, kind, state, version = '0.2') {
   const root = workspace(t);
   const doc = JSON.parse(fs.readFileSync(path.join(fixtures, 'accept-0.1.json')));
-  doc.version = '0.2';
-  doc.blank = { shape: 'rect', widthMm: 80, heightMm: 80, thicknessMm: 25, material: 'maple', origin: 'center' };
+  doc.version = version;
+  if (version === '0.2') doc.blank = { shape: 'rect', widthMm: 80, heightMm: 80, thicknessMm: 25, material: 'maple', origin: 'center' };
   const tool = install({ id: 'ava-' + kind, kind, diameterMm: 4, cutLengthMm: 2,
     ...(kind === 'v' ? { angleDeg: 90, tipDiameterMm: 0 } : {}),
     model: { id: 'ava-' + kind, version: '1', source: 'Synthetic Ava drawing' },
@@ -120,4 +120,8 @@ for (const [name, holderDiameterMm, depthMm, change] of [
     assert.deepEqual(result.toolpaths, []);
     assert.deepEqual(nc, []);
   });
+}
+
+for (const state of ['clear', 'collision', 'negative', 'zero-holder']) {
+  test(`0.1 flat: zero exposed shank pocket ${state}`, t => run(t, 'flat', state, '0.1'));
 }

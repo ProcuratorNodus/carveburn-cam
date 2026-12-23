@@ -1308,3 +1308,8 @@ Stock-floor and installed-envelope policies retain their own conservative bounds
 TRACED: engine/test/review08.test.js pins the reader cases and the paired fin
 controls. Verification results are MEASURED in the run-directory EVIDENCE.md;
 all work remains pending the driver's verification.
+
+- CB-ENV2: Both 0.1 and 0.2 designs run the same installed shank/holder clearance check; holder contact at the stock top is a collision.
+- CB-ENV2: Blind cuts reserve max(1 mm, requested minFloorMm or default 3 mm), with stock rounded down and floor/depths up to whole 0.0001 mm units.
+- CB-ENV2-FF: 0.2 admission also refuses, with depth-beyond-stock, a perimeter-channel skin under the 1 mm physical floor (that floor only, as the shop's channel check) and an edge-roundover radius over stock minus the normal floor budget (max(1, minFloorMm or 3), whole 0.0001 mm units). A floor under 1 mm no longer gets the field-invalid "floor must be less than stock" message unless the floor really reaches the stock.
+- CB-ENV2-FF: 0.2 ordering: the installed-holder check runs only after the other late checks (webs, floor conflicts) and only when the 0.2 block raised no error, so a document with a fill-depth error and a holder collision lists only the fill-depth error; it is refused either way.

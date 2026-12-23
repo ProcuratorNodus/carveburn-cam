@@ -1671,12 +1671,12 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           } catch (error) { report(result,generationErrorCode(error),error.message); }
         }
         checkFillDepths(doc,profile,jobs,result);
-        toolClearance(doc,jobs,result);
         result.checks.push(...checkClearanceWebs(doc,profile,jobs));
         for (const { layer, other } of floorConflicts(doc, jobs)) {
           report(result, 'layer-conflict', 'Layer ' + other + ' removes material the floor label depends on', layer);
         }
       }
+      if (!hasErrors(result)) toolClearance(doc, jobs, result);
     }
   }
   // Keep all ordinary diagnostics, including generated-program checks, before

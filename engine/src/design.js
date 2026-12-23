@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
 
-const { DEPTH_GRID_MM, MIN_V_DEPTH_MM } = require('./depth-grid');
+const { DEPTH_GRID_MM, MIN_V_DEPTH_MM, PHYSICAL_MIN_FLOOR_MM, effectiveMinFloorMm } = require('./depth-grid');
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const positive = value => Number.isFinite(value) && value > 0;
 const nonempty = value => typeof value === 'string' && value.length > 0;
@@ -37,7 +37,7 @@ function depthUnits(value, up = false) {
   return whole + (up && length % quantum > 0n ? 1n : 0n);
 }
 function stockAllowanceUnits(stock, floor, start = 0) {
-  return depthUnits(stock) - depthUnits(floor, true) - depthUnits(start, true);
+  return depthUnits(stock) - depthUnits(effectiveMinFloorMm(floor), true) - depthUnits(start, true);
 }
 function depthFitsStock(depth, stock, floor) {
   return depthUnits(depth, true) <= stockAllowanceUnits(stock, floor);
@@ -453,6 +453,9 @@ function checkV02(doc, report) {
         report('depth-beyond-stock', `Start depth must leave at least ${MIN_V_DEPTH_MM} mm of writable depth above the minimum floor`, layer.id);
       }
     }
+    if (layer.operation === 'edge-roundover' && depthUnits(layer.tool.radiusMm, true) > stockAllowanceUnits(doc.blank.thicknessMm, doc.limits?.minFloorMm ?? 3)) {
+      report('depth-beyond-stock', 'Roundover radius exceeds stock thickness minus minimum floor', layer.id);
+    }
     const deps = [...(layer.after ?? []), ...(layer.floorLayerId ? [layer.floorLayerId] : []), ...(releaseDeps.get(layer.id) ?? [])];
     dependencies.set(layer.id, deps);
     if (new Set(layer.after).size !== (layer.after?.length ?? 0)) fail('sequence-invalid');
@@ -500,6 +503,10 @@ function checkV02(doc, report) {
   } else {
     const c = layers.get(h.channelLayerId), e = layers.get(h.edgeLayerId), r = layers.get(h.releaseLayerId);
     if (h.skinMm >= doc.blank.thicknessMm) report('holding-region-removed', 'Skin must be thinner than stock');
+    else if (c?.operation === 'perimeter-channel' &&
+        Math.round((doc.blank.thicknessMm - h.skinMm) * 1e4) > Number(depthUnits(doc.blank.thicknessMm) - depthUnits(PHYSICAL_MIN_FLOOR_MM, true))) {
+      report('depth-beyond-stock', 'Channel skin must leave at least the physical minimum floor', c.id);
+    }
     if (c?.operation !== 'perimeter-channel' || e?.operation !== 'edge-roundover' || r?.operation !== 'profile' || r.side !== 'outside' || !r.through || r.tool.kind !== 'flat' || channels.length !== 1 || edges.length !== 1 || releases.length !== 1) report('holding-reference-invalid', 'Invalid channel, edge or release reference');
     if (r?.tabs) report('operation-not-supported', 'channel-skin holding cannot use release tabs');
     if (c?.operation === 'perimeter-channel' && e?.operation === 'edge-roundover' && r?.operation === 'profile') {
@@ -563,7 +570,10 @@ function readDesign(json) {
   const region = blankRegion(doc.blank, report);
   if (doc.limits) fields(doc.limits, 'limits', {}, { minFloorMm: positive, ...(v02 ? { minWebMm: positive } : {}) }, invalid);
   const floor = doc.limits?.minFloorMm ?? 3;
-  if (positive(doc.blank.thicknessMm) && positive(floor) && stockAllowanceUnits(doc.blank.thicknessMm, floor) <= 0n) invalid('Minimum floor must be less than stock thickness');
+  if (positive(doc.blank.thicknessMm) && positive(floor) && stockAllowanceUnits(doc.blank.thicknessMm, floor) <= 0n) {
+    if (floor >= doc.blank.thicknessMm) invalid('Minimum floor must be less than stock thickness');
+    report('depth-beyond-stock', 'Effective minimum floor leaves no writable depth in the stock');
+  }
   function withinStock(depth) {
     return depthFitsStock(depth, doc.blank.thicknessMm, floor);
   }
