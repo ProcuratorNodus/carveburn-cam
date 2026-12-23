@@ -414,7 +414,16 @@ function checkLayer(layer, index, ids, withinStock, region, tolerance, addCheck,
   if (v02 && ['bowl-pocket', 'edge-roundover', 'perimeter-channel'].includes(layer.operation) &&
       (layer.geometry.length < 1 || layer.operation !== 'bowl-pocket' && layer.geometry.length !== 1)) invalid('Invalid number of area contours');
   if (layer.floorTool) checkTool(layer.floorTool, `${label}.floorTool`, invalid, oneOf('flat'));
-  if (layer.tabs) fields(layer.tabs, `${label}.tabs`, { spacingMm: positive, widthMm: positive, heightMm: positive }, {}, invalid);
+  if (layer.tabs) {
+    if (v02 && Object.hasOwn(layer.tabs, 'placement')) {
+      // Q2 A: all placement sizing is required; the engine supplies no default.
+      const requiredPlacementSizing = { widthMm: positive, heightMm: positive, minPartWidthMm: positive };
+      fields(layer.tabs, `${label}.tabs`, { placement: oneOf('auto', 'fixed'), ...requiredPlacementSizing,
+        ...(layer.tabs.placement === 'fixed' ? { at: value => Array.isArray(value) && value.every(p =>
+          Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) } : {}) }, {}, invalid);
+      if (!layer.through || layer.tool.kind !== 'flat') invalid('tabs.placement requires a flat through profile');
+    } else fields(layer.tabs, `${label}.tabs`, { spacingMm: positive, widthMm: positive, heightMm: positive }, {}, invalid);
+  }
   if (positive(layer.depthMm) && withinStock && !withinStock(layer.depthMm)) {
     report('depth-beyond-stock', 'Blind depth exceeds stock thickness minus minimum floor');
   }

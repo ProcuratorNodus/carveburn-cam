@@ -1313,3 +1313,40 @@ all work remains pending the driver's verification.
 - CB-ENV2: Blind cuts reserve max(1 mm, requested minFloorMm or default 3 mm), with stock rounded down and floor/depths up to whole 0.0001 mm units.
 - CB-ENV2-FF: 0.2 admission also refuses, with depth-beyond-stock, a perimeter-channel skin under the 1 mm physical floor (that floor only, as the shop's channel check) and an edge-roundover radius over stock minus the normal floor budget (max(1, minFloorMm or 3), whole 0.0001 mm units). A floor under 1 mm no longer gets the field-invalid "floor must be less than stock" message unless the floor really reaches the stock.
 - CB-ENV2-FF: 0.2 ordering: the installed-holder check runs only after the other late checks (webs, floor conflicts) and only when the 0.2 block raised no error, so a document with a fill-depth error and a holder collision lists only the fill-depth error; it is refused either way.
+
+### CB-TABS-PLACE-E: document-based holding tabs
+
+TRACED `engine/src/tabs.js:103`, `:154`: new placement uses the document outline for
+corner windows, equal shares and snapping. Candidates use a deterministic
+0.25 mm search plus contour/turning events. Turning preference is measured on
+a document-derived compensated loop, independent of worker traversal. Both
+join rails must lie throughout the opened cutter cells; `holding.cellOpening`
+uses the existing round Clipper erosion/dilation. Other emitted cuts below
+the tab top exclude crossed candidates.
+
+TRACED `engine/src/job.js:140`: placement disables all three worker tab
+settings. After every operation is generated, the engine plans all tabs,
+splits loops at the footprint grown by the actual bit radius, moves their
+start into clear travel, and re-writes the bodies before the unchanged bridge
+and freed-region proofs. Parallel footprint ends preserve the requested
+bridge width across an inside curve; radial ends would taper toward its core.
+There is no retry for placement. Legacy spacing tabs retain their worker and
+widening branch. Q1 A is `AUTO_UNSOUND_SEVERITY` in tabs.js; Q2 A is
+`requiredPlacementSizing` in design.js, with no default for minPartWidthMm.
+
+MEASURED `engine/test/tabs-placement.test.js`: emitted NC covers the rounded
+rectangle, a serif hairline, 100 mm circle, block/round O cases, 25 mm star,
+snapping, traversal reversal, overlap/off-outline refusals, thin waste,
+crossing work, missing fixed points, multi-contour compensation, and identical
+reruns. A VM control also proves one worker run with tabs disabled.
+`engine/test/tabs-legacy-parity.cjs` compares complete published file bytes at
+a supplied revision and tip; the run evidence covers 30 distinct designs,
+including channel-skin and separately compiled synthetic Ava signs.
+
+TRACED `engine/src/design.js:207`: reversing an outer document contour still
+refuses geometry-orientation. Reversal tests change the worker traversal,
+keeping the admitted document winding. The block O's historic four-tab
+count differs from the new count formula (three with 6 mm tabs); the new test
+pins that formula and the fully cleared counter's zero tabs. These two design
+wording conflicts are recorded in the run handoff. All work remains pending
+the driver's verification.

@@ -178,6 +178,13 @@ function components(subject, removal) {
   return out;
 }
 
+// Shared cell opening for placement: both offsets use the holding proof's
+// round joins and integer grid. An empty erosion cannot support a width disc.
+function cellOpening(paths, diameterMm) {
+  const eroded = offset(paths, -diameterMm/2);
+  return eroded.length ? intersection(paths, offset(eroded, diameterMm/2)) : [];
+}
+
 // An area centroid may be outside a concave part or in its counter. A scan
 // between adjacent vertex heights yields a strictly interior witness instead.
 function regionPoint(paths) {
@@ -296,4 +303,4 @@ function freedRegions(doc, jobs, cutSweep, fixture, topology = releaseCells(doc,
   return result.sort((a,b) => order.get(a.layer)-order.get(b.layer) || a.at[0]-b.at[0] || a.at[1]-b.at[1]);
 }
 module.exports = { channelDepth, planChannel, planRelease, holdingBody, checkHolding, releaseDependencies,
-  releaseCells, cellDependencies, freedRegions };
+  releaseCells, cellDependencies, freedRegions, cellOpening };

@@ -16,6 +16,7 @@ const { planBowl, bowlGroup } = require('./bowl');
 const { contactMargin, cutterRadiusAtU } = require('./floorClearance');
 const { planRoundover, roundoverGroup, roundoverBody } = require('./roundover');
 const { channelDepth, planChannel, planRelease, holdingBody, checkHolding, releaseDependencies, releaseCells, cellDependencies, freedRegions } = require('./holding');
+const { planTabs, liftTabs } = require('./tabs');
 const { vCarveJob, floorCorners, linkFloorRows } = require('./vcarve');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -37,7 +38,7 @@ const vCarveErrors = new Set(['vcarve-coverage-insufficient', 'field-invalid', '
   'floor-carve-outside-flat', 'floor-reference-invalid', 'operation-not-supported', 'sequence-invalid',
   'feature-narrower-than-tool', 'floor-coverage-insufficient', 'bowl-depth-below-radius', 'tool-reach-insufficient',
   'tool-envelope-collision', 'edge-inaccessible', 'edge-boundary-mismatch', 'tool-recipe-incomplete', 'tool-geometry-incomplete',
-  'holding-region-removed', 'geometry-outside-blank']);
+  'holding-region-removed', 'geometry-outside-blank', 'part-unretained', 'tab-place-unsound']);
 const generationErrorCode = error => vCarveErrors.has(error.code) ? error.code : 'program-unsafe';
 
 function report(result, code, message, layer, severity = 'error', at) {
@@ -139,9 +140,9 @@ function camFor(layer, tool, recipe, profile, depth, tabTop) {
     camSpindleRpm: isFormTool(tool) || profile.spindle.mode === 'recipe' ? recipe.rpm : profile.spindle.rpm ?? 0,
     tRampPlunge: 'No',
     // The legacy worker measures tab depth upward from the final pass.
-    camTabDepth: layer.tabs ? depth + tabTop : 0,
-    camTabSpace: layer.tabs?.spacingMm ?? 0,
-    camTabWidth: layer.tabs?.widthMm ?? 0
+    camTabDepth: layer.tabs && !layer.tabs.placement ? depth + tabTop : 0,
+    camTabSpace: layer.tabs?.placement ? 0 : layer.tabs?.spacingMm ?? 0,
+    camTabWidth: layer.tabs?.placement ? 0 : layer.tabs?.widthMm ?? 0
   };
 }
 
@@ -1123,6 +1124,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   };
   // The 0.2 result shape carries the document's own production metadata.
   if (wireVersion === '0.2') result.production = { fills: structuredClone(doc?.fills ?? []), ...(doc?.finish ? { finish: structuredClone(doc.finish) } : {}) };
+  if (doc?.layers.some(l => l.tabs?.placement)) result.tabs = [];
   const destination = destinationFor(outDir, result.documentId);
   let profile, tools, unverified = false, retainingFixture, fixtureUnverified = false;
   try {
@@ -1527,7 +1529,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             let profileTabsProved;
-            if (doc.version === '0.2' && layer.operation === 'profile' && layer.through && layer.tabs) {
+            if (doc.version === '0.2' && layer.operation === 'profile' && layer.through && layer.tabs && !layer.tabs.placement) {
               // The worker measures raised travel, while the contract asks
               // for surviving bridge width. Curvature can shorten that bridge.
               // Widen only the raised interval, with a bounded re-plan, and
@@ -1559,7 +1561,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               continue;
             }
             if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
-            else if (!vPaths && !flatPocket && !bowl && !roundover && !channel && !release) contourChecks(result, layer, group, tabTop, tool);
+            else if (!vPaths && !flatPocket && !bowl && !roundover && !channel && !release)
+              contourChecks(result, layer.tabs?.placement ? { ...layer, tabs:undefined } : layer, group, tabTop, tool);
             // Pocket and engrave passes are generated relative to the floor.
             // Translate before proving the physical sweep, just like V paths.
             if (startDepth > 0 && !vPaths && !flatPocket) {
@@ -1611,7 +1614,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             if (fileHasErrors()) continue;
-            if (layer.through && layer.tabs && !(profileTabsProved ?? holdingTabsRemain(group, layer, tool, depth, tabTop, doc.geometryToleranceMm))) {
+            if (layer.through && layer.tabs && !layer.tabs.placement && !(profileTabsProved ?? holdingTabsRemain(group, layer, tool, depth, tabTop, doc.geometryToleranceMm))) {
               report(result, 'feature-narrower-than-tool', 'Full-depth cutter sweep leaves no adequate holding tab', id);
               continue;
             }
@@ -1630,6 +1633,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             }
             const emitted = jobs.get(id);
             emitted.cuts = emittedCuts(body);
+            if (layer.tabs?.placement) emitted.tabOutput = {output,index,tabTop};
             if (supportingPocketIds?.length && layer.operation !== 'engrave') {
               // Bound the emitted below-floor footprint, including one writer
               // Z quantum. Wide cones amplify that quantum beyond XY tolerance.
@@ -1658,6 +1662,29 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         // before. Only through work needs assembly deferred for cell ordering.
         if (needsCellOrder) generatedFiles.push({...file,layerIds:writtenIds});
         else assembleFile(file,writtenIds);
+      }
+      // New placement sees every complete cutter cell and every other cut
+      // below its top. Plan all layers before applying any lift, so neither
+      // generation order nor a worker's start/direction can affect positions.
+      if (!hasErrors(result) && doc.layers.some(l => l.tabs?.placement)) {
+        result.tabs = [];
+        try {
+          const completeTopology = releaseCells(doc,jobs,cutSweep);
+          const placement = planTabs(doc,jobs,cutSweep,completeTopology);
+          result.tabs = placement.tabs;
+          result.checks.push(...placement.checks);
+          if (!hasErrors(result)) for (const [id,footprints] of placement.plans) {
+            const job = jobs.get(id), { output,index,tabTop } = job.tabOutput;
+            const group = output.userData.inflated;
+            liftTabs(group,footprints,tabTop);
+            if (footprints.length && !holdingTabsRemain(group,job.layer,job.tool,job.depth,tabTop,doc.geometryToleranceMm)) {
+              report(result,'feature-narrower-than-tool','Full-depth cutter sweep leaves no adequate holding tab',id);
+              continue;
+            }
+            const body = adaptBody(toolpathGcode(output,index,post),job.recipe);
+            bodies.set(id,body); job.cuts = emittedCuts(body); job.sweeps = new Map();
+          }
+        } catch (error) { report(result,generationErrorCode(error),error.message); }
       }
       scheduled = generatedFiles;
       if (!hasErrors(result) && needsCellOrder) {

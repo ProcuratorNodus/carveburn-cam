@@ -36,7 +36,23 @@ Design 0.2 allows multiple flat, closed `profile` layers with `through: true`
 and `side: "outside"` or `"inside"`. Each can supply `tabs: { spacingMm,
 widthMm, heightMm }` using the existing stock-height and surviving-width
 checks; curved profiles may need longer raised travel to prove the requested
-bridge width. Alternatively, declare `holding: { mode: "fixture", fixtureId }`:
+bridge width. Design 0.2 also accepts `tabs: { placement: "auto", widthMm,
+heightMm, minPartWidthMm }`, or `placement: "fixed"` with `at: [[x,y], ...]`
+in blank millimetres. `spacingMm` cannot accompany `placement`; the engine
+does not default `minPartWidthMm`. Auto places on the document outline, away
+from corners, narrow parts on either side and cuts below the tab top. Auto
+needs two sound tabs per freed contour. Fixed points snap within 1 mm; overlapping
+tabs or gaps below one bit diameter refuse `field-invalid`. Fixed contours
+need at least two points; unsound positions warn `tab-place-unsound`, while
+auto refuses that code and offers its best candidates. Both modes still have
+to pass the physical holding proofs. The worker's tabs are off in these modes:
+the engine raises every pass touching the bridge footprint grown by the bit
+radius, starts loops outside it, and performs no widening retry.
+`result.tabs` records `{ layer, at, source: "auto"|"fixed", sound, why? }`, with
+`why` one of `corner`, `thin`, `crossed`, `short`. It is present only for designs
+using `placement`; on refusal the offered positions have not been cut. Legacy
+spacing tabs, design 0.1, and their result/G-code bytes keep their existing rule.
+Alternatively, declare `holding: { mode: "fixture", fixtureId }`:
 `fixtureId` selects one machine-profile `fixtures` record whose `verified`
 and `retainsAfterRelease` must both be `true`. This explicit id distinguishes
 the selected make-time fixture from the requirements used by the existing
