@@ -3,6 +3,13 @@
 The headless engine, including its JSON and other data files, is based on
 OpenBuilds CAM and licensed under AGPL-3.0. See the fork's [LICENSE](../LICENSE).
 
+An installed envelope may have no exposed shank:
+`shank.topMm === shank.bottomMm === cutLengthMm`, with `holder.bottomMm`
+at that same height. The holder must still have positive length; negative
+shank lengths are invalid. For form cutters, `usableReachMm` is then exactly
+`cutLengthMm`. Holder contact at the stock top is checked at full cutting
+depth, so accepting this geometry does not grant clearance from nearby walls.
+
 In design 0.2, `pocket` and `engrave` layers can use `floorLayerId` and
 `startDepthMm`, as V-carves do, to start on a pocket's cleared floor. The
 reference must name a `pocket` or a `bowl-pocket` with a flat floor under the

@@ -35,7 +35,9 @@ function validateCutter(tool) {
   need(e && e.pilot === false && e.bearing === false, 'envelope (no pilot or bearing)');
   for (const name of ['shank', 'holder']) {
     const s = e[name];
-    need(s && positive(s.diameterMm) && nonnegative(s.bottomMm) && positive(s.topMm) && s.topMm > s.bottomMm, `envelope.${name}`);
+    // A fully gripped shank has no exposed length; the holder still has volume.
+    need(s && positive(s.diameterMm) && nonnegative(s.bottomMm) && positive(s.topMm) &&
+      (name === 'shank' ? s.topMm >= s.bottomMm : s.topMm > s.bottomMm), `envelope.${name}`);
   }
   need(e.shank.diameterMm === tool.shankDiameterMm && e.shank.bottomMm === tool.cutLengthMm, 'envelope.shank');
   need(e.holder.bottomMm === e.shank.topMm && e.holder.diameterMm >= tool.shankDiameterMm, 'envelope.holder');
