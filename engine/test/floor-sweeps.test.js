@@ -64,7 +64,13 @@ for (const parent of ['pocket', 'bowl']) {
       assert.deepEqual(result.files, []);
       assert.deepEqual(result.toolpaths, []);
     }
-    if (name === 'F2 declared stock budget') assert.equal(result.layers.find(l => l.id === 'name').limitMm, 10.04999);
+    // CB-DEPTH-PARITY-E: stock allowance is whole 0.0001 mm units, rounded down (10.04999 -> 10.0499).
+    if (name === 'F2 declared stock budget') {
+      assert.equal(result.layers.find(l => l.id === 'name').limitMm, 10.0499);
+      const zs = result.toolpaths.flatMap(tp => tp.moves.filter(m => m.kind === 'cut').flatMap(m => m.points.map(p => p[2])));
+      // The declared layer is not budget-limited here (deepest cut 7.732), so only the upper bound is meaningful.
+      assert.ok(zs.every(z => -z <= 10.0499 + 1e-9));
+    }
   });
 }
 
@@ -75,7 +81,8 @@ for (const parent of ['pocket', 'bowl']) test(parent + ' fractional cap keeps em
     d.layers[1].geometry = [box(-10,-10,20,20)];
     d.layers[1].floorTool = { kind: 'flat', diameterMm: 6.35 };
   });
-  assert.equal(result.layers.find(l => l.id === 'name').limitMm, 1.123446);
+  // CB-DEPTH-PARITY-E: stock allowance is whole 0.0001 mm units, rounded down (1.123446 -> 1.1233, after the grid floor rule).
+  assert.equal(result.layers.find(l => l.id === 'name').limitMm, 1.1233);
   if (parent === 'pocket') {
     assert.equal(result.ok, false);
     assert.ok(result.checks.some(c => c.code === 'floor-reference-invalid'));
@@ -85,5 +92,8 @@ for (const parent of ['pocket', 'bowl']) test(parent + ' fractional cap keeps em
     assert.equal(result.ok, true, JSON.stringify(result.checks));
     const zs = result.toolpaths.flatMap(tp => tp.moves.filter(m => m.kind === 'cut').flatMap(m => m.points.map(p => p[2])));
     assert.ok(zs.every(z => z >= -(10.123456 - 3)));
+    // Cuts stay within the grid budget (parent floor 6 + 1.1233) and within one 0.0001 grid unit of it.
+    const deepest = -Math.min(...zs);
+    assert.ok(deepest <= 7.1233 + 1e-9 && deepest >= 7.1233 - 0.0001 - 1e-9, String(deepest));
   }
 });
