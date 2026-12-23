@@ -26,6 +26,22 @@ test('outside profile of a 10 mm square grows by the tool radius', async () => {
   assert.deepEqual(zLevels(out), [-1, -2, -3]);
 });
 
+test('the adapter builds preview meshes by default and skips them only on request', async () => {
+  const line = [{ points: [[-8, 0], [0, 5], [8, 0]], closed: false }];
+  const options = { camOperation: 'CNC: Vector (path outside)', camToolDia: 3.175, camZDepth: 1 };
+  const prettyOf = async adapter => {
+    const request = pathsToToolpathObject(line, options, adapter.THREE);
+    const out = await adapter.runWorker(JSON.stringify(request.toJSON()), 0);
+    const pretty = out.userData.inflated.userData.pretty;
+    let objects = 0;
+    pretty.traverse(() => { objects++; });
+    return objects;
+  };
+  assert.ok(await prettyOf(loadLegacy()) > 1, 'default must keep the preview meshes');
+  assert.ok(await prettyOf(loadLegacy({ preview: true })) > 1);
+  assert.equal(await prettyOf(loadLegacy({ preview: false })), 1, 'preview:false is an empty group');
+});
+
 test('shape conversion preserves closure and supplies modal defaults', () => {
   const { THREE } = loadLegacy();
   const points = [[0, 0], [10, 0], [10, 10]];

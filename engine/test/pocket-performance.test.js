@@ -7,38 +7,34 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const vm = require('node:vm');
-const Module = require('node:module');
+const { runDesign } = require('../src/job');
 
 // Count the named worker site without changing the worker or its geometry.
-// Load runDesign through the adapter so this also guards its choice of mode.
-function countedJob() {
-  let meshes = 0;
-  const legacyFile = path.resolve(__dirname, '../src/legacy.js');
-  const legacy = new Module(legacyFile, module);
-  legacy.filename = legacyFile;
-  legacy.paths = Module._nodeModulePaths(path.dirname(legacyFile));
-  legacy.require = id => id === 'node:vm' ? {
-    ...vm,
-    runInContext(source, context, options) {
-      const result = vm.runInContext(source, context, options);
-      if (options.filename.endsWith('/toolpathworker.js')) {
-        const draw = context.getMeshLineFromClipperPath;
-        context.getMeshLineFromClipperPath = function (...args) {
-          meshes++;
-          return draw.apply(this, args);
-        };
-      }
-      return result;
+// The hook sits on the shared node:vm module object, so it follows legacy.js
+// however a caller reaches it (any require spelling, a helper module, a cached
+// copy). Every worker script that legacy.js runs gets counted.
+function countWorker(t) {
+  const counts = { meshes: 0, workerLoads: 0, workerRuns: 0 };
+  const original = vm.runInContext;
+  vm.runInContext = function (source, context, options) {
+    const result = original.call(this, source, context, options);
+    if (options && String(options.filename).endsWith('/toolpathworker.js')) {
+      counts.workerLoads++;
+      const draw = context.getMeshLineFromClipperPath;
+      context.getMeshLineFromClipperPath = function (...args) {
+        counts.meshes++;
+        return draw.apply(this, args);
+      };
+      const post = context.postMessage;
+      context.postMessage = function (message, ...rest) {
+        if (message && message.toolpath) counts.workerRuns++;
+        return post.call(this, message, ...rest);
+      };
     }
-  } : Module.prototype.require.call(legacy, id);
-  legacy._compile(fs.readFileSync(legacyFile, 'utf8'), legacyFile);
-  const file = path.resolve(__dirname, '../src/job.js');
-  const job = new Module(file, module);
-  job.filename = file;
-  job.paths = Module._nodeModulePaths(path.dirname(file));
-  job.require = id => id === './legacy' ? legacy.exports : Module.prototype.require.call(job, id);
-  job._compile(fs.readFileSync(file, 'utf8'), file);
-  return { runDesign: job.exports.runDesign, meshes: () => meshes };
+    return result;
+  };
+  t.after(() => { vm.runInContext = original; });
+  return counts;
 }
 
 function plate() {
@@ -72,8 +68,8 @@ test('dense Ava plate pocket never builds browser stroke meshes when publishing'
   delete doc.render;
   const designPath = path.join(root, 'design.json');
   fs.writeFileSync(designPath, JSON.stringify(doc));
-  const job = countedJob();
-  const result = await job.runDesign({ designPath,
+  const counts = countWorker(t);
+  const result = await runDesign({ designPath,
     profilePath: path.join(__dirname, 'fixtures/profile-test.json'),
     toolsPath: path.join(__dirname, 'fixtures/tools-test.json'),
     outDir: path.join(root, 'out') });
@@ -83,8 +79,11 @@ test('dense Ava plate pocket never builds browser stroke meshes when publishing'
   for (const file of [...result.files.map(f => f.name), 'preview.svg', 'result.json']) {
     assert.ok(fs.statSync(path.join(dir, file)).size > 0, file);
   }
-  t.diagnostic(`10 generated contours / 2592 vertices; ${job.meshes()} preview mesh calls`);
-  assert.equal(job.meshes(), 0, 'headless publishing must skip getMeshLineFromClipperPath');
+  t.diagnostic(`10 generated contours / 2592 vertices; ${counts.meshes} preview mesh calls, ${counts.workerRuns} worker runs`);
+  // Positive control: the counted worker really ran, so zero meshes means something.
+  assert.ok(counts.workerLoads > 0, 'the counted worker was never loaded');
+  assert.ok(counts.workerRuns > 0, 'the counted worker never produced a toolpath');
+  assert.equal(counts.meshes, 0, 'headless publishing must skip getMeshLineFromClipperPath');
 });
 
 const { loadLegacy } = require('../src/legacy');
