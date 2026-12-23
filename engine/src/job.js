@@ -320,6 +320,31 @@ function emittedCuts(body) {
   return cuts;
 }
 
+// The same plane-radius rule serves sweep construction and its analytic proof.
+function cuttingRadiusRule(tool, plane) {
+  const form = isFormTool(tool) ? cutterGeometry(tool) : null;
+  return depth => {
+    const h = depth - plane - (tool.kind === 'roundover' ? tool.datum.tipBelowDatumMm : 0);
+    if (form) return form.cuttingRadiusAtHeight(Math.min(h, tool.cutLengthMm));
+    if (tool.kind === 'v') return Math.min(tool.diameterMm / 2,
+      (tool.tipDiameterMm ?? 0) / 2 + h * Math.tan(tool.angleDeg * Math.PI / 360));
+    if (tool.kind === 'ball') {
+      const r = tool.diameterMm / 2;
+      return h >= r ? r : Math.sqrt(Math.max(0, 2 * r * h - h * h));
+    }
+    return tool.diameterMm / 2;
+  };
+}
+
+function radiallyDominated(tool, section, a, b, plane) {
+  // Clipping an endpoint would leave part of the section without its own air.
+  if (-a[2] < plane || -b[2] < plane) return false;
+  const radius = cuttingRadiusRule(tool, plane);
+  // Ten grid units cover section +2, air -2, arc tolerance and rounding.
+  const required = section.diameterMm / 2 + 0.001;
+  return radius(-a[2]) >= required && radius(-b[2]) >= required;
+}
+
 // Cross-section of the removed volume at a horizontal plane. Clip each
 // segment in Z first: a deep cut elsewhere cannot widen a shallow crossing.
 // Variable-radius pieces reserve at most 0.001 mm radial excess plus the
@@ -329,18 +354,7 @@ function cutSweep(job, plane, { strict = true, reserve = 2, inner = false } = {}
   job.sweeps ??= new Map();
   if (job.sweeps.has(cacheKey)) return job.sweeps.get(cacheKey);
   const radii = new Map(), tapered = [];
-  const form = isFormTool(job.tool) ? cutterGeometry(job.tool) : null;
-  function radius(depth) {
-    const h = depth - plane - (job.tool.kind === 'roundover' ? job.tool.datum.tipBelowDatumMm : 0);
-    if (form) return form.cuttingRadiusAtHeight(Math.min(h, job.tool.cutLengthMm));
-    if (job.tool.kind === 'v') return Math.min(job.tool.diameterMm / 2,
-      (job.tool.tipDiameterMm ?? 0) / 2 + h * Math.tan(job.tool.angleDeg * Math.PI / 360));
-    if (job.tool.kind === 'ball') {
-      const r = job.tool.diameterMm / 2;
-      return h >= r ? r : Math.sqrt(Math.max(0, 2 * r * h - h * h));
-    }
-    return job.tool.diameterMm / 2;
-  }
+  const radius = cuttingRadiusRule(job.tool, plane);
   // Below a saturated V, every moving segment has the same full-radius
   // inputs at every plane. A stationary plunge may be clipped in Z without
   // changing its XY or its deeper endpoint radius. Keep all proof modes apart.
@@ -722,6 +736,7 @@ function toolClearance(doc, jobs, result) {
           tool.kind==='v' ? Math.min(tool.diameterMm/2,(tool.tipDiameterMm ?? 0)/2+section.bottomMm*Math.tan(tool.angleDeg*Math.PI/360)) :
           tool.kind==='ball' ? (section.bottomMm>=tool.diameterMm/2 ? tool.diameterMm/2 : Math.sqrt(Math.max(0,tool.diameterMm*section.bottomMm-section.bottomMm**2))) : tool.diameterMm/2;
         if((a[2]===b[2] || a[0]===b[0] && a[1]===b[1]) && section.diameterMm/2<=ownRadius) continue;
+        if (radiallyDominated(tool, section, a, b, plane)) continue;
         const sectionEnd = a[0]===b[0] && a[1]===b[1] ? [b[0]+0.0001,b[1]] : b;
         const sweep=offsetPaths([[gridPoint({x:a[0],y:a[1]}),gridPoint({x:sectionEnd[0],y:sectionEnd[1]})]],Math.ceil(section.diameterMm/2*clipScale)+2,Clipper.EndType.etOpenRound);
         const parent=job.supportingPocketIds?.length ? floorChain(doc,id).map(cid=>jobs.get(cid)).filter(Boolean) : [];

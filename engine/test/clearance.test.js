@@ -193,3 +193,19 @@ test('REVIEW-07 thin V wholly inside pocket is one removal',async t=>{
  {id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:60},geometry:[box(-0.015,-4,0.03,8)]}];});
  assert.equal(r.ok,true,JSON.stringify(r.checks));
 });
+
+for (const location of ['wall','centre','bowl']) test('Ava 36 mm short-stick-out nut: '+location,async t=>{
+ const r=await run(t,(d,tools)=>{
+   const materials={maple:{feed:500,plunge:100,stepdownMm:3,stepover:.4}};
+   tools.push({id:'ava-floor',kind:'flat',diameterMm:6.35,cutLengthMm:25,materials,
+     model:{id:'ava-floor',version:'1',source:'Synthetic Ava drawing'}});
+   Object.assign(tools[1],{angleDeg:90,cutLengthMm:6,
+     envelope:{shank:{diameterMm:6.35,bottomMm:6,topMm:12.5},holder:{diameterMm:36,bottomMm:12.5,topMm:35}}});
+   delete tools[1].usableReachMm;
+   d.layers=[location==='bowl'?{...d.layers[0],depthMm:12.7}:
+     {id:'bowl',operation:'pocket',tool:{kind:'flat',diameterMm:6.35},depthMm:12.7,geometry:[box(-30,-30,60,60)]},
+     {id:'name',operation:'v-carve',tool:{kind:'v',angleDeg:90},startDepthMm:12.7,floorLayerId:'bowl',geometry:[box(location==='wall'?14:-1,-4,2,8)]}];
+ });
+ if(location==='centre')assert.equal(r.ok,true,JSON.stringify(r.checks));
+ else {refused(r,'tool-envelope-collision');if(location==='wall')assert.ok(r.checks.some(c=>c.code==='tool-envelope-collision' && c.message.startsWith('Tool ava-v non-cutting envelope hits surviving stock at depth ')));}
+});

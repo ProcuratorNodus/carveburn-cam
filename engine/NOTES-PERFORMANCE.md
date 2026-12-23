@@ -72,3 +72,17 @@ at CB-PERF2's boundary: a reviewed self-clearance certificate for sloping moves,
 or an approved vendored intersection-algorithm optimization, is needed before
 claiming the tray publish target. This candidate retains the measured repeated-
 work improvements and their regressions; it does not claim that target is met.
+
+## CB-CLEAR1: clearance by radial dominance
+
+Before constructing shank/holder polygons, `toolClearance` settles a moving
+segment when both endpoints are at or below the section-bottom plane and the
+cutting radius at each endpoint exceeds the section radius by at least 0.001 mm.
+It shares `cutSweep`'s radius rule (including ball and form cutter geometry).
+The ten-grid-unit margin covers the section's +2 and air's -2 reserves, arc
+tolerance and coordinate rounding. The segment's own removed air therefore
+contains the section sweep. The original level/stationary shortcut remains;
+unsettled segments retain the original polygon check, ordering and refusals.
+Wide sections and clipped ramps can still require expensive whole-job sweeps.
+The frozen 1eeeab8 oracle and predicate tests guard the certificate, while a
+dense synthetic Ava V label guards zero polygon calls on the dominated road.

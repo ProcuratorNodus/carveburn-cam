@@ -7,8 +7,8 @@ function seam() {
   const file = path.resolve(__dirname, '../src/job.js');
   const m = new Module(file, module); m.filename = file; m.paths = module.paths;
   // Count proof unions separately from offset-batch normalization.
-  const source = fs.readFileSync(file, 'utf8').replace('offset.AddPaths(paths,', 'perfOffsetCalls++; if (endType === Clipper.EndType.etOpenRound && distance > 2) perfMaxFloorOffsetPaths = Math.max(perfMaxFloorOffsetPaths, paths.length); perfMaxOffsetPaths = Math.max(perfMaxOffsetPaths, paths.length); offset.AddPaths(paths,').replace('const clipper = new Clipper.Clipper();', 'if (type === Clipper.ClipType.ctUnion && !new Error().stack.includes("at offsetPaths")) perfUnions++; const clipper = new Clipper.Clipper();');
-  m._compile(source + '\nlet perfUnions=0,perfMaxOffsetPaths=0,perfOffsetCalls=0,perfMaxFloorOffsetPaths=0; module.exports.seam={floorOffsetPaths:()=>perfMaxFloorOffsetPaths,bowlFloorClear,cutSweep,offsetCalls:()=>perfOffsetCalls,checkFillDepths,checkClearanceWebs,offsetPaths,floorConflicts,unions:()=>perfUnions,maxOffsetPaths:()=>perfMaxOffsetPaths};', file);
+  const source = fs.readFileSync(file, 'utf8').replace('  let cacheKey =', '  perfSweepCalls++; let cacheKey =').replace('const clipper = new Clipper.Clipper();', 'perfClipCalls++; const clipper = new Clipper.Clipper();').replace('offset.AddPaths(paths,', 'perfOffsetCalls++; if (endType === Clipper.EndType.etOpenRound && distance > 2) perfMaxFloorOffsetPaths = Math.max(perfMaxFloorOffsetPaths, paths.length); perfMaxOffsetPaths = Math.max(perfMaxOffsetPaths, paths.length); offset.AddPaths(paths,').replace('const clipper = new Clipper.Clipper();', 'if (type === Clipper.ClipType.ctUnion && !new Error().stack.includes("at offsetPaths")) perfUnions++; const clipper = new Clipper.Clipper();');
+  m._compile(source + '\nlet perfSweepCalls=0,perfClipCalls=0,perfUnions=0,perfMaxOffsetPaths=0,perfOffsetCalls=0,perfMaxFloorOffsetPaths=0; module.exports.seam={toolClearance,sweepCalls:()=>perfSweepCalls,clipCalls:()=>perfClipCalls,floorOffsetPaths:()=>perfMaxFloorOffsetPaths,bowlFloorClear,cutSweep,offsetCalls:()=>perfOffsetCalls,checkFillDepths,checkClearanceWebs,offsetPaths,floorConflicts,unions:()=>perfUnions,maxOffsetPaths:()=>perfMaxOffsetPaths};', file);
   return m.exports.seam;
 }
 const box = x => ({ points:[[x,0],[x+4,0],[x+4,4],[x,4]], closed:true });
@@ -47,7 +47,7 @@ test('web proof reuses layer/plane unions across disconnected component pairs', 
       const x=p.points[0][0]; return [[x+2,1,-1],[x+2,3,-1]];
     })
   }]));
-  const doc = {version:'0.2',geometryToleranceMm:.02,blank:{shape:'rect',widthMm:200,heightMm:200,origin:'center'},layers:[a,b]};
+  const doc = {version:'0.2',geometryToleranceMm:.02,blank:{shape:'rect',origin:'center',widthMm:200,heightMm:200,origin:'center'},layers:[a,b]};
   const job = seam();
   assert.deepEqual(job.checkClearanceWebs(doc,{minWebMm:3},jobs),[]);
   // Per actor: strict cutSweep + region union, then inclusive cutSweep + band union.
@@ -182,4 +182,19 @@ test('bowl floor proof keeps continuous bucket runs instead of repeating segment
     assert.equal(perf.bowlFloorClear(vectors,sweep,support,tool,0,0.02),true);
     assert.equal(perf.floorOffsetPaths(),split ? 2 : 1,'one path per continuous run; keep disconnected cavities separate');
   }
+});
+
+test('dense Ava sloped V shank clearance uses no polygon calls', () => {
+  const perf=seam();
+  const job={layer:{id:'ava'},depth:13.7,startDepth:12.7,
+    tool:{id:'ava-v',kind:'v',angleDeg:90,diameterMm:12.7,cutLengthMm:12.7,
+      envelope:{shank:{diameterMm:6.35,bottomMm:12.7,topMm:26.15},holder:{diameterMm:36,bottomMm:26.15,topMm:49.15}}},
+    cuts:Array.from({length:40},(_,i)=>[[i*.01,0,-12.7],[i*.01+.01,.1,-13.7]])};
+  const result={checks:[]};
+  perf.toolClearance({version:'0.2',blank:{shape:'rect',origin:'center',widthMm:100,heightMm:100},layers:[job.layer]},new Map([['ava',job]]),result);
+  assert.deepEqual(result.checks,[]);
+  assert.equal(perf.offsetCalls(),0);
+  assert.equal(perf.sweepCalls(),0);
+  assert.equal(perf.clipCalls(),0);
+  assert.equal(perf.unions(),0);
 });
