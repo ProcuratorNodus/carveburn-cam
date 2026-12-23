@@ -43,11 +43,10 @@ function refused(value, code, pattern) {
   assert.deepEqual(fs.readdirSync(value.dir), ['result.json']);
 }
 
-test('recipe profile requires a positive inclusive spindle range and accepts optional spin-up', () => {
-  for (const spinUpSec of [undefined, 0, 2]) {
+test('recipe profile requires a positive inclusive spindle range and accepts a positive spin-up', () => {
+  for (const spinUpSec of [0.5, 2]) {
     const profile = recipeProfile();
-    if (spinUpSec === undefined) delete profile.spindle.spinUpSec;
-    else profile.spindle.spinUpSec = spinUpSec;
+    profile.spindle.spinUpSec = spinUpSec;
     assert.equal(validateProfile(profile), profile);
   }
   const exact = recipeProfile();
@@ -105,15 +104,20 @@ for (const rpm of [7999, 21001, undefined, null, '11000', 0, -1]) {
     refused(await run(t, { tools }), 'tool-recipe-incomplete', /flat-6\.35.*rpm/i);
   });
 }
-test('unselected recipes need no RPM and missing spin-up emits no dwell', async t => {
+test('unselected recipes need no RPM', async t => {
   const tools = library();
   tools.push({ ...read('tools-test.json')[1], id: 'ava-unused' });
-  const profile = recipeProfile();
-  delete profile.spindle.spinUpSec;
-  const { result, programs } = await run(t, { profile, tools });
+  const { result } = await run(t, { tools });
   assert.equal(result.ok, true, JSON.stringify(result.checks));
-  programs.forEach(text => assert.doesNotMatch(text, /^G4 P/m));
 });
+for (const spinUpSec of [undefined, null, '2', 0, -1, NaN]) {
+  test(`recipe profile refuses spindle.spinUpSec ${String(spinUpSec)}`, () => {
+    const profile = recipeProfile();
+    if (spinUpSec === undefined) delete profile.spindle.spinUpSec;
+    else profile.spindle.spinUpSec = spinUpSec;
+    assert.throws(() => validateProfile(profile), /spindle\.spinUpSec/);
+  });
+}
 for (const rpm of [12000, 21001]) test(`form-tool recipe RPM ${rpm} uses the same range rule`, async t => {
   const tool = bowl.bowlTool();
   tool.materials.maple.rpm = rpm;
@@ -133,6 +137,8 @@ test('recipe checker accepts only the independently supplied file RPM', () => {
 for (const [label, mutate] of [
   ['another in-range speed', s => s.replace('S11000', 'S15000')],
   ['missing M3', s => s.replace('M3 S11000', 'S11000')],
+  ['M3 after the first cut', s => s.replace('M3 S11000\nG4 P2\n', '').replace('\nX1', '\nM3 S11000\nX1')],
+  ['M3 without S', s => s.replace('M3 S11000', 'M3')],
   ['M5 before the first cut', s => s.replace('G1 F200', 'M5\nG1 F200')],
   ['M5 before a modal cut', s => s.replace('\nX1', '\nM5\nX1')],
   ['speed changed before a modal cut', s => s.replace('\nX1', '\nS15000\nX1')]
@@ -140,6 +146,11 @@ for (const [label, mutate] of [
   const checked = checkProgram(mutate(good), recipeProfile(), { minZ: -1, rpm: 11000 });
   assert.equal(checked.ok, false);
   assert.ok(checked.errors.some(e => /^Line \d+: Cut requires M3 at S11000$/.test(e)), checked.errors.join('\n'));
+});
+test('recipe checker refuses a file with no G4 dwell between M3 and the first cut', () => {
+  const checked = checkProgram(good.replace('G4 P2\n', ''), recipeProfile(), { minZ: -1, rpm: 11000 });
+  assert.equal(checked.ok, false);
+  assert.ok(checked.errors.some(e => /^Line \d+: Cut requires G4 P2 after M3$/.test(e)), checked.errors.join('\n'));
 });
 for (const rpm of [undefined, null, '11000', NaN, Infinity, 0, 7999, 21001]) {
   test(`recipe checker refuses missing or invalid planned RPM ${String(rpm)}`, () => {

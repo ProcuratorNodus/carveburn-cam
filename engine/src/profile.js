@@ -130,7 +130,11 @@ function validateProfile(profile) {
     }
     if (spindle.maxRpm < spindle.minRpm) throw new Error('spindle.maxRpm must be at least spindle.minRpm');
   }
-  if (spindle.mode === 'program' || spindle.mode === 'recipe') {
+  if (spindle.mode === 'recipe') {
+    requireFinite(spindle.spinUpSec, 'spindle.spinUpSec');
+    if (spindle.spinUpSec <= 0) throw new Error('spindle.spinUpSec must be positive in recipe mode');
+  }
+  if (spindle.mode === 'program') {
     if (spindle.spinUpSec !== undefined) {
       requireFinite(spindle.spinUpSec, 'spindle.spinUpSec');
       if (spindle.spinUpSec < 0 || Object.is(spindle.spinUpSec, -0)) {
@@ -278,6 +282,7 @@ function checkProgram(gcode, profile, bounds) {
   let motion;
   let feed;
   let spindleRunning = false;
+  let dwelled = false;
   let rpm;
   let ended = false;
   let lastLine = 0;
@@ -323,8 +328,9 @@ function checkProgram(gcode, profile, bounds) {
     if (block.has('G1')) motion = 'G1';
     if (block.has('F')) feed = block.get('F');
     if (block.has('S')) rpm = block.get('S');
-    if (block.has('M3')) spindleRunning = true;
+    if (block.has('M3')) { spindleRunning = true; dwelled = false; }
     if (block.has('M5')) spindleRunning = false;
+    if (block.has('G4') && spindleRunning && block.get('P') >= profile.spindle.spinUpSec) dwelled = true;
 
     const axes = ['X', 'Y', 'Z'].filter(axis => block.has(axis));
     if (motion === 'G1' && (block.has('G1') || axes.length) && !(feed > 0)) {
@@ -376,6 +382,7 @@ function checkProgram(gcode, profile, bounds) {
         if (programSpindle && (!spindleRunning || !(rpm > 0) || rpm !== plannedRpm)) {
           refuse(`Cut requires M3 at S${plannedRpm}`);
         }
+        if (recipeSpindle && !dwelled) refuse(`Cut requires G4 P${profile.spindle.spinUpSec} after M3`);
       }
       position = next;
     }
