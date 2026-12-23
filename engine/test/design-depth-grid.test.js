@@ -73,3 +73,36 @@ for (const [label, stock, floor, start] of [
   const summary = result.layers.find(l => l.id === 'v');
   assert.equal(summary.limitMm, 0.0001);
 });
+
+for (const version of ['0.1', '0.2']) {
+  for (const operation of ['pocket', 'engrave', 'profile', 'drill']) {
+    test(`${version} ${operation}: requested floor cannot lower the physical minimum`, () => {
+      for (const requested of [0.1, 0.9999, 1]) {
+        const doc = document(2, requested, 1.00001, operation);
+        doc.version = version;
+        const result = read(doc);
+        assert.equal(result.doc, null);
+        assert.ok(result.checks.some(c => c.code === 'depth-beyond-stock'), JSON.stringify(result.checks));
+        doc.layers[0].depthMm = 1;
+        assert.deepEqual(read(doc).checks, []);
+      }
+    });
+  }
+  test(`${version} surface V: physical minimum refuses zero room and publishes one unit`, async t => {
+    const doc = document(1, 0.9999, 1);
+    doc.version = version;
+    doc.layers = [{ id: 'v', operation: 'v-carve', tool: { kind: 'v', angleDeg: 60 },
+      geometry: [box(2)], floorTool: { kind: 'flat', diameterMm: 3.175 }, depthLimitMm: 0.0001 }];
+    const refused = await run(t, doc);
+    assert.equal(refused.ok, false);
+    assert.ok(refused.checks.some(c => c.code === 'depth-beyond-stock'), JSON.stringify(refused.checks));
+    assert.deepEqual(refused.files, []);
+    assert.deepEqual(refused.toolpaths, []);
+    doc.blank.thicknessMm = 1.0001;
+    doc.limits.minFloorMm = 1;
+    const accepted = await run(t, doc);
+    assert.equal(accepted.ok, true, JSON.stringify(accepted.checks));
+    assert.equal(accepted.layers.find(l => l.id === 'v').limitMm, 0.0001);
+    assert.ok(accepted.files.length > 0);
+  });
+}

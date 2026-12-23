@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
 
-const { DEPTH_GRID_MM, MIN_V_DEPTH_MM } = require('./depth-grid');
+const { DEPTH_GRID_MM, MIN_V_DEPTH_MM, effectiveMinFloorMm } = require('./depth-grid');
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const positive = value => Number.isFinite(value) && value > 0;
 const nonempty = value => typeof value === 'string' && value.length > 0;
@@ -37,7 +37,7 @@ function depthUnits(value, up = false) {
   return whole + (up && length % quantum > 0n ? 1n : 0n);
 }
 function stockAllowanceUnits(stock, floor, start = 0) {
-  return depthUnits(stock) - depthUnits(floor, true) - depthUnits(start, true);
+  return depthUnits(stock) - depthUnits(effectiveMinFloorMm(floor), true) - depthUnits(start, true);
 }
 function depthFitsStock(depth, stock, floor) {
   return depthUnits(depth, true) <= stockAllowanceUnits(stock, floor);
@@ -563,7 +563,10 @@ function readDesign(json) {
   const region = blankRegion(doc.blank, report);
   if (doc.limits) fields(doc.limits, 'limits', {}, { minFloorMm: positive, ...(v02 ? { minWebMm: positive } : {}) }, invalid);
   const floor = doc.limits?.minFloorMm ?? 3;
-  if (positive(doc.blank.thicknessMm) && positive(floor) && stockAllowanceUnits(doc.blank.thicknessMm, floor) <= 0n) invalid('Minimum floor must be less than stock thickness');
+  if (positive(doc.blank.thicknessMm) && positive(floor) && stockAllowanceUnits(doc.blank.thicknessMm, floor) <= 0n) {
+    invalid('Minimum floor must be less than stock thickness');
+    report('depth-beyond-stock', 'Effective minimum floor leaves no writable depth in the stock');
+  }
   function withinStock(depth) {
     return depthFitsStock(depth, doc.blank.thicknessMm, floor);
   }

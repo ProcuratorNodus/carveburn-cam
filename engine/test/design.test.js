@@ -152,11 +152,11 @@ test('blind depths use the default floor and V-carve limits do not set a fixed d
     doc.layers = [{ id: 'v', operation: 'v-carve', tool: { kind: 'v', angleDeg: 60 }, depthLimitMm: 30, geometry: [square(0, 0, 3)] }];
   }))), []);
   assert.deepEqual(errors(readDesign(withDrillDepth(16.05))), []);
-  assert.deepEqual(errors(readDesign(edit(doc => {
+  assert.ok(codes(readDesign(edit(doc => {
     doc.blank.thicknessMm = 0.3;
     doc.limits.minFloorMm = 0.1;
     doc.layers = [drill(0.2)];
-  }))), []);
+  }))).includes('depth-beyond-stock'));
 });
 
 test('rounded duplicate vertices and backtracking segments are refused', () => {

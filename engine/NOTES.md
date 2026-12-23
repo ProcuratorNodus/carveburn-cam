@@ -1308,3 +1308,6 @@ Stock-floor and installed-envelope policies retain their own conservative bounds
 TRACED: engine/test/review08.test.js pins the reader cases and the paired fin
 controls. Verification results are MEASURED in the run-directory EVIDENCE.md;
 all work remains pending the driver's verification.
+
+- CB-ENV2: Both 0.1 and 0.2 designs run the same installed shank/holder clearance check; holder contact at the stock top is a collision.
+- CB-ENV2: Blind cuts reserve max(1 mm, requested minFloorMm or default 3 mm), with stock rounded down and floor/depths up to whole 0.0001 mm units.
