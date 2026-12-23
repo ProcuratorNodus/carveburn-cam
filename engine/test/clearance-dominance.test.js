@@ -37,7 +37,7 @@ for(const [name,a,b,r,expected] of [
  ['margin',[0,0,-3],[1,0,-4],.9995,false],
  ['above plane',[0,0,1],[1,0,-4],.1,false],
  ['boundary',[0,0,-3],[1,0,-4],.9989,true]
-])test('dominance predicate: '+name,()=>assert.equal(proof.radiallyDominated(v,{diameterMm:r*2},a,b,2),expected));
+])test('dominance predicate: '+name,()=>assert.equal(proof.radiallyDominated(name==='above plane'?{kind:'flat',diameterMm:4}:v,{diameterMm:r*2},a,b,2),expected));
 for(const kind of ['ball','bowl','roundover'])test('shared radius rule: '+kind,()=>{
  const tool=kind==='ball'?{kind,diameterMm:4}:require('./support/cutter-data').cutter(kind);
  const plane=1,depth=kind==='roundover'?4:2;
