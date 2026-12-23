@@ -86,3 +86,22 @@ unsettled segments retain the original polygon check, ordering and refusals.
 Wide sections and clipped ramps can still require expensive whole-job sweeps.
 The frozen 1eeeab8 oracle and predicate tests guard the certificate, while a
 dense synthetic Ava V label guards zero polygon calls on the dominated road.
+
+# V-carve clearance
+
+Dense outlines used to run a 48-iteration ternary clearance search against
+every outline edge for every cutter segment, including distant islands.
+The private-art baseline CPU profile spent 1,112.6 of its first 1,200 seconds
+in `clearSegments`; document validation was not the dominant cost.
+
+`clearSegments` now precomputes edge boxes and rejects an edge only when its
+box is disjoint from the cutter segment box expanded by the largest cone
+radius. The expansion also reserves the existing search's Lipschitz error
+and arithmetic slack. Nearby edges retain the original search, subdivision,
+depth capping, ordering, and clearance tolerances. This is a broad phase,
+not a replacement for the cutter clearance proof.
+
+`engine/test/vcarve-performance.test.js` generates a 3,072-vertex outline
+and 64 islands. Its distance-call bound rejects the original all-edge search
+(10,652,928 calls). Nearby edge and island-corner cases compare against the
+exhaustive proof with varying cone slopes, tips, and rounding reserves.

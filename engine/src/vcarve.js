@@ -215,6 +215,8 @@ function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
   // reserve Z rounding as well, although pass depths round toward stock.
   const margin = reserveQuantum ? (Math.SQRT2 + tan) * 0.00005 : 0;
   const edges = outlines.flatMap(o => o.points.map((p, i) => [p, o.points[(i + 1) % o.points.length]]));
+  const boxes = edges.map(([a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]),
+    Math.max(a[0], b[0]), Math.max(a[1], b[1])]);
   const clearance = p => edges.reduce((d, [a, b]) => Math.min(d, edgeDistance(p, a, b)), Infinity);
   const cap = p => {
     const distance = clearance(p);
@@ -224,7 +226,18 @@ function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
   const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
   function safe(a, b) {
     if (a.z === 0 && b.z === 0) return true;
-    for (const [u, v] of edges) {
+    // A linearly varying cone fits within the segment box expanded by its
+    // largest radius. Disjoint edge boxes cannot constrain this move. Reserve
+    // more than the old 48-step search's Lipschitz error (width < 4e-9), plus
+    // arithmetic slack, so even its conservative rejection remains unchanged.
+    const pad = tip - Math.min(a.z, b.z) * tan + margin + 0.000001 +
+      (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * 1e-7;
+    const x0 = Math.min(a.x, b.x) - pad, x1 = Math.max(a.x, b.x) + pad;
+    const y0 = Math.min(a.y, b.y) - pad, y1 = Math.max(a.y, b.y) + pad;
+    for (let edge = 0; edge < edges.length; edge++) {
+      const box = boxes[edge];
+      if (box[0] > x1 || box[2] < x0 || box[1] > y1 || box[3] < y0) continue;
+      const [u, v] = edges[edge];
       const gap = t => { const p = lerp(a, b, t); return edgeDistance(p, u, v) - tip + p.z * tan; };
       let lo = 0, hi = 1;
       for (let i = 0; i < 48; i++) {
