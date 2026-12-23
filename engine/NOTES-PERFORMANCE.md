@@ -1,10 +1,10 @@
 # Tray clipping performance
 
 The engine keeps the vendored Clipper implementation and its existing tolerances.
-Open round offsets are partitioned only at gaps wider than both offset radii
-plus integer rounding reserves. Each partition keeps its original input order;
-a final union normalizes the disconnected results. Closed offsets retain their
-original execution path, including negative-offset frame removal.
+Open round offsets use one Execute over the whole input batch. The earlier
+PERF1 partition was removed during review because reuniting partitions could
+move integer vertices. Closed offsets retain their original execution path,
+including negative-offset frame removal.
 
 Floor conflict checks reject distant emitted cuts using conservative cutter
 bounds before constructing swept regions. Nearby comparisons use the original
@@ -14,7 +14,7 @@ job list and exact depth plane; caches last for one check invocation.
 `engine/test/performance.test.js` pins repeated union counts, independent offset
 batch sizes, direct Clipper output agreement, and nearby floor collisions.
 
-Validation against 747380c on the synthetic two-bowl tray: 63m25s to 17m31.23s
+Historical validation of the original PERF1 candidate against 747380c on the synthetic two-bowl tray: 63m25s to 17m31.23s
 (3.62x), with Node CPU profiling enabled on both sequential timed runs. All
 nine benchmark output files and all 458 output files across the 129-case
 corpus are byte-identical by SHA-256; no result fields are excluded. The
@@ -22,3 +22,37 @@ corpus retains 109 publishing cases and 20 refusals. The engine gate passes
 711 tests (704 existing and seven regression tests), with no skips. Absolute
 runtimes depend on host load; the timed engine jobs from this run were isolated
 from its other replay/test processes.
+
+
+## Installed-envelope sweeps (CB-PERF2)
+
+MEASURED: a twenty-minute base profile spent about 988 of 1200 seconds in
+`toolClearance`, almost all in `cutSweep` offsets. At about twenty minutes,
+82 sweep cache misses covered 41 contact planes: the supporting bowl and the
+V job were rebuilt separately at each plane. The V sweep had 83 open paths
+and 2839 input vertices. Its cone was already at full diameter at every
+shank-contact plane, so the V polygon inputs were identical across planes.
+
+TRACED (`engine/src/job.js:347`): `cutSweep` now shares a job-local cache entry for these saturated V sweeps.
+Every moving segment must remain below the measuring plane by enough to
+saturate both endpoint radii; a stationary plunge needs its deeper end to
+saturate. Strictness, reserve and inner mode stay separate. All other sweeps
+keep exact-plane keys, including cases at the cone's radius transition.
+The collision checks still run for every segment.
+
+MEASURED: the larger tray also reached a bowl-floor offset containing 7991
+two-point pieces, with 7879 consecutive joins. Giving every piece its own
+round caps made that one offset very expensive.
+
+TRACED (`engine/src/job.js:769`): Bowl-floor radius buckets now keep
+consecutive pieces as continuous runs only when their rounded XY endpoints
+match within the same existing depth bucket. Runs retain input order, gaps
+remain gaps, and each offset still uses one Execute. The upper-plane two-grid reach keeps its original pieces. This uses the
+same run representation already used by `cutSweep`; it does not partition
+offsets.
+
+The vendored library, radius rules, tolerances and writer grid are unchanged.
+Every existing clearance check still runs. `performance.test.js` bounds saturated V offsets and unions,
+checks all proof options and the inner-radius transition against uncached
+geometry, and bounds floor-bucket paths while retaining disconnected cavities.
+The existing floor and clearance oracles remain in the engine gate.

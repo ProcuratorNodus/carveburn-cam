@@ -325,7 +325,7 @@ function emittedCuts(body) {
 // Variable-radius pieces reserve at most 0.001 mm radial excess plus the
 // Clipper grid reserve. Constant-depth runs retain their exact tool radius.
 function cutSweep(job, plane, { strict = true, reserve = 2, inner = false } = {}) {
-  const cacheKey = `${plane}:${strict}:${reserve}:${inner}`;
+  let cacheKey = `${plane}:${strict}:${reserve}:${inner}`;
   job.sweeps ??= new Map();
   if (job.sweeps.has(cacheKey)) return job.sweeps.get(cacheKey);
   const radii = new Map(), tapered = [];
@@ -340,6 +340,17 @@ function cutSweep(job, plane, { strict = true, reserve = 2, inner = false } = {}
       return h >= r ? r : Math.sqrt(Math.max(0, 2 * r * h - h * h));
     }
     return job.tool.diameterMm / 2;
+  }
+  // Below a saturated V, every moving segment has the same full-radius
+  // inputs at every plane. A stationary plunge may be clipped in Z without
+  // changing its XY or its deeper endpoint radius. Keep all proof modes apart.
+  if (job.tool.kind === 'v' && job.cuts?.length) {
+    const minimum = job.cuts.reduce((depth, [a, b]) => Math.min(depth,
+      a[0] === b[0] && a[1] === b[1] ? Math.max(-a[2], -b[2]) : Math.min(-a[2], -b[2])), Infinity);
+    if (minimum > plane && radius(minimum) === job.tool.diameterMm / 2) {
+      cacheKey = `full-v:${strict}:${reserve}:${inner}`;
+      if (job.sweeps.has(cacheKey)) return job.sweeps.get(cacheKey);
+    }
   }
   const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
   function add(a, b, level = 0) {
@@ -755,17 +766,22 @@ function bowlFloorClear(runs, sweep, support, tool, floorStart, toleranceMm) {
       for (let k = 0; k < n; k++) addPiece(a.clone().lerp(b, k / n), a.clone().lerp(b, (k + 1) / n));
     }
   }
-  const buckets = key => {
+  const buckets = (key, joinRuns = false) => {
     const groups = new Map();
     for (const [a, b] of pieces) {
       const k = key(-Math.max(-a.z - floorStart, -b.z - floorStart)); // height of the deeper end above the floor plane
       if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push([gridPoint(a), gridPoint(b)]);
+      const paths = groups.get(k), points = [gridPoint(a), gridPoint(b)];
+      const last = joinRuns && paths.at(-1);
+      if (last && last.at(-1).X === points[0].X && last.at(-1).Y === points[0].Y) last.push(points[1]);
+      else paths.push(points);
     }
     return groups;
   };
   // Floor plane: a cut that reaches it. The tip is rounded down, never up.
-  for (const [tip, segments] of buckets(t => Math.floor(Math.min(t, 0) / stepMm) * stepMm)) {
+  // Keep continuous floor runs continuous: separate round caps on every
+  // piece repeat work inside the same radius bucket. Upper reach stays as pieces.
+  for (const [tip, segments] of buckets(t => Math.floor(Math.min(t, 0) / stepMm) * stepMm, true)) {
     if (tip >= 0) continue;
     const radius = cutterRadiusAtU(tool, -tip);
     const envelope = offsetPaths(segments, Math.ceil((radius + toleranceMm) * clipScale) + 2, Clipper.EndType.etOpenRound);

@@ -7,8 +7,8 @@ function seam() {
   const file = path.resolve(__dirname, '../src/job.js');
   const m = new Module(file, module); m.filename = file; m.paths = module.paths;
   // Count proof unions separately from offset-batch normalization.
-  const source = fs.readFileSync(file, 'utf8').replace('offset.AddPaths(paths,', 'perfMaxOffsetPaths = Math.max(perfMaxOffsetPaths, paths.length); offset.AddPaths(paths,').replace('const clipper = new Clipper.Clipper();', 'if (type === Clipper.ClipType.ctUnion && !new Error().stack.includes("at offsetPaths")) perfUnions++; const clipper = new Clipper.Clipper();');
-  m._compile(source + '\nlet perfUnions=0,perfMaxOffsetPaths=0; module.exports.seam={checkFillDepths,checkClearanceWebs,offsetPaths,floorConflicts,unions:()=>perfUnions,maxOffsetPaths:()=>perfMaxOffsetPaths};', file);
+  const source = fs.readFileSync(file, 'utf8').replace('offset.AddPaths(paths,', 'perfOffsetCalls++; if (endType === Clipper.EndType.etOpenRound && distance > 2) perfMaxFloorOffsetPaths = Math.max(perfMaxFloorOffsetPaths, paths.length); perfMaxOffsetPaths = Math.max(perfMaxOffsetPaths, paths.length); offset.AddPaths(paths,').replace('const clipper = new Clipper.Clipper();', 'if (type === Clipper.ClipType.ctUnion && !new Error().stack.includes("at offsetPaths")) perfUnions++; const clipper = new Clipper.Clipper();');
+  m._compile(source + '\nlet perfUnions=0,perfMaxOffsetPaths=0,perfOffsetCalls=0,perfMaxFloorOffsetPaths=0; module.exports.seam={floorOffsetPaths:()=>perfMaxFloorOffsetPaths,bowlFloorClear,cutSweep,offsetCalls:()=>perfOffsetCalls,checkFillDepths,checkClearanceWebs,offsetPaths,floorConflicts,unions:()=>perfUnions,maxOffsetPaths:()=>perfMaxOffsetPaths};', file);
   return m.exports.seam;
 }
 const box = x => ({ points:[[x,0],[x+4,0],[x+4,4],[x,4]], closed:true });
@@ -99,5 +99,87 @@ test('floor broad phase retains nearby collisions and exact surface exclusion', 
     const jobs=new Map([parent,label,child,other].map(j=>[j.layer.id,j]));
     assert.deepEqual(seam().floorConflicts({layers:[parent.layer,label.layer,other.layer]},jobs),
       depth===5 ? [] : [{layer:'ava-label',other:'ava-other'}]);
+  }
+});
+
+// Synthetic Ava cuts: every moving segment is deep enough for the whole V
+// width at the shallow measuring planes. A plunge starts above stock.
+const saturatedVJob = () => ({
+  layer: { id: 'ava-saturated-v' },
+  tool: { kind: 'v', diameterMm: 4, angleDeg: 60, tipDiameterMm: 0.2, cutLengthMm: 16 },
+  cuts: [
+    [[0,0,2],[0,0,-10]],
+    [[0,0,-10],[1,0,-11]],
+    [[1,0,-11],[1,1,-10]],
+    [[1,1,-10],[0,0,-10]]
+  ]
+});
+const uncachedSweep = (job, plane, options) =>
+  seam().cutSweep({ ...job, sweeps: new Map() }, plane, options);
+
+test('saturated V sweeps reuse one proof union across contact planes', () => {
+  const perf = seam(), job = saturatedVJob();
+  for (const plane of [0, 0.5, 1.25, 3]) {
+    assert.deepEqual(perf.cutSweep(job, plane), uncachedSweep(job, plane));
+  }
+  assert.equal(perf.offsetCalls(), 1, 'one offset for identical full-width V inputs');
+  assert.equal(perf.unions(), 1, 'one union for identical full-width V inputs');
+});
+
+test('saturated V sweep reuse keeps strictness, reserve and inner bounds separate', () => {
+  const perf = seam(), job = saturatedVJob();
+  for (const strict of [true, false]) for (const reserve of [2, -2]) for (const inner of [false, true]) {
+    const options = { strict, reserve, inner };
+    for (const plane of [0, 1]) {
+      assert.deepEqual(perf.cutSweep(job, plane, options), uncachedSweep(job, plane, options));
+    }
+  }
+  assert.equal(perf.offsetCalls(), 8, 'one offset per proof option combination');
+  assert.equal(perf.unions(), 8, 'one union per proof option combination');
+});
+
+test('V sweep reuse does not cross a radius transition or ignore shallow cuts', () => {
+  for (const shallow of [false, true]) {
+    const perf = seam(), job = saturatedVJob();
+    if (shallow) job.cuts.push([[-4,0,-1],[-3,0,-1]]);
+    const planes = shallow ? [0, 0.5] : [7, 9];
+    const sweeps = planes.map(plane => {
+      const sweep = perf.cutSweep(job, plane);
+      assert.deepEqual(sweep, uncachedSweep(job, plane));
+      return sweep;
+    });
+    assert.notDeepEqual(sweeps[0], sweeps[1]);
+    assert.equal(perf.unions(), 2, 'distinct polygon inputs retain distinct unions');
+  }
+});
+
+
+test('V sweep reuse preserves the inner bound at the full-width transition', () => {
+  const perf = seam(), job = saturatedVJob();
+  const threshold = 10 - (4 - 0.2) / (2 * Math.tan(60 * Math.PI / 360));
+  const options = { inner: true };
+  const sweeps = [threshold - 1e-6, threshold, threshold + 1e-6].map(plane => {
+    const sweep = perf.cutSweep(job, plane, options);
+    assert.deepEqual(sweep, uncachedSweep(job, plane, options));
+    return sweep;
+  });
+  assert.notDeepEqual(sweeps[0], sweeps[2]);
+});
+
+
+test('bowl floor proof keeps continuous bucket runs instead of repeating segment caps', () => {
+  const { THREE } = require('../src/legacy').loadLegacy();
+  const { bowlTool } = require('./support/bowl-data');
+  const tool = { kind: 'v', diameterMm: 4, angleDeg: 90, tipDiameterMm: 0.2, cutLengthMm: 16 };
+  const square = (lo, hi) => [[lo,-20],[hi,-20],[hi,20],[lo,20]];
+  for (const split of [false, true]) {
+    const centres = split ? [square(-20,-10),square(10,20)] : [square(-20,20)];
+    const sweep = centres.map(p => p.map(([x,y]) => ({ X:x*10000, Y:y*10000 })));
+    const runs = split ? [[-18,-12],[12,18]] : [Array.from({ length:100 },(_,i)=>-5+i/10)];
+    const vectors = runs.map(run => run.map(x => new THREE.Vector3(x,0,-0.5)));
+    const support = { depth:3, tool:bowlTool(), bowl:{ centre:centres, levels:[3] } };
+    const perf = seam();
+    assert.equal(perf.bowlFloorClear(vectors,sweep,support,tool,0,0.02),true);
+    assert.equal(perf.floorOffsetPaths(),split ? 2 : 1,'one path per continuous run; keep disconnected cavities separate');
   }
 });
