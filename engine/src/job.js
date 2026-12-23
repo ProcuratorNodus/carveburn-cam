@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { join } = require('node:path');
 const { createHash } = require('node:crypto');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
-const { readDesign } = require('./design');
+const { readDesign, stockAllowanceUnits, depthFitsStock, MIN_V_DEPTH_MM } = require('./design');
 const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, stockCuttingRadius, cutterGeometry } = require('./cutters');
 const { validateProfile, loadTools, matchTool, checkProgram } = require('./profile');
 const { loadLegacy } = require('./legacy');
@@ -1247,26 +1247,28 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               throw Object.assign(new Error('Invalid V-carve tool or recipe'), { code: 'field-invalid' });
             }
           }
-          const declaredStockBudget = doc.blank.thicknessMm - (layer.startDepthMm ?? 0);
-          // Planning uses the representable start; reporting uses the declaration.
-          const stockBudget = doc.blank.thicknessMm - startDepth;
-          if (startDepth > 0 && !(Number((stockBudget - (doc.limits?.minFloorMm ?? 3)).toPrecision(15)) > 0)) {
-            throw Object.assign(new Error('Start depth leaves no stock above the minimum floor'), { code: 'depth-beyond-stock' });
+          const floor = doc.limits?.minFloorMm ?? 3;
+          const stockRoom = Number(stockAllowanceUnits(doc.blank.thicknessMm, floor,
+            Math.max(startDepth, layer.startDepthMm ?? 0))) / 1e4;
+          if (stockRoom < MIN_V_DEPTH_MM) {
+            throw Object.assign(new Error(`Start depth must leave at least ${MIN_V_DEPTH_MM} mm of writable depth above the minimum floor`), { code: 'depth-beyond-stock' });
           }
+          // Supply the already reserved, grid-sized room as virtual stock.
+          // Subtracting physical stock and floor again would lose exact fits.
           const carved = vCarveJob(layer.geometry, {
             angleDeg: tool.angleDeg, bitDiameterMm: tool.diameterMm, tipDiameterMm: tool.tipDiameterMm ?? 0,
             cutLengthMm: tool.cutLengthMm, depthLimitMm: layer.depthLimitMm,
-            stockThicknessMm: stockBudget, minFloorMm: doc.limits?.minFloorMm ?? 3,
+            stockThicknessMm: stockRoom, minFloorMm: 0,
             passDepthMm: recipe.stepdownMm, flatToolDiameterMm: floorTool?.diameterMm
           });
           const summary = result.layers.find(l => l.id === layer.id);
           Object.assign(summary, { ...(parentFloor ? { startDepthMm: startDepth } : {}), limitMm: carved.limitedBy === 'stock'
-            ? Number((declaredStockBudget - (doc.limits?.minFloorMm ?? 3)).toPrecision(15))
+            ? stockRoom
             : carved.limitMm, limitedBy: carved.limitedBy });
           if (carved.limitedBy !== 'look') report(result, 'depth-limited', 'V-carve depth is limited by ' + carved.limitedBy, layer.id, 'warning');
           const depth = carved.vPaths.reduce((d, line) => line.reduce((m, p) => Math.max(m, -p.z), d), 0);
           const totalDepth = round4(startDepth + Math.max(depth, carved.flatPocket?.depthMm ?? 0));
-          if (startDepth > 0 && Number((totalDepth + (doc.limits?.minFloorMm ?? 3)).toPrecision(15)) > doc.blank.thicknessMm) {
+          if (!depthFitsStock(totalDepth, doc.blank.thicknessMm, floor)) {
             throw Object.assign(new Error('Start depth plus V-carve and flat floor depth exceeds stock thickness minus minimum floor'), { code: 'depth-beyond-stock' });
           }
           jobs.set(layer.id, { layer, tool, recipe, depth: round4(startDepth + depth), startDepth, supportingPocketIds,
@@ -1316,7 +1318,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       if (bowl) {
         try {
           if (requestedDepth > tool.usableReachMm) throw Object.assign(new Error('Requested bowl depth exceeds usable reach'), { code: 'tool-reach-insufficient' });
-          if (Number((depth + (doc.limits?.minFloorMm ?? 3)).toPrecision(15)) > doc.blank.thicknessMm) {
+          if (!depthFitsStock(depth, doc.blank.thicknessMm, doc.limits?.minFloorMm ?? 3)) {
             throw Object.assign(new Error('Written bowl depth leaves less than the minimum stock floor'), { code: 'depth-beyond-stock' });
           }
           const plan = planBowl({ layer: { ...layer, depthMm: depth }, tool, recipe, toleranceMm: doc.geometryToleranceMm });
@@ -1352,7 +1354,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           const startDepth = emittedFloorDepth(parentFloor);
           if (parentFloor.operation === 'pocket' && startDepth + 1e-9 < layer.startDepthMm) flatStartRefusals.push(layer.id);
           if (!(depth > startDepth)) throw Object.assign(new Error('Written final depth must be below the starting floor'), { code: 'floor-reference-invalid' });
-          if (Number((depth + (doc.limits?.minFloorMm ?? 3)).toPrecision(15)) > doc.blank.thicknessMm) {
+          if (!depthFitsStock(depth, doc.blank.thicknessMm, doc.limits?.minFloorMm ?? 3)) {
             throw Object.assign(new Error('Written final depth leaves less than the minimum stock floor'), { code: 'depth-beyond-stock' });
           }
           floorStart = { startDepth, supportingPocketIds };
