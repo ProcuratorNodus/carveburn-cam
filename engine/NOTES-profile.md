@@ -53,6 +53,10 @@ MEASURED after implementation: all 122 tests in `spindle-rpm.test.js`,
 `profile.test.js` and `cli.test.js` passed, including both legacy byte
 comparisons. The run directory's EVIDENCE.md records commands and logs.
 
+To verify from the repository root, run the focused tests with
+`node --test --test-concurrency=2 engine/test/spindle-rpm.test.js engine/test/profile.test.js engine/test/cli.test.js`,
+then the engine gate with `npm test --prefix engine -- --test-concurrency=2`.
+
 ## Verification and provenance (CB-S1E)
 
 TRACED `engine/src/profile.js`: profiles require `verified` (boolean) and
