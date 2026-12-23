@@ -105,3 +105,32 @@ not a replacement for the cutter clearance proof.
 and 64 islands. Its distance-call bound rejects the original all-edge search
 (10,652,928 calls). Nearby edge and island-corner cases compare against the
 exhaustive proof with varying cone slopes, tips, and rounding reserves.
+
+## CB-PERF4: headless pocket publishing
+
+MEASURED on VM 913: the supplied ten-contour, 2,616-vertex DXF pocket spent
+19.3 of its 25.96 profiled seconds building browser stroke meshes through
+`getMeshLineFromClipperPath`. It made 64 mesh calls, 24,834 stroke constructions,
+24,920 preview unions and 1,837,716 decimal-rounding calls. Those meshes repeat
+across depth passes and are not consumed by the engine writer, proofs or SVG.
+The cutting path needed only 19 closed offsets, including the centre check.
+The input is format 0.1; the format 0.2 holder proof was not on this road.
+
+TRACED (`engine/src/job.js`, `engine/src/legacy.js`): publishing now requests
+`loadLegacy({ preview: false })`. The adapter forwards the worker's existing
+`performanceLimit` flag. That flag skips browser stroke meshes while retaining
+the same cutting lines, tabs, offsets and centre checks. Direct adapter callers
+keep previews by default. The worker and vendored libraries are unchanged.
+The published SVG continues to come from emitted program moves.
+
+MEASURED: three sequential unprofiled base runs had a 21.183 s median; the
+candidate median was 4.102 s (all three under 4.25 s). Every published byte,
+including G-code, SVG and complete result JSON, matched the base; no timing
+fields needed exclusion. Absolute timings depend on host load.
+
+`engine/test/pocket-performance.test.js` generates a rounded plate with nine
+holes (2,592 vertices). Its publishing regression counts the named mesh site:
+16 calls at base, zero with headless publishing. It also compares complete
+cutting lines and G-code between preview modes for pockets, inside/outside
+profiles, tabs, translated geometry and successive requests. Existing adapter
+preview behavior and geometry checks remain covered by the engine suite.

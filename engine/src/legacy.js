@@ -13,7 +13,7 @@ const libraries = [
   '/lib/tbfleming/web-cam-cpp.js'
 ];
 
-function loadLegacy() {
+function loadLegacy({ preview = true } = {}) {
   let handler;
   let pendingResolve;
   const loaded = new Set();
@@ -76,7 +76,9 @@ function loadLegacy() {
       pendingResolve = resolve;
       try {
         // The legacy message handler computes and posts its result synchronously.
-        handler({ data: { data: { toolpath: toolpathJson, index, performanceLimit: false } } });
+        // The worker's performance flag skips only browser stroke meshes.
+        // Cutting lines (including tabs) still follow the same worker path.
+        handler({ data: { data: { toolpath: toolpathJson, index, performanceLimit: !preview } } });
         if (pendingResolve) {
           reject(new Error('Toolpath worker returned without posting a toolpath'));
         }

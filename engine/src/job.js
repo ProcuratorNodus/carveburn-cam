@@ -1382,7 +1382,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
     }
     if (!hasErrors(result) && jobs.size) {
-      const legacy = loadLegacy();
+      // Published SVGs and proofs use emitted moves, not browser stroke meshes.
+      const legacy = loadLegacy({ preview: false });
       const clearedPockets = new Map();
       const supportingPockets = new Set([...jobs.values()].flatMap(job => job.supportingPocketIds ?? []));
       const post = { rapidSpeed, hasSpindle: true, startGcode: profile.post.startGcode, endGcode: profile.post.endGcode };
