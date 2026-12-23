@@ -1,38 +1,58 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
-// node tabs-legacy-parity.cjs <revision|tip> <capture-directory> <input-triplets> [baseline-directory]
-// Each input directory contains design.json, tools.json and profile.json.
+// One command, using only committed synthetic inputs:
+// node engine/test/tabs-legacy-parity.cjs --verify <capture-directory>
+// Low-level: <revision|tip> <capture-directory> [input-triplets] [baseline-directory]
 // Base source is read through git, never by changing the worktree or loading
 // the browser entrypoints. Compare complete file bytes, without normalisation.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
 async function main([revision,out,inputs,baseline]) {
   const repo=path.resolve(__dirname,'../..');
+  assert.ok(out,'provide a capture directory');
+  fs.mkdirSync(out,{recursive:true});
+  if(revision==='--verify') {
+    const root=fs.mkdtempSync(path.join(path.resolve(out),'comparison-'));
+    const base=path.join(root,'base'),tip=path.join(root,'tip');
+    // Separate sequential processes isolate the base module hook and use at
+    // most one engine at a time. An empty input argument selects the corpus.
+    for(const args of [['a6095fb',base],['tip',tip,'',base]])
+      execFileSync(process.execPath,[__filename,...args],{stdio:'inherit',cwd:repo});
+    console.log('PARITY_PASS '+root); return;
+  }
+  const loaded=new Set();
   if(revision!=='tip') {
     const Module=require('node:module'),extension=Module._extensions['.js'];
     Module._extensions['.js']=(mod,file)=>{
       if(!file.startsWith(path.join(repo,'engine/src/')))return extension(mod,file);
       const source=execFileSync('/usr/bin/git',['-C',repo,'show',revision+':'+path.relative(repo,file)],{encoding:'utf8'});
+      loaded.add(path.relative(repo,file));
       return mod._compile(source,file);
     };
   }
   const {runDesign}=require('../src/job');
-  const {holdingDesign,holdingTools,holdingProfile}=require('./support/holding-data');
-  const {rounded}=require('./support/bowl-data');
-  fs.mkdirSync(out,{recursive:true});
+  const {legacyInputs}=require('./support/tabs-legacy-inputs');
+  const corpus=legacyInputs();
+  // Positive control: a6095fb refuses the later placement field; the current
+  // engine accepts it. This proves the comparison really loads base sources.
+  const control=structuredClone(corpus.find(c=>c.name==='legacy-rectangle').design);
+  control.layers[0].tabs={placement:'auto',widthMm:6,heightMm:2,minPartWidthMm:12.7};
+  const controlChecks=require('../src/design').readDesign(JSON.stringify(control)).checks;
+  if(revision==='a6095fb') {
+    assert.ok(loaded.has('engine/src/job.js'));
+    assert.ok(controlChecks.some(c=>c.code==='field-invalid'));
+  } else if(revision==='tip') assert.deepEqual(controlChecks,[]);
+  console.log('SOURCE_CONTROL '+revision+' placement='+(controlChecks.length?'refused':'accepted'));
   const cases=[];
-  for(const name of fs.readdirSync(inputs).sort()) {
+  if(inputs)for(const name of fs.readdirSync(inputs).sort()) {
     const root=path.join(inputs,name);
     if(!fs.existsSync(path.join(root,'design.json')))continue;
     cases.push({name,designPath:path.join(root,'design.json'),toolsPath:path.join(root,'tools.json'),profilePath:path.join(root,'profile.json')});
   }
-  for(const small of [false,true]) {
-    const d=holdingDesign();
-    if(small) { d.holding.skinMm=3;d.layers=d.layers.filter(l=>l.id!=='label');
-      for(const l of d.layers)if(l.id!=='bowl')l.geometry=[rounded(66,60,10)]; }
-    const name=small?'v02_channel_skin_small':'v02_channel_skin',root=path.join(out,name);
+  for(const {name,design,tools,profile} of corpus.filter(c=>!inputs || c.name.startsWith('v02_channel_skin'))) {
+    const root=path.join(out,name);
     fs.mkdirSync(root,{recursive:true});
-    for(const [file,data] of Object.entries({design:d,tools:holdingTools(),profile:holdingProfile()}))
+    for(const [file,data] of Object.entries({design,tools,profile}))
       fs.writeFileSync(path.join(root,file+'.json'),JSON.stringify(data));
     cases.push({name,designPath:path.join(root,'design.json'),toolsPath:path.join(root,'tools.json'),profilePath:path.join(root,'profile.json')});
   }

@@ -1350,3 +1350,36 @@ count differs from the new count formula (three with 6 mm tabs); the new test
 pins that formula and the fully cleared counter's zero tabs. These two design
 wording conflicts are recorded in the run handoff. All work remains pending
 the driver's verification.
+
+### CB-TABS-PLACE-E-FF: review R-01 through R-06
+
+TRACED `engine/test/tabs-placement.test.js`, `assertSerifBridges`: the serif
+oracle removes D/2 from each end of emitted raised travel and projects the
+bridge onto the visible outline before checking the hairline edges. It also
+requires two stem bridges. The same H at `minPartWidthMm: 0.5` is a negative
+control: its hairline bridges must trip that assertion.
+
+TRACED `engine/src/tabs.js`, `planTabs`: auto reports every share's best
+candidate, while only sound candidates become cutting footprints. A degraded
+count warns `tab-place-unsound` with placed/asked counts, layer, point and main
+reason. Fixed retention counts exclude every candidate whose reasons include
+`crossed`, even if another reason comes first. A verified retaining fixture
+supplies the alternative holding proof; the job passes that resolved record
+into placement and allows auto contours deliberately left untabbed. Loop-lift
+errors are reported at their layer in `engine/src/job.js`.
+
+MEASURED focused placement tests: 28/28 passed, including the serif negative
+control, the 25 mm body/finger warning with two emitted lifts, the crossed
+fixed hinge refusal, fixture retention (also mixed contours), unverified
+fixture refusals and the covered-loop layer diagnostic. The pocket-crossing
+test still measures every emitted lift's cutter clearance and now requires
+four sound lifts plus one uncut crossed suggestion.
+
+TRACED `engine/test/tabs-legacy-parity.cjs`: `--verify <capture-directory>`
+runs sequential base/tip processes against `a6095fb`, verifies a source-loading
+control and compares complete published bytes. Its committed 31-design corpus
+includes both channel skins and three frozen compiled Ava sign documents
+received through the design-document interface, with synthetic tools/profile
+values supplied by the generator. No layout implementation is included.
+
+Pending the driver's verification.

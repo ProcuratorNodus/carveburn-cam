@@ -1670,14 +1670,18 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         result.tabs = [];
         try {
           const completeTopology = releaseCells(doc,jobs,cutSweep);
-          const placement = planTabs(doc,jobs,cutSweep,completeTopology);
+          const placement = planTabs(doc,jobs,cutSweep,completeTopology,retainingFixture);
           result.tabs = placement.tabs;
           result.checks.push(...placement.checks);
           if (!hasErrors(result)) for (const [id,footprints] of placement.plans) {
             const job = jobs.get(id), { output,index,tabTop } = job.tabOutput;
             const group = output.userData.inflated;
-            liftTabs(group,footprints,tabTop);
-            if (footprints.length && !holdingTabsRemain(group,job.layer,job.tool,job.depth,tabTop,doc.geometryToleranceMm)) {
+            try { liftTabs(group,footprints,tabTop); }
+            catch (error) { report(result,generationErrorCode(error),error.message,id); continue; }
+            // Auto may leave whole contours untabbed when the verified fixture
+            // retains them. The final freed-region proof records that holding.
+            if (footprints.length && !(retainingFixture && job.layer.tabs.placement === 'auto') &&
+                !holdingTabsRemain(group,job.layer,job.tool,job.depth,tabTop,doc.geometryToleranceMm)) {
               report(result,'feature-narrower-than-tool','Full-depth cutter sweep leaves no adequate holding tab',id);
               continue;
             }

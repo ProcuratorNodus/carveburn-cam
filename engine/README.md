@@ -41,16 +41,22 @@ heightMm, minPartWidthMm }`, or `placement: "fixed"` with `at: [[x,y], ...]`
 in blank millimetres. `spacingMm` cannot accompany `placement`; the engine
 does not default `minPartWidthMm`. Auto places on the document outline, away
 from corners, narrow parts on either side and cuts below the tab top. Auto
-needs two sound tabs per freed contour. Fixed points snap within 1 mm; overlapping
+needs two sound tabs per freed contour unless a verified fixture retains it.
+When auto places fewer than its requested count, it warns `tab-place-unsound`
+with the layer, point, placed/asked counts and main reason. Fixed points snap within 1 mm; overlapping
 tabs or gaps below one bit diameter refuse `field-invalid`. Fixed contours
-need at least two points; unsound positions warn `tab-place-unsound`, while
-auto refuses that code and offers its best candidates. Both modes still have
-to pass the physical holding proofs. The worker's tabs are off in these modes:
+without a retaining fixture need at least two surviving tabs: a point crossed
+by other work does not count. Unsound fixed positions warn `tab-place-unsound`;
+auto with fewer than two sound tabs and no retaining fixture refuses that code.
+The physical holding proofs still gate publication; a verified fixture can
+retain auto contours left without tabs. The worker's tabs are off in these modes:
 the engine raises every pass touching the bridge footprint grown by the bit
 radius, starts loops outside it, and performs no widening retry.
 `result.tabs` records `{ layer, at, source: "auto"|"fixed", sound, why? }`, with
 `why` one of `corner`, `thin`, `crossed`, `short`. It is present only for designs
-using `placement`; on refusal the offered positions have not been cut. Legacy
+using `placement`. Auto also lists each empty share's best candidate with
+`sound: false`, even in successful results; those suggestions are never cut.
+On refusal no offered position has been cut. Legacy
 spacing tabs, design 0.1, and their result/G-code bytes keep their existing rule.
 Alternatively, declare `holding: { mode: "fixture", fixtureId }`:
 `fixtureId` selects one machine-profile `fixtures` record whose `verified`
@@ -81,3 +87,15 @@ each region's diagnostic `layer`, `boundaryLayerIds`, interior `at`,
 for this measurement), and `heldBy` (`{ mode: "tabs", layerIds }`,
 `{ mode: "fixture", fixtureRecordId }`, or `null` on refusal). Design 0.1 is unchanged.
 Bare through-work refusals also retain the legacy `holding-required` diagnostic.
+
+From the repository root, rerun the legacy byte comparison against `a6095fb`:
+
+```sh
+node engine/test/tabs-legacy-parity.cjs --verify /absolute/path/to/captures
+```
+
+The committed generator under `engine/test/support/tabs-legacy-inputs.js` supplies
+31 synthetic designs, including compiled sign templates, legacy spacing tabs and both
+channel-skin cases. The command checks the loaded base sources, then compares
+every published file byte for byte and confirms that legacy results have no
+`tabs` key. Captures go into a fresh directory on each invocation.

@@ -178,7 +178,7 @@ function autoCandidates(c,ctx,side) {
   }
   return candidates;
 }
-function planTabs(doc,jobs,cutSweep,topology) {
+function planTabs(doc,jobs,cutSweep,topology,retainingFixture) {
   const tabs=[],plans=new Map(),checks=[];
   const check=(code,message,layer,at,severity='error')=>checks.push({code,severity,message,layer,at});
   for(const declared of doc.layers.filter(l=>l.tabs?.placement)) {
@@ -204,17 +204,25 @@ function planTabs(doc,jobs,cutSweep,topology) {
       const candidates=fixed?snapped.filter(p=>p.index===index).map(p=>assess(c,p.s,ctx,layer.side)):
         frees?autoCandidates(c,ctx,layer.side):[];
       const sound=candidates.filter(p=>p.sound);
-      // Keep the best failed positions only when the contour is refused.
-      const offered=fixed || sound.length<2?candidates:sound;
-      for(const p of offered) {
+      // Report every share's best candidate, including uncut suggestions in
+      // successful jobs. Only the maker's fixed choices may cut unsound tabs.
+      for(const p of candidates) {
         const at=p.at.map(n=>Math.round(n*scale)/scale);
         tabs.push({layer:layer.id,at,source:fixed?'fixed':'auto',sound:p.sound,...(p.why?{why:p.why}:{})});
-        selected.push({...p,at,index});
+        if(fixed || p.sound)selected.push({...p,at,index});
       }
-      if(frees && (fixed?candidates.length<2:sound.length<2)) {
-        const best=offered.find(p=>!p.sound)??offered[0],why=best?.why??'short';
-        check(fixed?'part-unretained':'tab-place-unsound',`Layer ${layer.id}: fewer than two ${fixed?'':'sound '}tabs (${why}); use smaller tabs, place them by hand, or use a retaining fixture (holding.mode: "fixture")`,
+      // Corner/thin/short fixed positions remain the maker's choice, subject
+      // to the physical proofs. A bridge crossed by other work cannot survive.
+      const surviving=candidates.filter(p=>!p.reasons.includes('crossed'));
+      if(frees && !retainingFixture && (fixed?surviving.length<2:sound.length<2)) {
+        const best=(fixed?candidates.find(p=>p.reasons.includes('crossed')):candidates.find(p=>!p.sound))??candidates[0];
+        const why=fixed && best?.reasons.includes('crossed')?'crossed':best?.why??'short';
+        check(fixed?'part-unretained':'tab-place-unsound',`Layer ${layer.id}: fewer than two ${fixed?'surviving':'sound'} tabs (${why}); use smaller tabs, place them by hand, or use a retaining fixture (holding.mode: "fixture")`,
           layer.id,best?.at??c.points[0],fixed?'error':AUTO_UNSOUND_SEVERITY);
+      } else if(frees && !fixed && sound.length<candidates.length) {
+        const best=candidates.find(p=>!p.sound);
+        check('tab-place-unsound',`Layer ${layer.id}: placed ${sound.length} of ${candidates.length} asked tabs (${best.why})${retainingFixture?'; verified fixture retains the part':''}`,
+          layer.id,best.at.map(n=>Math.round(n*scale)/scale),'warning');
       }
       if(fixed)for(const p of candidates.filter(p=>!p.sound))
         check('tab-place-unsound',`Layer ${layer.id}: fixed tab is ${p.why}`,layer.id,p.at,'warning');
