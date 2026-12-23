@@ -9,4 +9,4 @@ const MIN_V_DEPTH_MM = DEPTH_GRID_MM;
 const PHYSICAL_MIN_FLOOR_MM = 1;
 const effectiveMinFloorMm = requested => Math.max(PHYSICAL_MIN_FLOOR_MM, requested ?? 3);
 
-module.exports = { DEPTH_GRID_MM, MIN_V_DEPTH_MM, effectiveMinFloorMm };
+module.exports = { DEPTH_GRID_MM, MIN_V_DEPTH_MM, PHYSICAL_MIN_FLOOR_MM, effectiveMinFloorMm };
