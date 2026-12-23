@@ -28,6 +28,22 @@ function commonUnits(values) {
   return parts.map(part => part.integer * 10n ** BigInt(part.exponent - scale));
 }
 
+// Admission shares the shop's 0.0001 mm grid. Round stock down and
+// reserved floor/start depths up, never increasing the available wood.
+const DEPTH_GRID_MM = 0.0001;
+const MIN_V_DEPTH_MM = DEPTH_GRID_MM;
+function depthUnits(value, up = false) {
+  const [length, quantum] = commonUnits([value, DEPTH_GRID_MM]);
+  const whole = length / quantum;
+  return whole + (up && length % quantum > 0n ? 1n : 0n);
+}
+function stockAllowanceUnits(stock, floor, start = 0) {
+  return depthUnits(stock) - depthUnits(floor, true) - depthUnits(start, true);
+}
+function depthFitsStock(depth, stock, floor) {
+  return depthUnits(depth, true) <= stockAllowanceUnits(stock, floor);
+}
+
 function allNumbersFinite(value) {
   const pending = [value];
   while (pending.length) {
@@ -434,7 +450,9 @@ function checkV02(doc, report) {
       const start = layer.startDepthMm ?? 0, parent = layers.get(layer.floorLayerId);
       if (start > 0 ? !parent || !['pocket', 'bowl-pocket'].includes(parent.operation) || start !== parent.depthMm : layer.floorLayerId !== undefined) fail('floor-reference-invalid');
       if (start > 0 && layer.operation !== 'v-carve' && layer.depthMm <= start) fail('floor-reference-invalid');
-      if (start >= doc.blank.thicknessMm - (doc.limits?.minFloorMm ?? 3)) fail('depth-beyond-stock');
+      if (stockAllowanceUnits(doc.blank.thicknessMm, doc.limits?.minFloorMm ?? 3, start) < depthUnits(MIN_V_DEPTH_MM, true)) {
+        report('depth-beyond-stock', `Start depth must leave at least ${MIN_V_DEPTH_MM} mm of writable depth above the minimum floor`, layer.id);
+      }
     }
     const deps = [...(layer.after ?? []), ...(layer.floorLayerId ? [layer.floorLayerId] : []), ...(releaseDeps.get(layer.id) ?? [])];
     dependencies.set(layer.id, deps);
@@ -546,10 +564,9 @@ function readDesign(json) {
   const region = blankRegion(doc.blank, report);
   if (doc.limits) fields(doc.limits, 'limits', {}, { minFloorMm: positive, ...(v02 ? { minWebMm: positive } : {}) }, invalid);
   const floor = doc.limits?.minFloorMm ?? 3;
-  if (positive(doc.blank.thicknessMm) && floor >= doc.blank.thicknessMm) invalid('Minimum floor must be less than stock thickness');
+  if (positive(doc.blank.thicknessMm) && positive(floor) && stockAllowanceUnits(doc.blank.thicknessMm, floor) <= 0n) invalid('Minimum floor must be less than stock thickness');
   function withinStock(depth) {
-    const [cut, stock, remaining] = commonUnits([depth, doc.blank.thicknessMm, floor]);
-    return cut <= stock - remaining;
+    return depthFitsStock(depth, doc.blank.thicknessMm, floor);
   }
   const stockCheck = positive(doc.blank.thicknessMm) && positive(floor) ? withinStock : null;
   const ids = new Set();
@@ -559,4 +576,4 @@ function readDesign(json) {
   return { doc: checks.length ? null : doc, checks };
 }
 
-module.exports = { readDesign };
+module.exports = { readDesign, stockAllowanceUnits, depthFitsStock, MIN_V_DEPTH_MM };
