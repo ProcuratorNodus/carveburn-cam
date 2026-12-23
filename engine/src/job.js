@@ -682,13 +682,12 @@ function emittedFloorDepth(layer) {
 }
 function toolClearance(doc, jobs, result) {
   for(const job of jobs.values()) {
-    // Bowl admission already proves per-pass cutting reach and the installed
-    // envelope against earlier passes (bowl.js envelopeChecks).
-    if (job.bowl) continue;
     const {tool,layer}=job, id=job.parentId ?? layer.id;
     const reach=tool.kind==='v' ? Math.min(tool.cutLengthMm,(tool.diameterMm-(tool.tipDiameterMm ?? 0))/(2*Math.tan(tool.angleDeg*Math.PI/360))) : tool.cutLengthMm;
     const datumOffset=tool.kind==='roundover' ? tool.datum.tipBelowDatumMm : 0;
-    if(round4(job.depth-(job.startDepth ?? 0)) > round4(reach+datumOffset)) report(result,'tool-reach-insufficient',`Tool ${tool.id} depth ${job.depth} mm exceeds cutting reach ${reach} mm`,id);
+    // A bowl may cut deeper than its cutting length: bowl.js planBowl proves its
+    // reach, and its envelope below the stock top, against earlier passes.
+    if(!job.bowl && round4(job.depth-(job.startDepth ?? 0)) > round4(reach+datumOffset)) report(result,'tool-reach-insufficient',`Tool ${tool.id} depth ${job.depth} mm exceeds cutting reach ${reach} mm`,id);
     if(tool.usableReachMm !== undefined && round4(job.depth) > round4(tool.usableReachMm)) report(result,'tool-reach-insufficient',`Tool ${tool.id} exceeds installed usable reach`,id);
     if(job.depth <= tool.cutLengthMm+datumOffset && !tool.envelope) continue;
     const e=tool.envelope;

@@ -7,8 +7,12 @@ An installed envelope may have no exposed shank:
 `shank.topMm === shank.bottomMm === cutLengthMm`, with `holder.bottomMm`
 at that same height. The holder must still have positive length; negative
 shank lengths are invalid. For form cutters, `usableReachMm` is then exactly
-`cutLengthMm`. Holder contact at the stock top is checked at full cutting
-depth, so accepting this geometry does not grant clearance from nearby walls.
+`cutLengthMm`. Accepting this geometry does not grant clearance from nearby
+walls. In design 0.2, every cut of a tool with an installed envelope,
+`bowl-pocket` included, is checked for shank and holder contact with
+surviving stock; a holder resting exactly on the stock top counts as contact
+and refuses `tool-envelope-collision`. Design 0.1 does not run this check:
+there the maker must confirm that the holder clears the stock.
 
 In design 0.2, `pocket` and `engrave` layers can use `floorLayerId` and
 `startDepthMm`, as V-carves do, to start on a pocket's cleared floor. The

@@ -9,6 +9,7 @@ const { loadTools } = require('../src/profile');
 const { cutterGeometry } = require('../src/cutters');
 const { runDesign } = require('../src/job');
 const { cutter } = require('./support/cutter-data');
+const { bowlTool, circle, designFor, runBowl } = require('./support/bowl-data');
 const fixtures = path.join(__dirname, 'fixtures');
 
 function workspace(t) {
@@ -58,6 +59,7 @@ async function run(t, kind, state) {
     tool.envelope.shank.topMm -= 0.001;
     tool.envelope.holder.bottomMm -= 0.001;
   }
+  if (state === 'zero-holder') tool.envelope.holder.topMm = tool.envelope.holder.bottomMm;
   const depthMm = state === 'reach' ? 2.1 : 2;
   // A full-depth pocket leaves a wall at x/y = +/-10. The wide holder
   // intersects it at stock top; the slender holder fits the cleared sweep.
@@ -76,7 +78,7 @@ async function run(t, kind, state) {
     const points = result.toolpaths.flatMap(p => p.moves.filter(m => m.kind === 'cut').flatMap(m => m.points));
     assert.ok(points.some(p => p[2] === -2), 'emitted cut reaches the holder contact plane');
   } else {
-    const code = { collision: 'tool-envelope-collision', negative: 'tool-geometry-incomplete', reach: 'tool-reach-insufficient' }[state];
+    const code = { collision: 'tool-envelope-collision', negative: 'tool-geometry-incomplete', 'zero-holder': 'tool-geometry-incomplete', reach: 'tool-reach-insufficient' }[state];
     assert.equal(result.ok, false);
     assert.ok(result.checks.some(c => c.code === code), JSON.stringify(result.checks));
     if (state === 'collision') assert.ok(!result.checks.some(c => c.code === 'tool-geometry-incomplete'), JSON.stringify(result.checks));
@@ -86,7 +88,36 @@ async function run(t, kind, state) {
   }
 }
 for (const kind of ['flat', 'ball', 'v', 'drill']) {
-  for (const state of ['clear', 'collision', 'negative', 'reach']) {
+  for (const state of ['clear', 'collision', 'negative', 'zero-holder', 'reach']) {
     test(`${kind}: zero exposed shank pocket ${state}`, t => run(t, kind, state));
   }
+}
+
+// Cutting to -12.7 puts the installed holder's face exactly on the stock top;
+// on the wall track a 30 mm holder reaches 8.65 mm past the 60 mm rim.
+for (const [name, holderDiameterMm, depthMm, change] of [
+  ['zero exposed shank refuses a holder over the rim', 30, 12.7],
+  ['exposed shank refuses a holder over the rim', 30, 12.7, t => { t.cutLengthMm = 10; t.envelope.shank.bottomMm = 10; }],
+  ['a slightly wider holder than the bit still meets the rim', 12.8, 12.7],
+  ['a holder no wider than the bit publishes', 12, 12.7],
+  ['a shallower cut lifts the holder off the stock and publishes', 30, 12.6]
+]) {
+  test(`bowl at full reach: ${name}`, async t => {
+    const tool = bowlTool(x => { x.cutLengthMm = 12.7; install(x, holderDiameterMm); change?.(x); });
+    const { result, dir } = await runBowl(t, designFor(circle(30), { depthMm }), [tool]);
+    const nc = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.nc')) : [];
+    if (name.endsWith('publishes')) {
+      assert.equal(result.ok, true, JSON.stringify(result.checks));
+      assert.equal(nc.length, 1);
+      const cuts = result.toolpaths.flatMap(p => p.moves.filter(m => m.kind === 'cut').flatMap(m => m.points));
+      assert.equal(Math.min(...cuts.map(p => p[2])), -depthMm);
+      return;
+    }
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.checks.filter(c => c.severity === 'error').map(c => [c.code, c.layer, c.message]),
+      [['tool-envelope-collision', 'bowl', `Tool ${tool.id} non-cutting envelope hits surviving stock at depth 0.0000 mm`]]);
+    assert.deepEqual(result.files, []);
+    assert.deepEqual(result.toolpaths, []);
+    assert.deepEqual(nc, []);
+  });
 }
