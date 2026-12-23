@@ -56,3 +56,19 @@ Every existing clearance check still runs. `performance.test.js` bounds saturate
 checks all proof options and the inner-radius transition against uncached
 geometry, and bounds floor-bucket paths while retaining disconnected cavities.
 The existing floor and clearance oracles remain in the engine gate.
+
+### Remaining cold offset limit
+
+MEASURED: these changes do not meet the twenty-minute publish target for the
+larger tray. Its candidate run reached envelope validation at about 150 seconds
+and still had not published at the 1200-second cap. An isolated, saturated
+stock-plane sweep of its first V job (8264 cuts, 365 open paths, 7277 input
+vertices) also failed to finish one offset within 1200 seconds. A 1170-second
+profile spent about 1165 seconds inside that single Clipper offset execution;
+intersection-list construction and scanbeam edge processing dominate.
+
+The first construction cannot benefit from cache reuse. Further work is parked
+at CB-PERF2's boundary: a reviewed self-clearance certificate for sloping moves,
+or an approved vendored intersection-algorithm optimization, is needed before
+claiming the tray publish target. This candidate retains the measured repeated-
+work improvements and their regressions; it does not claim that target is met.
