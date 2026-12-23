@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
+const { MIN_V_DEPTH_MM } = require('./depth-grid');
 const units = 390625;
 function bundledVCarve(outlines, angleDeg = 60, passDepthMm = 100) {
   const quiet = () => {};
@@ -429,10 +430,10 @@ function vCarveJob(outlines, options) {
     depthLimitMm, stockThicknessMm, minFloorMm, passDepthMm, flatToolDiameterMm } = options;
   if (![angleDeg, bitDiameterMm, cutLengthMm, stockThicknessMm, passDepthMm].every(n => Number.isFinite(n) && n > 0) ||
       angleDeg >= 180 || !Number.isFinite(tipDiameterMm) || tipDiameterMm < 0 || tipDiameterMm >= bitDiameterMm ||
-      !Number.isFinite(minFloorMm) || minFloorMm < 0 || stockThicknessMm <= minFloorMm || passDepthMm < 0.0001 ||
+      !Number.isFinite(minFloorMm) || minFloorMm < 0 || stockThicknessMm <= minFloorMm || passDepthMm < MIN_V_DEPTH_MM ||
       depthLimitMm !== undefined && !(Number.isFinite(depthLimitMm) && depthLimitMm > 0) ||
       flatToolDiameterMm !== undefined && !(Number.isFinite(flatToolDiameterMm) && flatToolDiameterMm > 0)) {
-    fail('field-invalid', 'Invalid V-carve dimensions or pass depth');
+    fail('field-invalid', `Invalid V-carve dimensions or pass depth (pass depth must be at least ${MIN_V_DEPTH_MM} mm)`);
   }
   const tan = Math.tan(angleDeg * Math.PI / 360);
   const reach = Math.min(cutLengthMm, (bitDiameterMm - tipDiameterMm) / (2 * tan));
@@ -440,7 +441,7 @@ function vCarveJob(outlines, options) {
   const decimal = n => Number(n.toPrecision(15));
   const limits = [[depthLimitMm === undefined ? Infinity : decimal(depthLimitMm), 'look'], [decimal(stockThicknessMm - minFloorMm), 'stock'], [decimal(reach), 'bit']];
   const [limitMm, limitedBy] = limits.reduce((a, b) => b[0] < a[0] ? b : a);
-  if (limitMm < 0.0001) fail('field-invalid', 'V-carve limit is below writer depth resolution');
+  if (limitMm < MIN_V_DEPTH_MM) fail('field-invalid', `V-carve limit must be at least ${MIN_V_DEPTH_MM} mm (writer depth resolution)`);
   const points = outlines.flatMap(path => path.points);
   if (!points.length || points.some(p => p.length !== 2 || p.some(n => !Number.isFinite(n) || Math.abs(n) * units > 1e9))) {
     fail('field-invalid', 'V-carve outlines exceed the bundled coordinate range');

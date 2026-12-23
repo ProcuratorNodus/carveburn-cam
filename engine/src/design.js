@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
 
+const { DEPTH_GRID_MM, MIN_V_DEPTH_MM } = require('./depth-grid');
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const positive = value => Number.isFinite(value) && value > 0;
 const nonempty = value => typeof value === 'string' && value.length > 0;
@@ -30,8 +31,6 @@ function commonUnits(values) {
 
 // Admission shares the shop's 0.0001 mm grid. Round stock down and
 // reserved floor/start depths up, never increasing the available wood.
-const DEPTH_GRID_MM = 0.0001;
-const MIN_V_DEPTH_MM = DEPTH_GRID_MM;
 function depthUnits(value, up = false) {
   const [length, quantum] = commonUnits([value, DEPTH_GRID_MM]);
   const whole = length / quantum;
