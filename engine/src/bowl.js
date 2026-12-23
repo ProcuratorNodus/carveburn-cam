@@ -125,7 +125,7 @@ function envelopeChecks(tool, geometry, levels) {
     const radius = part.diameterMm / 2;
     levels.forEach((z, k) => {
       const bottom = part.bottomMm - z, top = Math.min(part.topMm - z, 0);
-      if (bottom >= 0) return; // above the stock
+      if (bottom >= 0) return; // above the stock, or on its top: job.js toolClearance judges that contact
       const heights = new Set([bottom, top, ...levels.slice(0, k).map(j => -j + tool.cutLengthMm)].filter(w => w >= bottom && w <= top));
       for (const w of heights) {
         const cleared = Math.max(0, ...levels.slice(0, k).map(j => geometry.cuttingRadiusAtHeight(w + j)));

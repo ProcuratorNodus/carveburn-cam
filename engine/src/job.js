@@ -707,18 +707,17 @@ function emittedFloorDepth(layer) {
 }
 function toolClearance(doc, jobs, result) {
   for(const job of jobs.values()) {
-    // Bowl admission already proves per-pass cutting reach and the installed
-    // envelope against earlier passes (bowl.js envelopeChecks).
-    if (job.bowl) continue;
     const {tool,layer}=job, id=job.parentId ?? layer.id;
     const reach=tool.kind==='v' ? Math.min(tool.cutLengthMm,(tool.diameterMm-(tool.tipDiameterMm ?? 0))/(2*Math.tan(tool.angleDeg*Math.PI/360))) : tool.cutLengthMm;
     const datumOffset=tool.kind==='roundover' ? tool.datum.tipBelowDatumMm : 0;
-    if(round4(job.depth-(job.startDepth ?? 0)) > round4(reach+datumOffset)) report(result,'tool-reach-insufficient',`Tool ${tool.id} depth ${job.depth} mm exceeds cutting reach ${reach} mm`,id);
+    // A bowl may cut deeper than its cutting length: bowl.js planBowl proves its
+    // reach, and its envelope below the stock top, against earlier passes.
+    if(!job.bowl && round4(job.depth-(job.startDepth ?? 0)) > round4(reach+datumOffset)) report(result,'tool-reach-insufficient',`Tool ${tool.id} depth ${job.depth} mm exceeds cutting reach ${reach} mm`,id);
     if(tool.usableReachMm !== undefined && round4(job.depth) > round4(tool.usableReachMm)) report(result,'tool-reach-insufficient',`Tool ${tool.id} exceeds installed usable reach`,id);
     if(job.depth <= tool.cutLengthMm+datumOffset && !tool.envelope) continue;
     const e=tool.envelope;
-    const valid=s=>s && Number.isFinite(s.diameterMm) && s.diameterMm>0 && Number.isFinite(s.bottomMm) && s.bottomMm>=0 && Number.isFinite(s.topMm) && s.topMm>s.bottomMm;
-    if(!valid(e?.shank) || !valid(e?.holder) || e.shank.bottomMm!==tool.cutLengthMm || e.holder.bottomMm!==e.shank.topMm || e.holder.diameterMm<e.shank.diameterMm) {
+    const valid=(s,allowZero=false)=>s && Number.isFinite(s.diameterMm) && s.diameterMm>0 && Number.isFinite(s.bottomMm) && s.bottomMm>=0 && Number.isFinite(s.topMm) && (allowZero ? s.topMm>=s.bottomMm : s.topMm>s.bottomMm);
+    if(!valid(e?.shank,true) || !valid(e?.holder) || e.shank.bottomMm!==tool.cutLengthMm || e.holder.bottomMm!==e.shank.topMm || e.holder.diameterMm<e.shank.diameterMm) {
       report(result,'tool-geometry-incomplete',`Tool ${tool.id} needs a coherent installed shank and holder envelope`,id); continue;
     }
     for(const section of [e.shank,e.holder]) {
