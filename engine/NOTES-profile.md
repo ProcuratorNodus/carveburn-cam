@@ -3,6 +3,60 @@
 This unit is pending the driver's verification. The engine is based on
 OpenBuilds CAM and licensed under AGPL-3.0.
 
+## Per-file recipe spindle speed (CB-SPINDLE-RPM)
+
+TRACED `engine/src/profile.js:123`: `spindle.mode: "recipe"` selects each
+file's bit/material recipe RPM. It requires positive finite `minRpm` and
+`maxRpm`, with `minRpm <= maxRpm`. Optional `spinUpSec` has the same finite,
+non-negative rule as fixed `program` mode (negative zero is refused).
+For example, this is a **synthetic** spindle configuration, not a machine
+profile or recommendation:
+
+```json
+{ "mode": "recipe", "minRpm": 8000, "maxRpm": 21000, "spinUpSec": 2 }
+```
+
+TRACED `engine/src/job.js:1376`: every selected bit's
+`materials[blank.material].rpm` must be positive, finite and within that
+inclusive range. This includes internally generated flat-floor jobs and
+form tools. Missing or out-of-range RPM refuses the whole publication with
+`tool-recipe-incomplete`; range errors name the bit and requested RPM.
+There is no fallback to `spindle.rpm` and no clamping. Unselected ordinary
+recipes do not acquire a new RPM requirement. Fixed `program` mode retains
+its existing form-tool recipe equality check.
+
+TRACED `engine/src/job.js:1428`: each scheduled file starts with
+`M3 S<recipe rpm>` and, when configured, `G4 P<spinUpSec>`, before its first
+cut. It still stops with `M5` before the profile's end snippet. The post's
+start snippet precedes the generated spindle block. Each recipe-mode
+`result.files[]` entry adds numeric `rpm`, the same value used to assemble
+and check that file. Existing `sender` and fixed `program` modes retain
+their prior result shape and G-code bytes.
+
+TRACED `engine/src/profile.js:249`: callers checking a recipe-mode file
+must supply its independent planned speed as
+`checkProgram(text, profile, { minZ, rpm })`; the existing optional `tool`
+bound still applies. Missing, non-finite, non-positive or out-of-range
+planned RPM refuses. Every moving G1 block, including modal moves, requires
+the spindle running at exactly that file's planned RPM. A different RPM
+inside the machine range still refuses. Legacy calls need no new argument.
+The checker does not infer the plan from an S word in the file.
+
+MEASURED at base `2acfe67` with the new `spindle-rpm.test.js`: 43 tests
+failed because recipe mode and its planned-RPM check were absent; both
+legacy golden comparisons passed. The tests also cover inclusive range
+edges, whole-job refusal, form tools, persisted result RPM, wrong-speed,
+missing-M3 and premature-M5 mutants. Work remains pending the driver's
+verification; no machine or sender was contacted.
+
+MEASURED after implementation: all 122 tests in `spindle-rpm.test.js`,
+`profile.test.js` and `cli.test.js` passed, including both legacy byte
+comparisons. The run directory's EVIDENCE.md records commands and logs.
+
+To verify from the repository root, run the focused tests with
+`node --test --test-concurrency=2 engine/test/spindle-rpm.test.js engine/test/profile.test.js engine/test/cli.test.js`,
+then the engine gate with `npm test --prefix engine -- --test-concurrency=2`.
+
 ## Verification and provenance (CB-S1E)
 
 TRACED `engine/src/profile.js`: profiles require `verified` (boolean) and

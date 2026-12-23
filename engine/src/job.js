@@ -136,7 +136,7 @@ function camFor(layer, tool, recipe, profile, depth, tabTop) {
     camFeedrate: recipe.feed,
     camPlungerate: recipe.plunge,
     camZClearance: isFormTool(tool) ? Math.max(profile.clearanceMm.min, recipe.clearanceMm) : profile.clearanceMm.min,
-    camSpindleRpm: isFormTool(tool) ? recipe.rpm : profile.spindle.rpm ?? 0,
+    camSpindleRpm: isFormTool(tool) || profile.spindle.mode === 'recipe' ? recipe.rpm : profile.spindle.rpm ?? 0,
     tRampPlunge: 'No',
     // The legacy worker measures tab depth upward from the final pass.
     camTabDepth: layer.tabs ? depth + tabTop : 0,
@@ -1156,7 +1156,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         try {
           validateCutter(tool);
           admitted = validateCutterRecipe(tool, doc.blank.material);
-          // Profiles currently authorize one exact program RPM, not a range.
+          // Fixed program mode still authorizes only its one machine RPM.
+          // Recipe mode checks every planned tool against its range below.
           if (profile && (admitted.clearanceMm > profile.clearanceMm.max ||
               (profile.spindle.mode === 'program' && admitted.rpm !== profile.spindle.rpm))) {
             throw Object.assign(new Error('Recipe clearance or RPM conflicts with the machine profile'), { code: 'tool-recipe-incomplete' });
@@ -1372,6 +1373,17 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
       jobs.set(layer.id, { layer:plannedLayer, tool, depth, recipe, ...floorStart });
     }
+    if (profile.spindle.mode === 'recipe') {
+      // Include generated flat-floor jobs as well as declared layers. Only
+      // selected recipes need an RPM; never substitute a default or clamp.
+      for (const { tool, recipe, layer, parentId } of jobs.values()) {
+        if (!Number.isFinite(recipe.rpm) || !(recipe.rpm > 0)) {
+          report(result, 'tool-recipe-incomplete', `Tool ${tool.id}: materials.${doc.blank.material}.rpm must be a positive finite number`, parentId ?? layer.id);
+        } else if (recipe.rpm < profile.spindle.minRpm || recipe.rpm > profile.spindle.maxRpm) {
+          report(result, 'tool-recipe-incomplete', `Tool ${tool.id}: recipe rpm ${recipe.rpm} outside spindle range ${profile.spindle.minRpm}-${profile.spindle.maxRpm}`, parentId ?? layer.id);
+        }
+      }
+    }
     if (doc.version === '0.2') {
       for (const { tool, layer, parentId } of jobs.values()) {
         try {
@@ -1416,14 +1428,16 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       const assembleFile = (file,writtenIds) => {
         const parts = writtenIds.map(id => bodies.get(id));
         const minZ = Math.min(0,...writtenIds.map(id => -jobs.get(id).depth));
-        if (profile.spindle.mode === 'program') {
-          let start = 'M3 S' + profile.spindle.rpm + '\n';
+        const recipeSpindle = profile.spindle.mode === 'recipe';
+        const rpm = recipeSpindle ? jobs.get(writtenIds[0]).recipe.rpm : profile.spindle.rpm;
+        if (profile.spindle.mode === 'program' || recipeSpindle) {
+          let start = 'M3 S' + rpm + '\n';
           if (profile.spindle.spinUpSec !== undefined) start += 'G4 P' + profile.spindle.spinUpSec + '\n';
           parts.unshift(start);
           parts.push('M5\n');
         }
         const text = assembleProgram(parts, post, stamp ?? doc.createdAt);
-        const checked = checkProgram(text, profile, { minZ, ...(doc.version === '0.2' ? { tool: jobs.get(file.layerIds[0]).tool } : {}) });
+        const checked = checkProgram(text, profile, { minZ, ...(recipeSpindle ? { rpm } : {}), ...(doc.version === '0.2' ? { tool: jobs.get(file.layerIds[0]).tool } : {}) });
         if (!checked.ok) {
           for (const message of checked.errors) report(result, message.includes('Cutting envelope') ? 'tool-envelope-collision' : 'program-unsafe', 'File ' + file.file + ': ' + message);
           return;
@@ -1433,6 +1447,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         const name = fileNumber + '-' + file.toolId + '.nc';
         programs.push({ name, text });
         const entry = { name, tool: toolSummary(jobs.get(file.layerIds[0]).tool, doc.version), estimateMin, sha256: sha256(text) };
+        if (recipeSpindle) entry.rpm = rpm;
         if (doc.version === '0.2') {
           // Stage and prerequisites from the same plan the schedule followed.
           const byId = new Map(plan.map(l => [l.id, l]));
