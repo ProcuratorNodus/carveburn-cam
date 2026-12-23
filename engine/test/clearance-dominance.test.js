@@ -22,12 +22,16 @@ const rows=[
  ...[1.998,1.9995,2,2.2].map(radius=>['radius '+radius,{radius}]),
  ['low wide nut',{radius:4,bottom:.5}],['flat floor',{chain:1}],['grandparent',{chain:2}],['product edge',{edge:true}],
  ['ball',{kind:'ball'}],
- ['outside surviving stock',{radius:4,a:[4,0,-3],b:[4.2,0,-3.1]}]
+ ['outside surviving stock',{radius:4,a:[4,0,-3],b:[4.2,0,-3.1]}],
+ ['sloped margin, deep end first',{radius:1.5,a:[0,0,-4],b:[1,0,-3]}],
+ ['clipped ramp, deep end first',{kind:'flat',radius:2.5,a:[0,0,-4],b:[3,0,-1]}]
 ];
+const deepFirst=new Set(['sloped margin, deep end first','clipped ramp, deep end first']);
 let refusals=0;
 for(const [name,options] of rows)test('base clearance oracle: '+name,()=>{
  const run=fn=>{const {doc,jobs}=fixture(options),r={checks:[]};fn(doc,jobs,r);return r.checks;};
- const old=run(proof.baseClearance);if(old.some(c=>c.code==='tool-envelope-collision'))refusals++;
+ const old=run(proof.baseClearance);const refused=old.some(c=>c.code==='tool-envelope-collision');if(refused)refusals++;
+ if(deepFirst.has(name))assert.ok(refused,'base refuses the deep-first ramp');
  assert.deepEqual(run(proof.toolClearance),old);
 });
 test('oracle exercises at least three envelope refusals',()=>assert.ok(refusals>=3));
@@ -37,7 +41,7 @@ for(const [name,a,b,r,expected] of [
  ['margin',[0,0,-3],[1,0,-4],.9995,false],
  ['above plane',[0,0,1],[1,0,-4],.1,false],
  ['boundary',[0,0,-3],[1,0,-4],.9989,true]
-])test('dominance predicate: '+name,()=>assert.equal(proof.radiallyDominated(name==='above plane'?{kind:'flat',diameterMm:4}:v,{diameterMm:r*2},a,b,2),expected));
+].flatMap(row=>[row,[row[0]+' reversed',row[2],row[1],row[3],row[4]]]))test('dominance predicate: '+name,()=>assert.equal(proof.radiallyDominated(name.startsWith('above plane')?{kind:'flat',diameterMm:4}:v,{diameterMm:r*2},a,b,2),expected));
 for(const kind of ['ball','bowl','roundover'])test('shared radius rule: '+kind,()=>{
  const tool=kind==='ball'?{kind,diameterMm:4}:require('./support/cutter-data').cutter(kind);
  const plane=1,depth=kind==='roundover'?4:2;
