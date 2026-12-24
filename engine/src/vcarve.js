@@ -594,7 +594,7 @@ function planRetry(groups, refused) {
 
 // The bundle drops the medial branch into a corner wider than about 137
 // degrees. Where the first passes leave such a corner uncovered, cut its
-// bisector: the cone touches both edges along that line, so it is the missing
+// bisector: as long as the cone touches both edges, that line is the missing
 // branch. A corner that is already covered gets nothing, which keeps every job
 // that passes the proof unchanged. See NOTES-PERFORMANCE.md.
 const SHALLOW_TURN_DEG = 43, COVER_MM = 0.02;
@@ -615,7 +615,11 @@ function cornerCuts(groups, tree, tan, tip, floorDepth) {
       const dx = vx - ux, dy = vy - uy, length = Math.hypot(dx, dy);
       const sin = Math.sqrt((1 + cos) / 2);
       const at = s => ({ x: c[0] + dx / length * s, y: c[1] + dy / length * s });
-      const end = cornerReach(edges, a, c, b, at, sin, (floorDepth * tan + tip) / sin);
+      // The points of contact move along the edges by this much of the bisector.
+      // They may pass an end by the 0.0002 mm that clearance allows.
+      const along = Math.sqrt((1 - cos) / 2);
+      const end = cornerReach(edges, a, c, b, at, sin,
+        Math.min((floorDepth * tan + tip) / sin, (Math.min(inLength, outLength) + 0.0002) / along));
       const start = tip / sin;
       if (end * sin - tip < MIN_V_DEPTH_MM * tan) continue;
       cuts.push([{ ...at(start), z: 0 }, { ...at(end), z: Math.max(-floorDepth, (tip - end * sin) / tan) }]);
@@ -627,8 +631,12 @@ function cornerCuts(groups, tree, tan, tip, floorDepth) {
 // How far along the bisector the cone touching both corner edges reaches
 // before it first meets another edge, within the 0.0002 mm that clearance
 // allows. Each edge's distance minus the cone radius is convex along the
-// bisector, so its minimum brackets the first crossing. The line cannot leave
-// the filled area: the distance to an edge it would cross falls to zero.
+// bisector, so its minimum brackets the first crossing.
+// That distance has no side. The line stays in the filled area because it stops
+// before any edge it would cross, and the distance to that edge falls to zero.
+// Where the cone is no wider at the crossing than WEB_MM, the tolerance and the
+// writer's rounding could carry the line over the edge, so there is no cut.
+const WEB_MM = 0.0005;
 function cornerReach(tree, a, c, b, at, sin, limit) {
   let end = limit;
   const far = at(end), pad = end * sin + 0.001, edges = [];
@@ -636,6 +644,7 @@ function cornerReach(tree, a, c, b, at, sin, limit) {
     Math.max(c[0], far.x) + pad, Math.max(c[1], far.y) + pad, edges);
   for (const { a: u, b: v } of edges) {
     if (u === a && v === c || u === c && v === b) continue;
+    if (Math.abs(crossing(c, far, u, v)) * sin < WEB_MM) return 0;
     const gap = s => edgeDistance(at(s), u, v) - s * sin + 0.0002;
     let lo = 0, hi = end;
     for (let i = 0; i < 48; i++) {
@@ -652,6 +661,16 @@ function cornerReach(tree, a, c, b, at, sin, limit) {
     end = clear;
   }
   return end;
+}
+
+// Where the line from c through p meets the segment uv, as a distance from c.
+function crossing(c, p, u, v) {
+  const length = Math.hypot(p.x - c[0], p.y - c[1]);
+  const dx = (p.x - c[0]) / length, dy = (p.y - c[1]) / length;
+  const [[su, hu], [sv, hv]] = [u, v].map(([x, y]) =>
+    [(x - c[0]) * dx + (y - c[1]) * dy, (y - c[1]) * dx - (x - c[0]) * dy]);
+  if (hu * hv > 0) return Infinity;
+  return hu === hv ? Math.min(su, sv) : su + (sv - su) * hu / (hu - hv);
 }
 
 function vCarveJob(outlines, options) {

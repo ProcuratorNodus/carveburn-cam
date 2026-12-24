@@ -420,17 +420,27 @@ TRACED (`engine/src/vcarve.js`, `cornerCuts`, `cornerReach`). After the passes
 of an attempt are rounded, and before its proof, each convex corner of the
 filled area wider than 137 degrees is measured against those passes. One that is
 more than the proof's 0.02 mm from every cone gets one extra line along its
-bisector. The cone touches both edges of the corner all along that line, so the
-line is the missing branch. It ends at the job's floor depth or where the cone
-first meets another edge, and then goes through `clearSegments` like every other
+bisector. The line is the missing branch only while the cone touches both edges
+of the corner. So it ends at the first of these: the job's floor depth, the
+point where either contact reaches the end of its edge, or the point where the
+cone meets another edge. It then goes through `clearSegments` like every other
 line. The proof reads the passes with the added lines; its limit, intervals and
 witness are unchanged.
+
+The line also stays in the filled area it starts in. `clearSegments` and the
+proof measure the distance to an edge without its side, so neither would notice
+a line that had crossed into a hole. `cornerReach` therefore finds where the
+bisector crosses each edge. If the cone there is narrower than 0.0005 mm, the
+0.0002 mm tolerance and the writer's rounding could carry the line across, and
+the corner gets no cut. A wider cone meets the edge before its centre does, and
+the line ends there. A job whose wood is that thin is refused by the proof.
 
 A corner is a point of the outline the proof judges. A job that already passes
 therefore has no corner over the limit, gets no cut and writes the same bytes.
 Only a job that would have gone to the retry or been refused can change.
 
-Limits. The cut covers one corner. Where two missing branches would have joined
+Limits. The cut covers one corner. Past the end of a short edge the branch
+would bend round the nearest point of the outline; that part is not added. Where two missing branches would have joined
 into a third, only the two are added, and what remains goes to the finer-site
 retry. A corner sharper than 137 degrees is never cut this way, whatever the
 reason it was missed, and a flat tip still leaves its stock in a corner.
