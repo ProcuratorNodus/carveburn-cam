@@ -189,3 +189,62 @@ the adversarial layer and blank-outline roads, later checks and subsequent
 reads. No oracle, golden, public interface, predicate or ceiling was changed.
 Private art and timing evidence remain outside the repository. Pending the
 driver's verification.
+
+## CB-ENGINE-V-INDEX: V distance, winding and clearance queries
+
+MEASURED on VM 913: the 11,758-point private probe spent 128.590 s in the
+instrumented base V stage. It performed 2,551,983,048 exact edge-distance
+evaluations, 333,341,682 winding edge visits and 669,738,427 containment edge
+visits. The indexed trial took 17.540 s, with 14,047,580 distance evaluations,
+6,209,264 winding visits and 4,112,005 containment visits. Its 273 lines /
+170,887 points and every published G-code, preview SVG and complete result
+JSON byte matched 0eeacc8. Counts include instrumentation overhead; this is
+one observation per version, not a timing guarantee for other art or hosts.
+Private inputs, output digests and capped large-input trials stay in the run
+directory, outside this public repository.
+
+TRACED (`engine/src/vcarve.js:198`, `:216`, `:226`):
+balanced bounding-box trees enclose complete closed edges, with at most twelve
+edges per leaf. Nearest queries visit the closer subtree first and reject a
+subtree only when the L-infinity distance to its enclosing box exceeds the
+current exact Euclidean minimum, plus arithmetic slack. Winding and parity
+queries visit only a widened horizontal ray; their original signed-crossing
+and directed-interpolation predicates decide all remaining edges. Component
+validation and stripping share their own trees. Polygon trees last for one V
+job; no cache survives a call or assumes caller geometry stays immutable.
+
+TRACED (`engine/src/vcarve.js:270`, `:286`): the existing expanded move box now
+queries the tree before testing individual edge boxes. A further support-plane
+bound can settle a nearby edge without its 48-step search. For a normal n,
+the support value is max(n dot u, n dot v); every point on edge uv is behind
+that plane. Signed distance from either cutter centre to the plane, minus
+its cone radius, is therefore a lower bound on clearance. This quantity is
+affine along a move, so its endpoint minimum bounds the entire segment. The
+prune requires the original clearance threshold plus more than the existing
+ternary solver's Lipschitz interval error and arithmetic slack. Vanishing
+normals retain the exact search. Uncertain edges keep the original equations,
+endpoint capping, 48 iterations, error term, subdivision and tolerance.
+
+The bundle, numerical-instability handling, cleanup, writer rounding, global
+floor erosion and all floor/coverage checks are unchanged. Large jobs can
+still spend substantial time in offsets and final coverage; those are the
+separate proposed unit 7 and are not bypassed here.
+
+TRACED (`engine/test/vcarve-index.test.js:34`): the synthetic Ava regression
+requires fewer than 10,000 exact distances for 128 nearest queries on a
+4,096-edge outline; the base fails at 524,288. Tests inspect each observed
+nearest-tree prune, each ray rejection, tree clearance rejections, and
+support-plane prunes against exhaustive original predicates. Cases include
+cones at the clearance margin, sloped moves, long thin edges, coincident
+points, near-degenerate edges, nested rings, multiple angles, tips and both
+rounding reserves.
+
+TRACED (`engine/test/vcarve-index-parity.test.js:51`, `:129`, `:144`): the frozen
+`engine/test/support/vcarve-base.cjs` retains the complete 0eeacc8 V kernel,
+with only relative dependency paths relocated. Every V fixture layer is
+compared directly, including exact refusal messages and witnesses. Original
+fixture jobs, geometry-only V fixtures and a deterministic generated set also
+compare complete published files without removing result fields. The PERF3
+exhaustive seam now uses that frozen kernel, so it disables both the old edge
+box broad phase and the new tree/support prunes. PERF4 remains in the gate.
+Pending the driver's verification.
