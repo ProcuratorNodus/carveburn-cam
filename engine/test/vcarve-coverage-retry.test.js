@@ -80,6 +80,68 @@ test('the fixture refused at 7f10092 now publishes, and a retried flat floor is 
   assert.equal(floors,1);
 });
 
+// Without the glyph no graph needs a repair. The base published these jobs
+// without running the proof at all.
+const deepest = (outlines, {vPaths}) => {
+  const w = {}, lines = vPaths.map(line => line.map(p => ({x:Number(p.x.toFixed(4)),y:Number(p.y.toFixed(4)),z:p.z})));
+  return {ok:base.medialCovers(outlines.map(o => o.points),lines,tan,.02,w),...w};
+};
+test('a plain contour that misses its outline is refused with its witness and writes no program', async t => {
+  const plain = uncovered.slice(1), published = deepest(plain,base.vCarveJob(plain,options));
+  assert.equal(published.ok,false);
+  assert.ok(published.gapMm>.43,`the base left ${published.gapMm} mm`);
+  const {code,message,at} = refusal(require(file),plain);
+  assert.equal(code,'vcarve-coverage-insufficient');
+  assert.deepEqual(at,published.at);
+  assert.ok(message.includes(`worst witness gap=${published.gapMm} mm at ${at}`),message);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'cb-plain-'));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const write = (name,value) => {
+    fs.writeFileSync(path.join(root,name),JSON.stringify(value)); return path.join(root,name);
+  };
+  const doc = structuredClone(require('./fixtures/ava-review-coverage.json'));
+  doc.layers.length = 1;
+  Object.assign(doc.layers[0],{geometry:plain,depthLimitMm:12,tool:{kind:'v',angleDeg:60}}); delete doc.layers[0].floorTool;
+  doc.blank = {thicknessMm:19.05,material:'maple',origin:'center',shape:'rect',widthMm:200,heightMm:200};
+  const result = await runDesign({designPath:write('design.json',doc),
+    toolsPath:write('tools.json',[{id:'v-60',kind:'v',angleDeg:60,diameterMm:25.4,tipDiameterMm:0,cutLengthMm:25,
+      materials:{maple:{feed:1000,plunge:300,stepdownMm:3,stepover:.4}}}]),
+    profilePath:path.join(__dirname,'fixtures/profile-test.json'),outDir:path.join(root,'out'),stamp:'2000-01-01T00:00:00Z'});
+  assert.deepEqual(result.checks.map(c => [c.code,c.at]),[['vcarve-coverage-insufficient',at]]);
+  assert.deepEqual(fs.readdirSync(path.join(root,'out',doc.id.slice(0,8))),['result.json']);
+});
+
+test('a plain contour that finer sites cover publishes after one retry', () => {
+  const plain = covered.slice(1), v = counted();
+  assert.equal(deepest(plain,base.vCarveJob(plain,options)).ok,false);
+  const {vPaths,coverageRetry} = v.vCarveJob(plain,options);
+  assert.deepEqual(coverageRetry.groups,[0]);
+  assert.equal(v.built.length,2);
+  judge(plain,vPaths);
+});
+
+test('the proof runs for a job with no repaired group and leaves a covered one unchanged', () => {
+  const v = seam([['  const tree = coneTree(final, tan);','  module.exports.proofs.push(repaired);\n  const tree = coneTree(final, tan);']]);
+  v.proofs = [];
+  const bar = [{closed:true,points:[[0,0],[2,0],[2,20],[0,20]]}];
+  assert.equal(JSON.stringify(v.vCarveJob(bar,options)),JSON.stringify(base.vCarveJob(bar,options)));
+  assert.deepEqual(v.proofs,[false]);
+});
+
+test('a flat tip or a shallow corner that leaves more than 0.02 mm is refused', () => {
+  const bar = [{closed:true,points:[[0,0],[2,0],[2,20],[0,20]]}];
+  // A square corner keeps (sqrt(2)-1) tip radii of stock.
+  assert.ok(require(file).vCarveJob(bar,{...options,tipDiameterMm:.09}).vPaths.length);
+  // The bundle drops the short medial branches into 150 degree corners.
+  const dozen = [{closed:true,points:Array.from({length:12},(_,i) =>
+    [Math.cos(i*Math.PI/6),Math.sin(i*Math.PI/6)].map(n => Number((5*n).toFixed(4))))}];
+  for (const [shape,opts] of [[bar,{...options,tipDiameterMm:.2}],[dozen,{...options,depthLimitMm:3}]]) {
+    assert.ok(base.vCarveJob(shape,opts).vPaths.length);
+    assert.equal(refusal(require(file),shape,opts).code,'vcarve-coverage-insufficient');
+  }
+});
+
 test('an Ava contour still uncovered after one retry keeps the original refusal and witness', () => {
   const v = counted();
   assert.deepEqual(refusal(v,uncovered),refusal(base,uncovered));
@@ -148,7 +210,7 @@ test('the retry of that design carries the stock floor', () => {
 });
 
 test('a finer graph refused by name keeps the first answer; an unnamed failure is not hidden', () => {
-  const retried = (error,v = seam([['    // The proof stays on',`    throw ${error};\n    // The proof stays on`]])) => v;
+  const retried = (error,v = seam([['    next = carveComponents(job,',`    throw ${error};\n    next = carveComponents(job,`]])) => v;
   assert.deepEqual(refusal(retried("Object.assign(new Error('unstable'), { code: 'program-unsafe' })"),covered),refusal(base,covered));
   assert.throws(() => retried("new TypeError('defect')").vCarveJob(covered,options),TypeError);
 });
@@ -162,9 +224,9 @@ test('a job that passes its first proof is never retried and carries no retry re
 
 test('lines and floor kept from the first attempt equal a complete second computation', () => {
   const outlines = require('./fixtures/ava-review-coverage.json').layers[0].geometry;
-  const call = 'build(finer.get(i)) : lines), true, first)';
+  const call = 'build(finer.get(i)) : lines), first)';
   const fresh = seam([[call,call.replace('first','undefined')]]);
-  for (const [shape,opts] of [[covered,options],[covered,{...options,depthLimitMm:3}],[outlines,{...options,depthLimitMm:3}]]) {
+  for (const [shape,opts] of [[covered,options],[covered.slice(1),options],[covered,{...options,depthLimitMm:3}],[outlines,{...options,depthLimitMm:3}]]) {
     assert.equal(JSON.stringify(require(file).vCarveJob(shape,opts)),JSON.stringify(fresh.vCarveJob(shape,opts)));
   }
 });

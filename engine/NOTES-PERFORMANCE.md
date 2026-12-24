@@ -341,8 +341,7 @@ is built. A refused group that gains no site also ends the retry. The site
 limit is the cost limit: the bundle's time grows faster than its site count
 (MEASURED: 3,038 sites 3.4 s, 9,539 sites 21 s, 60,394 sites 588 s).
 
-A job whose first proof passes, or that never needs the proof, runs the code it
-ran before and carries no extra field. A retried answer adds `coverageRetry`:
+A job whose first proof passes carries no extra field. A retried answer adds `coverageRetry`:
 the rebuilt groups and the final proof's worst gap. The floor depends only on
 the contours and each line is cleared alone, so the floor and the lines of the
 kept groups are reused.
@@ -367,4 +366,42 @@ design whose stock floor is one tiny triangle: without a flat tool it is
 refused, and with one the retry carries that same floor. The fixture
 `ava-review-coverage.json` was refused at 7f10092 and now publishes; its first
 attempt still equals the frozen answer in `vcarve-index-parity.test.js`.
+Pending the driver's verification.
+
+## Every V job is proved (CB-ENGINE-V-PROOF-ALL)
+
+TRACED (`engine/src/vcarve.js`, `carveComponents`). The final coverage proof ran
+only for a job in which `componentVCarve` had repaired a graph. A plain contour
+whose graph stopped short of the outline was published. MEASURED: a synthetic
+five-point contour left 0.432 mm of its boundary uncut that way. The proof now
+runs on the final passes of every job. A refusal goes to the retry above, then
+to the caller with the first refusal and witness. The 0.02 mm limit, the
+interval check and the witness rule are unchanged, and a job that passes writes
+the same bytes as before.
+
+`clearSegments` still reserves writer rounding only after a repair. The reserve
+guards the other direction, a cut outside the contour, and the proof reads the
+rounded passes, so it does not need the reserve. Reserving for every job would
+change the output of jobs that pass, for no gain in coverage. A retry keeps the
+first attempt's reserve and adds it if a rebuilt graph is repaired; kept lines
+are reused only while the reserve is the same.
+
+What the proof now refuses, besides graphs that miss an outline:
+
+- **A flat tip in a corner.** A tip of radius `t` leaves `t/sin(a/2) - t` of
+  stock at a corner of interior angle `a`. In a square corner that passes 0.02 mm
+  at a tip diameter of about 0.097 mm, so a 0.2 mm tip is refused on any square
+  corner. No retry can help. Pointed bits are not affected.
+- **Some shallow corners.** The bundle can leave out the medial branch into a
+  corner of roughly 140 to 165 degrees. The retry covers most of these. MEASURED
+  with a pointed 60 degree bit at 3 mm: regular polygons of 9, 10, 13, 14, 16, 18
+  and 20 sides at 12 mm radius pass after a retry; 11 and 12 sides are refused.
+- **A web thinner than the writer grid can cut,** such as 0.0001 mm.
+
+MEASURED: no engine fixture and no golden changes. Of the 88 generated cases in
+`vcarve-index-parity.test.js`, 44 become refusals: 41 with a 0.2 mm tip and 3
+with a 0.0001 mm web. That test requires the refusal of the frozen kernel with
+its proof always on, and the frozen paths underneath it. The new rows are in
+`vcarve-coverage-retry.test.js`. The proof adds about 12 s to a 25 s V stage of
+170,614 final segments.
 Pending the driver's verification.

@@ -33,6 +33,13 @@ function roundedBar() {
   return [{ closed: true, points }];
 }
 
+// The same stroke with round ends: a 0.2 mm tip cannot reach a square corner.
+const roundedStroke = [{ closed: true, points: [[1, 180], [19, 0]].flatMap(([cy, start]) =>
+  Array.from({ length: 25 }, (_, i) => {
+    const a = (start + i * 7.5) * Math.PI / 180;
+    return [1 + Math.cos(a), cy + Math.sin(a)].map(n => Number(n.toFixed(4)));
+  })) }];
+
 test('V-carve adapter limits the rounded 20 mm bar and hands the floor region to the pocket', () => {
   const result = vCarveJob(roundedBar(), options);
   assert.equal(result.limitMm, 3);
@@ -48,7 +55,7 @@ test('V-carve adapter limits the rounded 20 mm bar and hands the floor region to
 
 test('V-carve adapter keeps natural stroke depth and applies the flat tip correction', () => {
   for (const [tipDiameterMm, expected] of [[0, 1.73205], [0.2, 1.55885]]) {
-    const result = vCarveJob(stroke, { ...options, tipDiameterMm });
+    const result = vCarveJob(roundedStroke, { ...options, tipDiameterMm });
     assert.equal(result.flatPocket, undefined);
     assert.ok(Math.abs(Math.min(...result.vPaths.flat().map(p => p.z)) + expected) < 0.01);
     assert.ok(result.vPaths.flat().every(p => p.z > -3));
@@ -56,13 +63,13 @@ test('V-carve adapter keeps natural stroke depth and applies the flat tip correc
 });
 
 test('flat V tip enters corners only after its radius fits inside the stroke', () => {
-  const { vPaths } = vCarveJob(stroke, { ...options, tipDiameterMm: 0.2 });
+  const { vPaths } = vCarveJob(stroke, { ...options, tipDiameterMm: 0.09 });
   for (const line of vPaths) {
     for (let i = 1; i < line.length; i++) {
       const a = line[i - 1], b = line[i];
       const p = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
       if (p.z >= 0) continue;
-      const radiusAtSurface = 0.1 - p.z * Math.tan(Math.PI / 6);
+      const radiusAtSurface = 0.045 - p.z * Math.tan(Math.PI / 6);
       assert.ok(radiusAtSurface <= Math.min(p.x, 2 - p.x, p.y, 20 - p.y) + 0.0002,
         `tip gouges stroke at ${JSON.stringify(p)}`);
     }
@@ -85,7 +92,7 @@ test('V-carve adapter selects look, stock and bit limits with deterministic ties
     [{ depthLimitMm: 3, stockThicknessMm: 6 }, 3, 'look'],
     [{ depthLimitMm: undefined, stockThicknessMm: 12, cutLengthMm: 9 }, 9, 'stock']
   ]) {
-    const result = vCarveJob(stroke, { ...options, ...extra });
+    const result = vCarveJob(roundedStroke, { ...options, ...extra });
     assert.ok(Math.abs(result.limitMm - limit) < 0.01);
     assert.equal(result.limitedBy, by);
   }
@@ -170,7 +177,7 @@ test('V-carve jobs report stock limit warning and omit unnecessary floor file', 
 test('natural V stroke has no flat file and writes the 0.2 mm tip depth', async t => {
   const { result } = await runV(t, (doc, tools) => {
     doc.layers = [doc.layers[0]];
-    doc.layers[0].geometry = stroke;
+    doc.layers[0].geometry = roundedStroke;
     tools[0].tipDiameterMm = 0.2;
   });
   assert.equal(result.ok, true, JSON.stringify(result.checks));
@@ -421,7 +428,7 @@ test('R6 rounded bar with 500 passes publishes',async t=>{
 });
 test('R7 tip-only floor publishes without an empty flat file',async t=>{
   const {result}=await reviewJob(t,(d,tools)=>{
-    d.layers[0].geometry=stroke; d.layers[0].depthLimitMm=.5;
+    d.layers[0].geometry=roundedStroke; d.layers[0].depthLimitMm=.5;
     d.layers[0].tool.angleDeg=tools[0].angleDeg=90;tools[0].tipDiameterMm=.8;
   });
   assert.equal(result.ok,true,JSON.stringify(result.checks));
@@ -433,14 +440,14 @@ test('R2 flat tolerance stays 0.01 mm; larger corners get V cleanup',async t=>{
     d.layers[0].geometry=[reviewOutline(Array.from({length:48},(_,i)=>[12*Math.cos(i*2*Math.PI/48),12*Math.sin(i*2*Math.PI/48)]))];
   });
   assert.equal(result.ok,true,JSON.stringify(result.checks));
-  // A 12-gon's corner has a larger residue: this interior witness is
+  // An octagon's corner has a larger residue: this interior witness is
   // >0.01 from even the ideal flat sweep, the contour and the radial V line.
-  const halfExterior = Math.PI / 12, radius = 6.35 / 2;
+  const halfExterior = Math.PI / 8, radius = 6.35 / 2;
   assert.ok(Math.hypot(radius / Math.cos(halfExterior) - .05, .04) - radius > .01);
   assert.ok(.05 * Math.cos(halfExterior) - .04 * Math.sin(halfExterior) > .01);
   const {result:bad}=await reviewJob(t,d=>{
     d.geometryToleranceMm=.0001;
-    d.layers[0].geometry=[reviewOutline(Array.from({length:12},(_,i)=>[12*Math.cos(i*2*Math.PI/12),12*Math.sin(i*2*Math.PI/12)]))];
+    d.layers[0].geometry=[reviewOutline(Array.from({length:8},(_,i)=>[12*Math.cos(i*2*Math.PI/8),12*Math.sin(i*2*Math.PI/8)]))];
   });
   assert.equal(bad.ok,true,JSON.stringify(bad.checks));
 });
