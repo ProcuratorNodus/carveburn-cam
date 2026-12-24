@@ -131,7 +131,7 @@ test('named boundary cases exercise the expected contact and orientation refusal
   }
 });
 
-test('nesting Y buckets preserve exact ray crossings at vertices and bucket boundaries', t => {
+test('nesting box queries preserve exact ray crossings at vertices and former bucket boundaries', t => {
   const current = countedReader().admissionGeometry;
   const old = countedReader(require.resolve('./support/admission-base.cjs')).admissionGeometry;
   const outlines = [box(0, 0, 64).points,
@@ -156,7 +156,7 @@ test('nesting Y buckets preserve exact ray crossings at vertices and bucket boun
       }
     }
   }
-  t.diagnostic(`${queries} exact ray comparisons across inclusive Y bucket boundaries`);
+  t.diagnostic(`${queries} exact ray comparisons across inclusive query boundaries`);
 });
 
 test('cached blank units preserve decimal tolerances, origins, corners and large-coordinate fallback', () => {
@@ -258,8 +258,8 @@ test('dense synthetic Ava art visits only nearby edge pairs for self and inter-c
       `admission offered ${reader.admissionCounts.intersections} pairs for ${edges} edges`);
     assert.equal(reader.admissionCounts.work.length, 1);
     const work = reader.admissionCounts.work[0];
-    t.diagnostic(`${work.pairs} visited edge candidates; ${work.used} total charged visits`);
-    assert.ok(work.pairs < edges * 32, `sweep visited ${work.pairs} candidates for ${edges} edges`);
+    t.diagnostic(`${work.pairs} visited box candidates; ${work.used} total charged visits`);
+    assert.ok(work.pairs < edges * 32, `index visited ${work.pairs} candidates for ${edges} edges`);
   }
 });
 
@@ -275,6 +275,73 @@ test('a long early edge cannot hold expired cross-contour ranges in the candidat
   assert.ok(result.doc);
   const edges = first.points.length + second.points.length - 2;
   const work = reader.admissionCounts.work[0];
-  t.diagnostic(`${edges} edges; ${work.used} charged visits, ${work.pairs} edge candidates`);
+  t.diagnostic(`${edges} edges; ${work.used} charged visits, ${work.pairs} box candidates`);
   assert.ok(work.used < edges * 32, `cross-contour verification used ${work.used} visits for ${edges} edges`);
+});
+
+
+test('sparse islands and hatch keep the base answer', async t => {
+  const islands = n => Array.from({ length: n }, (_, i) => box(i % 100, Math.floor(i / 100), 0.5));
+  const hatch = ring(Array.from({ length: 10200 }, (_, i) => {
+    const y = Number((i * 0.01).toFixed(4));
+    return i % 2 ? [[20, y], [0, y]] : [[0, y], [20, y]];
+  }).flat(), false);
+  for (const [name, geometry, operation] of [
+    ['5800 pocket islands', islands(5800), 'pocket'],
+    ['10001 engrave islands', islands(10001), 'engrave'],
+    ['10200 hatch rungs', [hatch], 'engrave']
+  ]) await t.test(name, () => {
+    const doc = document(geometry, operation);
+    doc.blank = { shape: 'rect', widthMm: 110, heightMm: 110, thicknessMm: 19.05,
+      material: 'maple', origin: 'bottom-left' };
+    const json = JSON.stringify(doc), reader = countedReader();
+    const expected = exhaustive(json), actual = reader.readDesign(json);
+    assert.ok(expected.doc, 'the frozen oracle admits the sparse geometry');
+    assert.deepEqual(expected.checks, []);
+    // Check admission before deepEqual to keep a failing log free of the huge document.
+    assert.ok(actual.doc, `sparse art refused: ${JSON.stringify(actual.checks)}`);
+    assert.deepEqual(actual, expected);
+    const edges = geometry.reduce((sum, p) => sum + p.points.length - (p.closed ? 0 : 1), 0);
+    const work = reader.admissionCounts.work[0];
+    t.diagnostic(`${name}: ${work.used} work / ${edges} edges`);
+    assert.ok(work.used < 32 * edges, `${work.used} visits for ${edges} edges`);
+  });
+});
+
+test('blank-outline admission exhaustion has no layer and leaves later checks independent', t => {
+  // Noncrossing slanted rungs have overlapping X/Y boxes. The return around
+  // the outside closes the outline without a shortcut crossing the rungs.
+  const points = Array.from({ length: 12000 }, (_, i) =>
+    [i % 2 ? 10 : -10, Number(((i % 2 ? 10 : -10) + i / 10000).toFixed(4))]);
+  points.push([11, 12], [11, -11], [-11, -11], [-11, -10]);
+  const doc = document([ring([[100, 100], [104, 100], [102, 100]], false)], 'engrave');
+  doc.blank = { shape: 'outline', outline: ring(points), thicknessMm: 19.05, material: 'maple', origin: 'center' };
+  const reader = countedReader(), result = reader.readDesign(JSON.stringify(doc));
+  assert.equal(result.doc, null);
+  assert.deepEqual(result.checks, [
+    { code: 'geometry-too-dense', severity: 'error',
+      message: 'Geometry is too dense to verify within the admission work limit' },
+    { code: 'geometry-self-intersects', severity: 'error', layer: 'ava',
+      message: 'Path crosses, touches or retraces itself' }
+  ]);
+  assert.equal(reader.admissionCounts.work.length, 2);
+  assert.equal(reader.admissionCounts.work[0].used, 50000001);
+  assert.ok(reader.admissionCounts.work[1].used < 32);
+  assert.deepEqual(reader.readDesign(JSON.stringify(document([box(0, 0, 1)]))),
+    exhaustive(JSON.stringify(document([box(0, 0, 1)]))));
+  t.diagnostic('real 50M blank-outline budget exhausted; null region skips blank containment');
+});
+
+
+test('spatial contour order retains overlap and orientation report order', () => {
+  const geometry = Array.from({ length: 20 }, (_, i) => {
+    const contour = box(20 - 2 * i, 0, 2);
+    if (i % 3 === 0) contour.points.reverse();
+    return contour;
+  });
+  const result = parity(document(geometry), 'reverse spatial order across multiple tree leaves');
+  assert.equal(result.checks.filter(c => c.code === 'geometry-overlaps').length, 19);
+  // The oracle's boundary-point nesting includes contacts with reversed
+  // neighbours; its original ray rule yields thirteen orientation checks.
+  assert.equal(result.checks.filter(c => c.code === 'geometry-orientation').length, 13);
 });

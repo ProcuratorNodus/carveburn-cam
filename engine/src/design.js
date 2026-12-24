@@ -153,9 +153,9 @@ function segmentsIntersect([a, b], [c, d]) {
   return abC * abD < 0n && cdA * cdB < 0n;
 }
 
-// Charge actual traversal, including X candidates rejected by Y, skipped
-// same-path neighbours, contour pairs and nesting edges. A box-only sweep can
-// still be quadratic on long parallel segments; it must have a finite ceiling.
+// Charge only inclusive 2-D box hits, both subtree bounds and records.
+// Disjoint branches, index construction and sorting do not consume the density
+// budget. Truly overlapping bounds can still be quadratic and need a ceiling.
 const ADMISSION_WORK_LIMIT = 50000000;
 const ADMISSION_TOO_DENSE = Symbol('admission-too-dense');
 function admissionWork() {
@@ -183,94 +183,100 @@ function withAdmissionWork(report, verify) {
   }
 }
 
-function edgeIndex(segments, work) {
-  if (work.indexes.has(segments)) return work.indexes.get(segments);
-  let low = Infinity, high = -Infinity, right = -Infinity;
-  const edges = segments.map((segment, i) => {
-    work.visit();
-    const [a, b] = segment;
-    const edge = { segment, i, left: Math.min(a.xy[0], b.xy[0]), right: Math.max(a.xy[0], b.xy[0]),
-      low: Math.min(a.xy[1], b.xy[1]), high: Math.max(a.xy[1], b.xy[1]) };
-    low = Math.min(low, edge.low);
-    high = Math.max(high, edge.high);
-    right = Math.max(right, edge.right);
-    return edge;
-  }).sort((a, b) => a.left - b.left);
-  const index = { edges, left: edges[0].left, right, low, high };
-  work.indexes.set(segments, index);
-  return index;
-}
-
 function boxesOverlap(a, b) {
   return a.left <= b.right && b.left <= a.right && a.low <= b.high && b.low <= a.high;
 }
 
-function selfIntersects(segments, closed, work) {
-  // Adjacency is topological, independent of sorting or zero-width boxes.
-  for (let i = 0; i < segments.length - (closed ? 0 : 1); i++) {
-    work.pair();
-    const [a, b] = segments[i], [, c] = segments[(i + 1) % segments.length];
-    if (onSegment(a, b, c) || onSegment(b, c, a)) return true;
+// One range index serves edges, contours and nesting queries. Bounds are
+// inclusive, including zero-width edges and points. Build lazily so a path
+// used only for its whole-contour bounds needs no second-level tree.
+function boxIndex(entries) {
+  entries = entries.slice().sort((a, b) => a.left - b.left);
+  let right = -Infinity, low = Infinity, high = -Infinity;
+  for (const entry of entries) {
+    right = Math.max(right, entry.right);
+    low = Math.min(low, entry.low);
+    high = Math.max(high, entry.high);
   }
-  const { edges } = edgeIndex(segments, work);
-  for (let i = 0; i < edges.length; i++) {
-    const first = edges[i];
-    for (let j = i + 1; j < edges.length && edges[j].left <= first.right; j++) {
-      work.pair();
-      const second = edges[j], delta = Math.abs(first.i - second.i);
-      if (delta === 1 || closed && delta === segments.length - 1) continue;
-      if (boxesOverlap(first, second) && segmentsIntersect(first.segment, second.segment)) return true;
-    }
-  }
-  return false;
+  return { entries, left: entries[0]?.left ?? Infinity, right, low, high };
 }
 
-// A balanced range tree over the sorted edges also rejects expired ranges
-// behind a long edge. A sweep cursor alone cannot advance past that edge.
-// Build lazily: disjoint contour bounds never need this second-level index.
-function contourTree(index, work) {
+function edgeIndex(segments, work) {
+  if (!work.indexes.has(segments)) {
+    work.indexes.set(segments, boxIndex(segments.map((segment, i) => {
+      const [a, b] = segment;
+      return { segment, i, left: Math.min(a.xy[0], b.xy[0]), right: Math.max(a.xy[0], b.xy[0]),
+        low: Math.min(a.xy[1], b.xy[1]), high: Math.max(a.xy[1], b.xy[1]) };
+    })));
+  }
+  return work.indexes.get(segments);
+}
+
+function rangeTree(index) {
   if (index.tree) return index.tree;
   function build(start, end) {
-    work.visit();
     if (end - start > 8) {
       const mid = Math.floor((start + end) / 2), a = build(start, mid), b = build(mid, end);
       return { left: a.left, right: Math.max(a.right, b.right), low: Math.min(a.low, b.low), high: Math.max(a.high, b.high), a, b };
     }
     let right = -Infinity, low = Infinity, high = -Infinity;
     for (let i = start; i < end; i++) {
-      work.visit();
-      const edge = index.edges[i];
-      right = Math.max(right, edge.right);
-      low = Math.min(low, edge.low);
-      high = Math.max(high, edge.high);
+      const entry = index.entries[i];
+      right = Math.max(right, entry.right);
+      low = Math.min(low, entry.low);
+      high = Math.max(high, entry.high);
     }
-    return { left: index.edges[start].left, right, low, high, start, end };
+    return { left: index.entries[start].left, right, low, high, start, end };
   }
-  index.tree = build(0, index.edges.length);
+  index.tree = build(0, index.entries.length);
   return index.tree;
 }
 
-function intersectsTree(edge, node, edges, work) {
-  work.visit();
-  if (!boxesOverlap(edge, node)) return false;
-  if (node.a) return intersectsTree(edge, node.a, edges, work) || intersectsTree(edge, node.b, edges, work);
-  for (let i = node.start; i < node.end; i++) {
-    work.pair();
-    const other = edges[i];
-    if (boxesOverlap(edge, other) && segmentsIntersect(edge.segment, other.segment)) return true;
+// Every charged candidate comes through this query. A hit on an aggregate
+// node is traversal work; only hits on individual records reach the callback.
+// A true callback stops the query, allowing contact tests to short-circuit.
+function queryBoxes(index, box, work, visit) {
+  if (!index.entries.length || !boxesOverlap(index, box)) return false;
+  work.visit(); // The whole-index bounds passed the same 2-D query.
+  function query(node) {
+    if (!boxesOverlap(box, node)) return false;
+    work.visit();
+    if (node.a) return query(node.a) || query(node.b);
+    for (let i = node.start; i < node.end; i++) {
+      const entry = index.entries[i];
+      if (!boxesOverlap(box, entry)) continue;
+      work.pair();
+      if (visit(entry)) return true;
+    }
+    return false;
+  }
+  return query(rangeTree(index));
+}
+
+function selfIntersects(segments, closed, work) {
+  const index = edgeIndex(segments, work);
+  for (const first of index.entries) {
+    if (queryBoxes(index, first, work, second => {
+      if (second.i <= first.i) return false;
+      const delta = second.i - first.i;
+      if (delta === 1 || closed && delta === segments.length - 1) {
+        // Adjacency is topological, independent of the index's sorting.
+        const adjacent = delta === 1 ? [first, second] : [second, first];
+        const [[a, b], [, c]] = adjacent.map(edge => edge.segment);
+        return onSegment(a, b, c) || onSegment(b, c, a);
+      }
+      return segmentsIntersect(first.segment, second.segment);
+    })) return true;
   }
   return false;
 }
 
 function contoursIntersect(first, second, work) {
-  if (!boxesOverlap(first, second)) return false;
   // Contact is symmetric. Query the smaller path so a large outer contour is
   // not traversed again in full for each of its small holes.
-  if (first.edges.length > second.edges.length) [first, second] = [second, first];
-  const tree = contourTree(second, work);
-  for (const edge of first.edges) {
-    work.visit();
-    if (intersectsTree(edge, tree, second.edges, work)) return true;
+  if (first.entries.length > second.entries.length) [first, second] = [second, first];
+  for (const edge of first.entries) {
+    if (queryBoxes(second, edge, work, other => segmentsIntersect(edge.segment, other.segment))) return true;
   }
   return false;
 }
@@ -301,59 +307,50 @@ function readPath(value, area, report, work) {
   return { points, segments, closed: value.closed };
 }
 
-// Only edges straddling the query Y can affect the original ray crossing.
-// Reuse inclusive Y buckets across nesting queries. Bucket coordinates use
-// the same monotone mapping for edges and queries; exact predicates below
-// still decide every crossing, including a vertex on a bucket boundary.
-function nestingEdges(point, segments, work) {
-  if (segments.length <= 64) return segments;
-  const index = edgeIndex(segments, work), span = index.high - index.low;
-  if (!(span > 0) || !Number.isFinite(span)) return segments;
-  const count = Math.min(128, Math.ceil(segments.length / 16));
-  const bin = y => Math.max(0, Math.min(count - 1, Math.floor((y - index.low) / span * count)));
-  if (!index.yBins) {
-    index.yBins = Array.from({ length: count }, () => []);
-    for (const edge of index.edges) {
-      work.visit();
-      const last = bin(edge.high);
-      for (let i = bin(edge.low); i <= last; i++) {
-        work.visit();
-        index.yBins[i].push(edge.segment);
-      }
-    }
-  }
-  return index.yBins[bin(point.xy[1])];
-}
-
-// The ray crossing for vertices on the document grid is exact.
+// The ray crossing for vertices on the document grid is exact. With a work
+// budget, query the same 2-D index with the inclusive horizontal ray. Edges
+// wholly to its left or outside its Y cannot change the original crossing.
 function insidePolygon(point, segments, work) {
   let inside = false;
-  for (const [a, b] of work ? nestingEdges(point, segments, work) : segments) {
-    if (work) work.visit();
-    if ((a.xy[1] > point.xy[1]) === (b.xy[1] > point.xy[1])) continue;
-    if ((cross(a, b, point) > 0n) === (b.xy[1] > a.xy[1])) inside = !inside;
+  function crossing([a, b]) {
+    if ((a.xy[1] > point.xy[1]) !== (b.xy[1] > point.xy[1]) &&
+        (cross(a, b, point) > 0n) === (b.xy[1] > a.xy[1])) inside = !inside;
+  }
+  if (work) {
+    const [x, y] = point.xy;
+    queryBoxes(edgeIndex(segments, work), { left: x, right: Infinity, low: y, high: y }, work,
+      edge => { crossing(edge.segment); return false; });
+  } else {
+    for (const segment of segments) crossing(segment);
   }
   return inside;
 }
 
 function checkContours(paths, area, report, work) {
   const bounds = paths.map(path => edgeIndex(path.segments, work));
+  const entries = bounds.map((b, i) => ({ left: b.left, right: b.right, low: b.low, high: b.high, i }));
+  const contours = boxIndex(entries);
+  const closed = area ? boxIndex(entries.filter(entry => paths[entry.i].closed)) : null;
   for (let i = 0; i < paths.length; i++) {
-    const contour = paths[i];
-    for (let j = i + 1; j < paths.length; j++) {
-      work.visit();
+    const contour = paths[i], candidates = [];
+    queryBoxes(contours, bounds[i], work, other => {
+      if (other.i > i) candidates.push(other.i);
+      return false;
+    });
+    // Tree order is spatial; checks retain the original (i, j) order, with
+    // each contour's orientation check following its overlap reports.
+    for (const j of candidates.sort((a, b) => a - b)) {
       if (contoursIntersect(bounds[i], bounds[j], work)) {
         report('geometry-overlaps', 'Contours in the same layer intersect or touch');
       }
     }
     if (area && contour.closed) {
       const [x, y] = contour.points[0].xy;
-      const depth = paths.filter((other, j) => {
-        work.visit();
-        const b = bounds[j];
-        return other !== contour && other.closed && b.left <= x && x <= b.right && b.low <= y && y <= b.high &&
-          insidePolygon(contour.points[0], other.segments, work);
-      }).length;
+      let depth = 0;
+      queryBoxes(closed, { left: x, right: x, low: y, high: y }, work, other => {
+        if (other.i !== i && insidePolygon(contour.points[0], paths[other.i].segments, work)) depth++;
+        return false;
+      });
       const signedArea = signedAreaTwice(contour.segments);
       if (signedArea === 0n || (signedArea > 0n) !== (depth % 2 === 0)) {
         report('geometry-orientation', 'Outer boundaries must be counter-clockwise and holes clockwise by nesting depth');
