@@ -397,40 +397,82 @@ function stripMedial(rings, lines, tan) {
   return result;
 }
 
+// Each node encloses complete segments and records their largest cone radius.
+// The final proof builds one tree and shares it across every component group.
+function coneTree(lines, tan) {
+  const entries = [];
+  let magnitude = 0;
+  for (const line of lines) for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i], reach = Math.max(-a.z, -b.z, 0) * tan;
+    entries.push({ a, b, reach });
+    magnitude = Math.max(magnitude, Math.abs(a.x), Math.abs(a.y), Math.abs(b.x), Math.abs(b.y), reach);
+  }
+  function build(cones) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, reach = 0;
+    for (const { a, b, reach: r } of cones) {
+      x0 = Math.min(x0, a.x, b.x); x1 = Math.max(x1, a.x, b.x);
+      y0 = Math.min(y0, a.y, b.y); y1 = Math.max(y1, a.y, b.y);
+      reach = Math.max(reach, r);
+    }
+    const node = { x0, y0, x1, y1, reach };
+    if (cones.length <= 12) return Object.assign(node, { cones });
+    const axis = x1 - x0 > y1 - y0 ? 'x' : 'y';
+    cones.sort((p, q) => p.a[axis] + p.b[axis] - q.a[axis] - q.b[axis]);
+    const mid = cones.length >> 1;
+    return Object.assign(node, { left: build(cones.slice(0, mid)), right: build(cones.slice(mid)) });
+  }
+  return { root: build(entries), magnitude, tan };
+}
+
+// The original 40-step narrow phase: an upper bound on the cone's minimum.
+function coneGap({ a, b }, x, y, tan) {
+  const f=t=>Math.hypot(a.x+(b.x-a.x)*t-x,a.y+(b.y-a.y)*t-y)+(a.z+(b.z-a.z)*t)*tan;
+  let lo=0,hi=1;
+  for(let k=0;k<40;k++) {
+    const l=(2*lo+hi)/3,r=(lo+2*hi)/3;
+    if(f(l)<f(r)) hi=r; else lo=l;
+  }
+  return Math.min(f(0),f(1),f((lo+hi)/2));
+}
+
+// Every value coneGap can return is a centre distance minus a radius. It is
+// therefore at least the distance to the segment (or to any enclosing box)
+// minus the largest radius there. Skip a cone only when that bound exceeds
+// the smallest value measured so far, plus arithmetic slack: the result is
+// the exhaustive minimum, bit for bit, whatever the visiting order.
+function nearestCone({ root, magnitude, tan }, x, y) {
+  let best = Infinity;
+  const slack = 1e-9 * (1 + Math.abs(x) + Math.abs(y) + magnitude);
+  const lower = n => {
+    const dx = Math.max(0, n.x0 - x, x - n.x1), dy = Math.max(0, n.y0 - y, y - n.y1);
+    return Math.sqrt(dx * dx + dy * dy) - n.reach;
+  };
+  function visit(node, bound) {
+    if (bound > best + slack) return;
+    if (node.cones) {
+      for (const cone of node.cones) {
+        if (edgeDistance({ x, y }, [cone.a.x, cone.a.y], [cone.b.x, cone.b.y]) - cone.reach > best + slack) continue;
+        best = Math.min(best, coneGap(cone, x, y, tan));
+      }
+      return;
+    }
+    const left = lower(node.left), right = lower(node.right);
+    if (left < right) { visit(node.left, left); visit(node.right, right); }
+    else { visit(node.right, right); visit(node.left, left); }
+  }
+  visit(root, lower(root));
+  return best;
+}
+
 // Distance to a union of cone footprints is 1-Lipschitz in the boundary
 // point. A midpoint distance plus half the interval length bounds EVERY
 // point of that interval. Subdivide until proved, or refuse conservatively.
 // Ternary evaluations give upper bounds on the minimum (safe for coverage).
-function medialCovers(rings, lines, tan, gap = 0.02, witness) {
-  const segs = [], cells = new Map();
-  const cellKey = (x,y) => `${Math.floor(x)},${Math.floor(y)}`;
-  for (const line of lines) for (let i = 1; i < line.length; i++) {
-    const a = line[i - 1], b = line[i], r = Math.max(-a.z, -b.z, 0) * tan;
-    const s = { a,b, x0:Math.min(a.x,b.x)-r-gap, x1:Math.max(a.x,b.x)+r+gap,
-      y0:Math.min(a.y,b.y)-r-gap, y1:Math.max(a.y,b.y)+r+gap };
-    segs.push(s);
-    for(let x=Math.floor(s.x0);x<=Math.floor(s.x1);x++) for(let y=Math.floor(s.y0);y<=Math.floor(s.y1);y++) {
-      const k=cellKey(x,y); if(!cells.has(k)) cells.set(k,[]); cells.get(k).push(s);
-    }
-  }
-  function distance(x,y,candidates) {
-    let best=Infinity;
-    for(const {a,b} of candidates) {
-      const f=t=>Math.hypot(a.x+(b.x-a.x)*t-x,a.y+(b.y-a.y)*t-y)+(a.z+(b.z-a.z)*t)*tan;
-      let lo=0,hi=1;
-      for(let k=0;k<40;k++) {
-        const l=(2*lo+hi)/3,r=(lo+2*hi)/3;
-        if(f(l)<f(r)) hi=r; else lo=l;
-      }
-      best=Math.min(best,f(0),f(1),f((lo+hi)/2));
-    }
-    return best;
-  }
+function medialCovers(rings, lines, tan, gap = 0.02, witness, tree = coneTree(lines, tan)) {
   let worst={gapMm:-Infinity,at:null}, ok=true;
   function interval(u,v,level=0) {
     const x=(u[0]+v[0])/2,y=(u[1]+v[1])/2;
-    let d=distance(x,y,cells.get(cellKey(x,y)) || []);
-    if(d>gap && witness) d=distance(x,y,segs);
+    const d=nearestCone(tree,x,y);
     if(d>worst.gapMm) worst={gapMm:d,at:[x,y]};
     const half=Math.hypot(v[0]-u[0],v[1]-u[1])/2;
     if(d+half<=gap) return true;
@@ -509,6 +551,36 @@ function componentVCarve(group, angleDeg, maxDepth) {
   return Object.assign(raw, { repaired: true });
 }
 
+// The bundle can leave a boundary strip uncut where its sites are far apart.
+// Only after the final coverage proof refuses, rebuild the refused groups once
+// with sites at most RETRY_SITE_MM apart and run the same complete proof
+// again. The sites only steer the bundle: clearance, floor and proof keep the
+// original outlines. See NOTES-PERFORMANCE.md for the bound.
+const RETRY_SITE_MM = 0.1, RETRY_GROUPS = 64, RETRY_SITES = 20000;
+const edgeSites = (a, b) => Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / RETRY_SITE_MM));
+const siteCount = group => group.reduce((n, { points }) =>
+  points.reduce((m, a, i) => m + edgeSites(a, points[(i + 1) % points.length]), n), 0);
+function finerSites(group) {
+  return group.map(path => ({ ...path, points: path.points.flatMap((a, i) => {
+    const b = path.points[(i + 1) % path.points.length];
+    const n = edgeSites(a, b);
+    return Array.from({ length: n }, (_, k) => k ? [0, 1].map(axis =>
+      Math.round((a[axis] + (b[axis] - a[axis]) * k / n) * scale) / scale) : a);
+  }) }));
+}
+
+// The proof needs every group, so one that cannot gain a site, or a set past
+// the bound, leaves nothing worth rebuilding. Count first: no finer contour
+// is built for a set that is then refused.
+function planRetry(groups, refused) {
+  const count = group => group.reduce((n, path) => n + path.points.length, 0);
+  if (refused.length > RETRY_GROUPS) return;
+  const sites = refused.map(i => siteCount(groups[i]));
+  if (sites.some((n, k) => n === count(groups[refused[k]]))) return;
+  if (sites.reduce((sum, n) => sum + n, 0) > RETRY_SITES) return;
+  return new Map(refused.map(i => [i, finerSites(groups[i])]));
+}
+
 function vCarveJob(outlines, options) {
   const { angleDeg, bitDiameterMm, tipDiameterMm = 0, cutLengthMm,
     depthLimitMm, stockThicknessMm, minFloorMm, passDepthMm, flatToolDiameterMm } = options;
@@ -551,8 +623,31 @@ function vCarveJob(outlines, options) {
     if (owner < 0) fail('program-unsafe', 'V-carve hole has no enclosing filled contour');
     groups[owner].push(hole);
   }
-  const components = groups.map(group => componentVCarve(group, angleDeg, maxDepth));
-  const repaired = components.some(paths => paths.repaired);
+  const build = group => componentVCarve(group, angleDeg, maxDepth);
+  const job = { outlines, groups, contains, tan, tipDiameterMm, limitMm, limitedBy, passDepthMm, flatToolDiameterMm };
+  const components = groups.map(build);
+  const first = carveComponents(job, components, components.some(paths => paths.repaired));
+  if (!first.refusal) return first.carved;
+  const finer = planRetry(groups, first.refused);
+  if (!finer) throw first.refusal;
+  let next;
+  try {
+    // The proof stays on even if no rebuilt graph needed a repair.
+    next = carveComponents(job, components.map((lines, i) => finer.has(i) ? build(finer.get(i)) : lines), true, first);
+  } catch (error) {
+    // A named refusal of the finer graph leaves the first answer standing.
+    if (!error.code) throw error;
+  }
+  if (!next || next.refusal) throw first.refusal;
+  return { ...next.carved, coverageRetry: { groups: first.refused, gapMm: next.gapMm } };
+}
+
+// One complete V job from its medial components. A failed proof is returned
+// with the indexes of its groups; every other refusal is thrown. earlier is a
+// previous answer for the same job: the floor depends only on the outlines,
+// and a kept component keeps its cleared lines.
+function carveComponents(job, components, repaired, earlier) {
+  const { outlines, groups, contains, tan, tipDiameterMm, limitMm, limitedBy, passDepthMm, flatToolDiameterMm } = job;
   const raw = components.flat();
   for (const [i, line] of raw.entries()) for (const [j, p] of line.entries()) {
     if (![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0)
@@ -588,7 +683,10 @@ function vCarveJob(outlines, options) {
     }
   }
   const floorDepth = Math.floor(limitMm * 1e4 + 1e-7) / 1e4;
-  const floor = offset(toGrid(outlines), -(floorDepth * tan + tipDiameterMm / 2));
+  const floorRadius = floorDepth * tan + tipDiameterMm / 2;
+  // Always the offset at this radius: an empty offset at a smaller radius does
+  // not prove this one empty. See NOTES-PERFORMANCE.md.
+  const floor = earlier ? earlier.floor : offset(toGrid(outlines), -floorRadius);
   let flatPocket;
   if (floor.length && !flatToolDiameterMm) fail('needs-flat-bit', 'A flat tool is required to clear the V-carve floor');
   if (floor.length && !floorCovered(floor, [], 0, floor, tipDiameterMm / 2)) {
@@ -601,7 +699,11 @@ function vCarveJob(outlines, options) {
     const line = path.points.map(([x, y]) => ({ x, y, z: -floorDepth }));
     clipped.push([...line, { ...line[0] }]);
   }
-  const cleared = clearSegments(clipped, outlines, tan, tipDiameterMm / 2, repaired);
+  // Clearance judges each line alone, and floor lines follow the raw lines.
+  const known = clipped.map((_, i) => earlier?.clearedLines.get(raw[i] ?? i - raw.length));
+  const fresh = clearSegments(clipped.filter((_, i) => !known[i]), outlines, tan, tipDiameterMm / 2, repaired);
+  let used = 0;
+  const cleared = known.map(line => line ?? fresh[used++]);
   const deepest = cleared.reduce((d, line) => line.reduce((m, p) => Math.max(m, -p.z), d), 0);
   const step = Math.floor(passDepthMm * 1e4) / 1e4;
   const passes = Math.ceil(deepest / step);
@@ -612,6 +714,7 @@ function vCarveJob(outlines, options) {
     for (const line of cleared) vPaths.push(line.map(p => ({ ...p,
       z: -Math.floor(Math.min(-p.z, depth) * 1e4 + 1e-7) / 1e4 })));
   }
+  let gapMm;
   if (repaired) {
     // Last-depth passes dominate earlier footprints. Match the writer XY
     // and already quantized Z; include floor contours and the actual tip.
@@ -622,15 +725,19 @@ function vCarveJob(outlines, options) {
       if (a.z >= 0 && b.z >= 0) return [];
       return [[a,b].map(p=>({x:Number(p.x.toFixed(4)),y:Number(p.y.toFixed(4)),z:p.z-tipRaise}))];
     }));
+    const tree = coneTree(final, tan);
     let worst={gapMm:-Infinity}, covered=true;
-    for(const group of groups) {
+    const refused=[];
+    for(const [i,group] of groups.entries()) {
       const w={};
-      if(!medialCovers(group.map(o=>o.points),final,tan,.02,w)) covered=false;
+      if(!medialCovers(group.map(o=>o.points),final,tan,.02,w,tree)) { covered=false; refused.push(i); }
       if(w.gapMm>worst.gapMm) worst=w;
     }
-    if(!covered) throw Object.assign(new Error(`vcarve-coverage-insufficient: final rounded passes cannot certify boundary coverage within 0.02 mm; worst witness gap=${worst.gapMm} mm at ${worst.at}`), {code:'vcarve-coverage-insufficient',at:worst.at});
+    gapMm=worst.gapMm;
+    if(!covered) return { refused, floor, clearedLines: new Map(cleared.map((line, i) => [raw[i] ?? i - raw.length, line])),
+      refusal: Object.assign(new Error(`vcarve-coverage-insufficient: final rounded passes cannot certify boundary coverage within 0.02 mm; worst witness gap=${worst.gapMm} mm at ${worst.at}`), {code:'vcarve-coverage-insufficient',at:worst.at}) };
   }
-  return { vPaths, ...(flatPocket ? { flatPocket } : {}), limitMm, limitedBy };
+  return { gapMm, carved: { vPaths, ...(flatPocket ? { flatPocket } : {}), limitMm, limitedBy } };
 }
 
 // Keep the original floor segments, but visit nearby row ends first. Join only

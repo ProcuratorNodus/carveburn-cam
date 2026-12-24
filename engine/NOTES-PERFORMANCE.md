@@ -248,3 +248,123 @@ compare complete published files without removing result fields. The PERF3
 exhaustive seam now uses that frozen kernel, so it disables both the old edge
 box broad phase and the new tree/support prunes. PERF4 remains in the gate.
 Pending the driver's verification.
+
+## CB-ENGINE-FLOOR-INDEX: the V floor and the final coverage proof
+
+After the V queries were indexed, two whole-face steps dominated large art.
+The floor erosion offsets every ring together: every ring grows a raw curve
+one cone radius long, those curves cross each other all over the face, and the
+clipper walks every active edge at every height, often to return nothing. The
+coverage proof put the final segments of the whole face into a cell map once
+per component group, and measured every segment at each boundary point that
+its cell did not cover. Only the second step has a shortcut.
+
+### The floor has no shortcut
+
+TRACED (`engine/src/vcarve.js`, `carveComponents`). The floor is always
+`offset(toGrid(outlines), -r)` at the requested radius. A retry reuses it.
+
+7f10092 skipped that offset when every group was empty alone at a smaller
+radius, on the claim that the winding of the raw curves can only fall as the
+radius grows. **That claim is false** (CB-ENGINE-FLOOR-INDEX-FF). Clipper skips
+a vertex when the sine of its turn is below 0.00005 and keeps the previous
+normal (`lib/clipperjs/clipper_unminified.js`, `OffsetPoint`). At a near
+reversal the two normals are opposite, so the next edge is offset to its wrong
+side, and the error grows with the radius. A ring can be empty at one radius
+and return at a larger one. Two admitted single rings do so: one is empty at
+5.3485 mm and not at 5.3495 mm, the other is empty at 0.0144 mm and not at
+0.125 mm. The shortcut returned cutting paths for both, where the offset
+requires a flat tool.
+
+No replacement was found that proves the integer output. Excluding near
+reversals would repair the winding argument, but not the clipper's rounding: it
+decides crossings on whole units, at heights set by every ring in the set, and
+can return a triangle one unit wide. A result for one ring, for one group or
+for another radius is therefore evidence, not proof. Do not bring back a
+skip on differential tests alone.
+
+### The coverage index
+
+TRACED (`engine/src/vcarve.js`, `coneTree`, `nearestCone`). One tree holds the
+final below-surface segments and serves every group. A node stores the box of
+its complete segments and their largest cone radius. Every value the narrow
+phase can return is `distance to a centre on the segment - radius there`, so
+it is at least `distance to the box - largest radius`, and for one segment at
+least `distance to the segment - largest radius`. A node or segment is skipped
+only when that bound exceeds the smallest value measured so far, plus slack for
+arithmetic. The minimum is therefore the exhaustive one, bit for bit.
+
+The 40-step ternary search, the interval subdivision, the 0.02 mm limit and
+the worst-witness rule are unchanged. The old proof already measured every
+segment before it reported a gap, and its cell map could omit only segments
+farther than the limit, so both the decision and the witness are the same.
+The per-component check of a repaired graph uses the same search with its own
+tree.
+
+### Evidence
+
+MEASURED on private inputs, one observation each on a shared host: the
+stock floor takes 98 s at 72,612 points, 47 s at 44,894 and 283 s at 140,111,
+and is empty each time. The V stage of the largest input takes 853 s, retry
+included, of which the final coverage proof is 128 s and then 133 s. The
+verdicts and witnesses are those of the skipped floor.
+
+`engine/test/support/vcarve-floor-base.cjs` freezes the 5d858fa floor and
+coverage code. `engine/test/vcarve-floor-index.test.js` checks both rings above
+against it, one through a complete job, and the floor of 3,000 seeded rings
+with near reversals. It checks decisions and witnesses on adversarial cones and
+every distinct fixture V layer, and each prune against the measured value. Two
+counts guard the coverage index: cone evaluations per uncovered point, and one
+final tree for a job of three groups.
+Pending the driver's verification.
+
+## Retry of V groups that fail coverage
+
+TRACED (`engine/src/vcarve.js`, `planRetry`, `carveComponents`). The bundle
+samples each contour edge as one site. On long or strongly reduced edges its
+graph can stop short of the boundary, and the final coverage proof then
+refuses. Only after that refusal:
+
+1. Every refused group is rebuilt once. Its edges are split into equal steps
+   of at most 0.1 mm. That spacing is nominal: each site is then rounded to the
+   0.0001 mm writer grid, so two sites can be up to 0.00015 mm further apart.
+2. Clearance is computed for the new lines, and the complete final proof runs
+   again over every group. Its 0.02 mm limit, interval rule and witnesses are
+   unchanged. Clearance, floor and proof use the original contours, so a split
+   site can never excuse a cut outside them or a strip left uncut.
+3. The job publishes only if that proof passes. If it does not, or the finer
+   graph is refused by name, the caller gets the first refusal and witness.
+
+The bound is one round, at most 64 refused groups and at most 20,000 sites over
+those groups. Both are checked from the edge lengths, before any finer contour
+is built. A refused group that gains no site also ends the retry. The site
+limit is the cost limit: the bundle's time grows faster than its site count
+(MEASURED: 3,038 sites 3.4 s, 9,539 sites 21 s, 60,394 sites 588 s).
+
+A job whose first proof passes, or that never needs the proof, runs the code it
+ran before and carries no extra field. A retried answer adds `coverageRetry`:
+the rebuilt groups and the final proof's worst gap. The floor depends only on
+the contours and each line is cleared alone, so the floor and the lines of the
+kept groups are reused.
+
+### Evidence
+
+MEASURED on private inputs, one observation each on a shared host. A 72,612
+point face refused at 7f10092 (0.049957 mm) passes after rebuilding 4 of its
+337 groups; the 140,111 point version of the same face passes with the same 4
+groups. A 44,894 point face is still refused at 0.077113 mm: 34 groups fail and
+one of them alone needs 60,394 sites.
+
+Limits. The retry is not a general repair. When the split sites make the bundle
+return an invalid graph, `componentVCarve` cleans the group, which removes the
+nearly collinear split sites again and restores the uncovered graph. Success is
+therefore not monotonic in the spacing. The proof decides every time.
+
+`engine/test/vcarve-coverage-retry.test.js` covers one synthetic contour that is
+refused at 7f10092 and passes, one that stays refused with the original answer,
+each bound, and the reuse against a complete recomputation. It also pins a
+design whose stock floor is one tiny triangle: without a flat tool it is
+refused, and with one the retry carries that same floor. The fixture
+`ava-review-coverage.json` was refused at 7f10092 and now publishes; its first
+attempt still equals the frozen answer in `vcarve-index-parity.test.js`.
+Pending the driver's verification.

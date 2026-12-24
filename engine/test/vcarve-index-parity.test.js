@@ -29,7 +29,19 @@ function job(v) {
   m._compile(fs.readFileSync(filename,'utf8'),filename);
   return m.exports.runDesign;
 }
-const runBase=job(base),runCurrent=job(current);
+// The base refuses this fixture's coverage and the finer-site retry now cuts it
+// (vcarve-coverage-retry.test.js). Its first attempt must still equal the base,
+// so compare it with the retry bound at zero. Every other input runs as shipped.
+const RETRIED=new Set(['ava-review-coverage.json']);
+function withoutRetry() {
+  const filename=path.resolve(__dirname,'../src/vcarve.js'),source=fs.readFileSync(filename,'utf8');
+  const m=new Module(filename,module); m.filename=filename; m.paths=module.paths;
+  assert.equal(source.split('RETRY_GROUPS = 64').length,2);
+  m._compile(source.replace('RETRY_GROUPS = 64','RETRY_GROUPS = 0'),filename);
+  return m.exports;
+}
+const unretried=withoutRetry();
+const runBase=job(base),runCurrent=job(current),runUnretried=job(unretried);
 
 function designFiles(dir) {
   return fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name)).flatMap(e=>
@@ -62,7 +74,7 @@ test('every fixture V layer has the complete 0eeacc8 answer or identical refusal
         expectedByInput.set(key,answer(base,layer.geometry,opts));
       }
       const expected=expectedByInput.get(key);
-      assert.deepEqual(answer(current,layer.geometry,opts),expected);
+      assert.deepEqual(answer(RETRIED.has(path.basename(file))?unretried:current,layer.geometry,opts),expected);
       layers++; if(expected.value) success++; else refusals++;
     });
     await yieldTurn();
@@ -108,7 +120,7 @@ function library(angleDeg=60,tipDiameterMm=0) {
   ];
 }
 
-async function compareFiles(root,doc,tools,label) {
+async function compareFiles(root,doc,tools,label,run=runCurrent) {
   const dir=path.join(root,String(compareFiles.next++));
   fs.mkdirSync(dir);
   const designPath=path.join(dir,'design.json'),toolsPath=path.join(dir,'tools.json');
@@ -116,7 +128,7 @@ async function compareFiles(root,doc,tools,label) {
   fs.writeFileSync(toolsPath,JSON.stringify(tools));
   const request={designPath,toolsPath,profilePath:path.join(fixtures,'profile-test.json'),stamp:'2000-01-01T00:00:00Z'};
   const expected=await runBase({...request,outDir:path.join(dir,'base')});
-  const actual=await runCurrent({...request,outDir:path.join(dir,'current')});
+  const actual=await run({...request,outDir:path.join(dir,'current')});
   const oldDir=path.join(dir,'base',doc.id.slice(0,8)),newDir=path.join(dir,'current',doc.id.slice(0,8));
   const names=fs.readdirSync(oldDir).sort();
   assert.deepEqual(fs.readdirSync(newDir).sort(),names,label);
@@ -132,7 +144,7 @@ test('every original V fixture writes byte-identical G-code, preview and result 
   let files=0,published=0,refused=0;
   for(const {file,doc} of [...vFixtures,...geometryFixtures]) {
     await t.test(path.basename(file),async()=>{
-      const result=await compareFiles(root,doc,library(),path.basename(file));
+      const result=await compareFiles(root,doc,library(),path.basename(file),RETRIED.has(path.basename(file))?runUnretried:runCurrent);
       files+=result.names.length; if(result.ok)published++;else refused++;
     });
     await yieldTurn();

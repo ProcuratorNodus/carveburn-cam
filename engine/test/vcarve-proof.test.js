@@ -18,13 +18,20 @@ test('review row 59 CLI refuses uncovered sibling with a boundary witness and no
   const tools = [{id:'v-60',kind:'v',diameterMm:12.7,angleDeg:60,cutLengthMm:12,materials:{maple:{feed:1500,plunge:500,stepdownMm:1,stepover:.4}}}];
   tools.push(...[3.175,6.35].map(d=>({id:'flat-'+d,kind:'flat',diameterMm:d,cutLengthMm:25.4,materials:{maple:{feed:1500,plunge:500,stepdownMm:1,stepover:.4}}})));
   fs.writeFileSync(path.join(dir,'tools.json'),JSON.stringify(tools));
-  spawnSync(process.execPath,[path.resolve(__dirname,'../bin/cb-engine.js'),'run','--design',path.join(__dirname,'fixtures/ava-review-coverage.json'),'--tools',path.join(dir,'tools.json'),'--profile',path.join(__dirname,'fixtures/profile-test.json'),'--out',path.join(dir,'out'),'--stamp','2000-01-01T00:00:00Z']);
-  const dest=path.join(dir,'out',require('./fixtures/ava-review-coverage.json').id.slice(0,8));
+  // An Ava contour that stays uncovered after the finer-site retry.
+  const design=structuredClone(require('./fixtures/ava-review-coverage.json'));
+  design.layers[0].geometry=require('./support/ava-retry').uncovered;
+  // The refused V layer must also withhold the program of the profile layer.
+  assert.deepEqual(design.layers.map(l=>l.operation),['v-carve','profile']);
+  design.blank={thicknessMm:19.05,material:'maple',origin:'center',shape:'rect',widthMm:200,heightMm:200};
+  fs.writeFileSync(path.join(dir,'design.json'),JSON.stringify(design));
+  spawnSync(process.execPath,[path.resolve(__dirname,'../bin/cb-engine.js'),'run','--design',path.join(dir,'design.json'),'--tools',path.join(dir,'tools.json'),'--profile',path.join(__dirname,'fixtures/profile-test.json'),'--out',path.join(dir,'out'),'--stamp','2000-01-01T00:00:00Z']);
+  const dest=path.join(dir,'out',design.id.slice(0,8));
   const result=JSON.parse(fs.readFileSync(path.join(dest,'result.json')));
   assert.equal(result.ok,false);
   const check=result.checks.find(c=>c.code==='vcarve-coverage-insufficient');
   assert.ok(check,JSON.stringify(result.checks)); assert.equal(check.at.length,2);
-  assert.equal(fs.readdirSync(dest).filter(f=>f.endsWith('.nc')).length,0);
+  assert.deepEqual(fs.readdirSync(dest),['result.json']);
 });
 test('native fallback Lora is refused at the component boundary', () => {
   const g=require('./fixtures/ava-review-fallback.json').layers[0].geometry.slice(0,-1);
