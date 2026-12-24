@@ -134,3 +134,68 @@ holes (2,592 vertices). Its publishing regression counts the named mesh site:
 cutting lines and G-code between preview modes for pockets, inside/outside
 profiles, tabs, translated geometry and successive requests. Existing adapter
 preview behavior and geometry checks remain covered by the engine suite.
+
+## CB-ENGINE-ADMIT-INDEX: admission edge bounds
+
+TRACED (`engine/src/design.js`, `selfIntersects`, `contoursIntersect`,
+`checkContours`): admission previously offered every self and cross-contour
+edge pair to the integer contact predicates, even when their boxes were far
+apart. Admission now caches edge bounds sorted by minimum X for each path.
+The self sweep and cross-contour range tree reject disjoint bounds before
+using the original `segmentsIntersect` predicate. Cross-contour queries use
+the smaller path and a lazy balanced tree of sorted edge ranges with at most
+eight edges per leaf. Subtree bounds skip expired ranges behind long edges,
+which a sweep cursor alone cannot skip. Bounds are inclusive: zero-width boxes, shared
+endpoints and collinear contacts still reach the exact grid predicates.
+Adjacent and closing-edge retraces use the original `onSegment` test, in a
+separate linear pass. Whole-path bounds also screen impossible nesting. For
+paths longer than 64 edges, lazy inclusive Y buckets (at most 128) select
+plausible nesting edges; bucket insertion and visits share the work ceiling.
+The remaining ray crossings and signed areas are unchanged. Contour reporting
+still follows the original path-pair and orientation order.
+
+MEASURED: after pair indexing, an ordinary admission profile spent over seven
+seconds reparsing decimal strings inside `commonUnits` for blank containment.
+TRACED (`engine/src/design.js`, `blankRegion`): rectangle/circle containment
+now converts the constant blank dimensions and tolerance once at a scale
+including the 0.0001 mm point grid. Points reuse their existing integer grid
+coordinates; all comparisons remain exact BigInt arithmetic. Coordinates
+outside ±1e9 mm retain the original decimal conversion,
+because `toFixed`/grid and `toString` can differ there. Differential tests
+cover all five origins, decimal/tiny tolerances, corners and that fallback,
+including a large fractional Number whose two decimal spellings disagree.
+
+TRACED (`engine/src/design.js`, `admissionWork`, `withAdmissionWork`): long
+parallel segments can defeat any bounds index. Each layer has a **50,000,000 work
+unit ceiling**, shared by its paths, contacts and nesting. Building an edge
+record or Y bucket entry, testing adjacency, visiting an X candidate (even one rejected by Y or
+adjacency), building or visiting a range-tree node, advancing a cross-contour traversal, visiting a contour pair or
+nesting candidate, and visiting a nesting edge each cost one unit. Sorting,
+parsing, rounding and blank containment retain their input-dependent costs;
+this is a deterministic geometry-verification bound, not a wall-clock promise.
+The blank outline has its own budget for self-verification. Index memory is
+local to the invocation. No dependency or document/result field was added.
+
+Exhaustion adds the error **`geometry-too-dense`**, with message
+`Geometry is too dense to verify within the admission work limit` and the
+layer id where applicable. It returns no document, preserves earlier checks,
+and stops that layer's geometry verification; later layers are still checked.
+This new refusal is a product limit for d3's review. Below the ceiling, the
+index changes no contact, orientation, blank or depth rule.
+
+TRACED (`engine/test/admission-index.test.js`): complete answers are compared
+against `engine/test/support/admission-base.cjs`, the frozen d1d70a9 reader
+with only dependency paths relocated. The tests cover every design fixture,
+the probe's synthetic parity cases, generated and named contact/nesting/open
+path cases, and dense synthetic Ava art with a predicate-call bound. A layer
+of 6,000 long parallel segments sharing X and Y bounds tests the real ceiling,
+layer isolation and recovery on a subsequent read. A long early edge with
+thousands of expired short edges tests range pruning. Private art and timing
+logs stay outside the public repository. Pending the driver's verification.
+
+MEASURED: the base self check offered 8,382,464 predicate pairs for a generated
+4,096-edge ring. The indexed check visits 14,332 edge candidates and offers
+zero disjoint boxes to the predicate. The long-early-edge regression verifies
+4,098 edges with 73,796 charged visits. The adversarial parallel layer refuses
+on attempted visit 50,000,001 (about 4.50 seconds in the targeted run), then
+continues checking the later layer and admits an ordinary subsequent read.

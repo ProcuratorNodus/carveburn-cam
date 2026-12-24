@@ -153,22 +153,129 @@ function segmentsIntersect([a, b], [c, d]) {
   return abC * abD < 0n && cdA * cdB < 0n;
 }
 
-function selfIntersects(segments, closed) {
-  for (let i = 0; i < segments.length; i++) {
-    for (let j = i + 1; j < segments.length; j++) {
-      const first = segments[i], second = segments[j];
-      if (j === i + 1 || closed && i === 0 && j === segments.length - 1) {
-        // A shared endpoint is expected, but a collinear retrace is not.
-        const adjacent = j === i + 1 ? [first, second] : [second, first];
-        const [[a, b], [, c]] = adjacent;
-        if (onSegment(a, b, c) || onSegment(b, c, a)) return true;
-      } else if (segmentsIntersect(first, second)) return true;
+// Charge actual traversal, including X candidates rejected by Y, skipped
+// same-path neighbours, contour pairs and nesting edges. A box-only sweep can
+// still be quadratic on long parallel segments; it must have a finite ceiling.
+const ADMISSION_WORK_LIMIT = 50000000;
+const ADMISSION_TOO_DENSE = Symbol('admission-too-dense');
+function admissionWork() {
+  return {
+    used: 0,
+    pairs: 0,
+    indexes: new WeakMap(),
+    visit() {
+      if (++this.used > ADMISSION_WORK_LIMIT) throw ADMISSION_TOO_DENSE;
+    },
+    pair() {
+      this.visit();
+      this.pairs++;
+    }
+  };
+}
+
+function withAdmissionWork(report, verify) {
+  try {
+    return verify(admissionWork());
+  } catch (error) {
+    if (error !== ADMISSION_TOO_DENSE) throw error;
+    report('geometry-too-dense', 'Geometry is too dense to verify within the admission work limit');
+    return null;
+  }
+}
+
+function edgeIndex(segments, work) {
+  if (work.indexes.has(segments)) return work.indexes.get(segments);
+  let low = Infinity, high = -Infinity, right = -Infinity;
+  const edges = segments.map((segment, i) => {
+    work.visit();
+    const [a, b] = segment;
+    const edge = { segment, i, left: Math.min(a.xy[0], b.xy[0]), right: Math.max(a.xy[0], b.xy[0]),
+      low: Math.min(a.xy[1], b.xy[1]), high: Math.max(a.xy[1], b.xy[1]) };
+    low = Math.min(low, edge.low);
+    high = Math.max(high, edge.high);
+    right = Math.max(right, edge.right);
+    return edge;
+  }).sort((a, b) => a.left - b.left);
+  const index = { edges, left: edges[0].left, right, low, high };
+  work.indexes.set(segments, index);
+  return index;
+}
+
+function boxesOverlap(a, b) {
+  return a.left <= b.right && b.left <= a.right && a.low <= b.high && b.low <= a.high;
+}
+
+function selfIntersects(segments, closed, work) {
+  // Adjacency is topological, independent of sorting or zero-width boxes.
+  for (let i = 0; i < segments.length - (closed ? 0 : 1); i++) {
+    work.pair();
+    const [a, b] = segments[i], [, c] = segments[(i + 1) % segments.length];
+    if (onSegment(a, b, c) || onSegment(b, c, a)) return true;
+  }
+  const { edges } = edgeIndex(segments, work);
+  for (let i = 0; i < edges.length; i++) {
+    const first = edges[i];
+    for (let j = i + 1; j < edges.length && edges[j].left <= first.right; j++) {
+      work.pair();
+      const second = edges[j], delta = Math.abs(first.i - second.i);
+      if (delta === 1 || closed && delta === segments.length - 1) continue;
+      if (boxesOverlap(first, second) && segmentsIntersect(first.segment, second.segment)) return true;
     }
   }
   return false;
 }
 
-function readPath(value, area, report) {
+// A balanced range tree over the sorted edges also rejects expired ranges
+// behind a long edge. A sweep cursor alone cannot advance past that edge.
+// Build lazily: disjoint contour bounds never need this second-level index.
+function contourTree(index, work) {
+  if (index.tree) return index.tree;
+  function build(start, end) {
+    work.visit();
+    if (end - start > 8) {
+      const mid = Math.floor((start + end) / 2), a = build(start, mid), b = build(mid, end);
+      return { left: a.left, right: Math.max(a.right, b.right), low: Math.min(a.low, b.low), high: Math.max(a.high, b.high), a, b };
+    }
+    let right = -Infinity, low = Infinity, high = -Infinity;
+    for (let i = start; i < end; i++) {
+      work.visit();
+      const edge = index.edges[i];
+      right = Math.max(right, edge.right);
+      low = Math.min(low, edge.low);
+      high = Math.max(high, edge.high);
+    }
+    return { left: index.edges[start].left, right, low, high, start, end };
+  }
+  index.tree = build(0, index.edges.length);
+  return index.tree;
+}
+
+function intersectsTree(edge, node, edges, work) {
+  work.visit();
+  if (!boxesOverlap(edge, node)) return false;
+  if (node.a) return intersectsTree(edge, node.a, edges, work) || intersectsTree(edge, node.b, edges, work);
+  for (let i = node.start; i < node.end; i++) {
+    work.pair();
+    const other = edges[i];
+    if (boxesOverlap(edge, other) && segmentsIntersect(edge.segment, other.segment)) return true;
+  }
+  return false;
+}
+
+function contoursIntersect(first, second, work) {
+  if (!boxesOverlap(first, second)) return false;
+  // Contact is symmetric. Query the smaller path so a large outer contour is
+  // not traversed again in full for each of its small holes.
+  if (first.edges.length > second.edges.length) [first, second] = [second, first];
+  const tree = contourTree(second, work);
+  for (const edge of first.edges) {
+    work.visit();
+    if (intersectsTree(edge, tree, second.edges, work)) return true;
+  }
+  return false;
+}
+
+function readPath(value, area, report, work) {
   const invalid = message => report('field-invalid', message);
   if (!fields(value, 'path', { closed: value => typeof value === 'boolean', points: Array.isArray }, {}, invalid)) return null;
   if (area && !value.closed) report('geometry-open', 'Area paths must be closed');
@@ -187,33 +294,66 @@ function readPath(value, area, report) {
     }
     segments.push([a, b]);
   }
-  if (selfIntersects(segments, value.closed)) {
+  if (selfIntersects(segments, value.closed, work)) {
     report('geometry-self-intersects', 'Path crosses, touches or retraces itself');
     return null;
   }
   return { points, segments, closed: value.closed };
 }
 
+// Only edges straddling the query Y can affect the original ray crossing.
+// Reuse inclusive Y buckets across nesting queries. Bucket coordinates use
+// the same monotone mapping for edges and queries; exact predicates below
+// still decide every crossing, including a vertex on a bucket boundary.
+function nestingEdges(point, segments, work) {
+  if (segments.length <= 64) return segments;
+  const index = edgeIndex(segments, work), span = index.high - index.low;
+  if (!(span > 0) || !Number.isFinite(span)) return segments;
+  const count = Math.min(128, Math.ceil(segments.length / 16));
+  const bin = y => Math.max(0, Math.min(count - 1, Math.floor((y - index.low) / span * count)));
+  if (!index.yBins) {
+    index.yBins = Array.from({ length: count }, () => []);
+    for (const edge of index.edges) {
+      work.visit();
+      const last = bin(edge.high);
+      for (let i = bin(edge.low); i <= last; i++) {
+        work.visit();
+        index.yBins[i].push(edge.segment);
+      }
+    }
+  }
+  return index.yBins[bin(point.xy[1])];
+}
+
 // The ray crossing for vertices on the document grid is exact.
-function insidePolygon(point, segments) {
+function insidePolygon(point, segments, work) {
   let inside = false;
-  for (const [a, b] of segments) {
+  for (const [a, b] of work ? nestingEdges(point, segments, work) : segments) {
+    if (work) work.visit();
     if ((a.xy[1] > point.xy[1]) === (b.xy[1] > point.xy[1])) continue;
     if ((cross(a, b, point) > 0n) === (b.xy[1] > a.xy[1])) inside = !inside;
   }
   return inside;
 }
 
-function checkContours(paths, area, report) {
+function checkContours(paths, area, report, work) {
+  const bounds = paths.map(path => edgeIndex(path.segments, work));
   for (let i = 0; i < paths.length; i++) {
     const contour = paths[i];
     for (let j = i + 1; j < paths.length; j++) {
-      if (contour.segments.some(first => paths[j].segments.some(second => segmentsIntersect(first, second)))) {
+      work.visit();
+      if (contoursIntersect(bounds[i], bounds[j], work)) {
         report('geometry-overlaps', 'Contours in the same layer intersect or touch');
       }
     }
     if (area && contour.closed) {
-      const depth = paths.filter(other => other !== contour && other.closed && insidePolygon(contour.points[0], other.segments)).length;
+      const [x, y] = contour.points[0].xy;
+      const depth = paths.filter((other, j) => {
+        work.visit();
+        const b = bounds[j];
+        return other !== contour && other.closed && b.left <= x && x <= b.right && b.low <= y && y <= b.high &&
+          insidePolygon(contour.points[0], other.segments, work);
+      }).length;
       const signedArea = signedAreaTwice(contour.segments);
       if (signedArea === 0n || (signedArea > 0n) !== (depth % 2 === 0)) {
         report('geometry-orientation', 'Outer boundaries must be counter-clockwise and holes clockwise by nesting depth');
@@ -316,7 +456,7 @@ function blankRegion(blank, report) {
   if (blank?.shape === 'outline') required.outline = object;
   if (!fields(blank, 'blank', required, {}, invalid)) return null;
   if (blank.shape === 'outline') {
-    const outline = readPath(blank.outline, true, report);
+    const outline = withAdmissionWork(report, work => readPath(blank.outline, true, report, work));
     if (!outline || !outline.closed) return null;
     if (signedAreaTwice(outline.segments) === 0n) {
       invalid('Blank outline must enclose a positive area');
@@ -334,8 +474,29 @@ function blankRegion(blank, report) {
   // integer units. The distance to a rectangle's corners is Euclidean.
   const centerX = blank.origin === 'center' ? 0n : blank.origin.endsWith('left') ? 1n : -1n;
   const centerY = blank.origin === 'center' ? 0n : blank.origin.startsWith('bottom') ? 1n : -1n;
-  function contains({ xy: [x, y] }, tolerance) {
-    const [px, py, w, h, radius] = commonUnits([x, y, width, height, tolerance]);
+  let cachedTolerance, cachedUnits;
+  function contains({ xy: [x, y], grid }, tolerance) {
+    let px, py, w, h, radius;
+    if (grid && Math.abs(x) <= 1e9 && Math.abs(y) <= 1e9) {
+      // Points already have exact four-decimal grid integers. Scale the blank
+      // and tolerance once, including that quantum, instead of reparsing every
+      // point and every constant as decimal strings. Up to 1e9 mm a Number's
+      // spacing is much smaller than the grid, so the rounded decimal is
+      // unambiguous. Larger toFixed/grid and toString values can differ:
+      // retain commonUnits there, even below Number.MAX_SAFE_INTEGER.
+      if (!cachedUnits || cachedTolerance !== tolerance) {
+        cachedUnits = commonUnits([DEPTH_GRID_MM, width, height, tolerance]);
+        cachedTolerance = tolerance;
+      }
+      const [unit, cw, ch, cr] = cachedUnits;
+      px = grid[0] * unit;
+      py = grid[1] * unit;
+      w = cw;
+      h = ch;
+      radius = cr;
+    } else {
+      [px, py, w, h, radius] = commonUnits([x, y, width, height, tolerance]);
+    }
     const dx = 2n * px - centerX * w, dy = 2n * py - centerY * h;
     if (blank.shape === 'circle') return dx * dx + dy * dy <= (w + 2n * radius) ** 2n;
     const outsideX = dx > w ? dx - w : dx < -w ? -dx - w : 0n;
@@ -363,16 +524,18 @@ function checkGeometry(layer, region, tolerance, report) {
     return;
   }
   const area = ['bowl-pocket', 'edge-roundover', 'perimeter-channel'].includes(layer.operation) || layer.operation === 'pocket' || layer.operation === 'v-carve' || layer.operation === 'profile' && layer.side !== 'on';
-  const paths = layer.geometry.map(path => readPath(path, area, report)).filter(Boolean);
-  checkContours(paths, area, report);
-  for (const path of paths) {
-    const outside = path.points.filter(point => !checkPoint(point));
-    if (region?.segmentInside && outside.length === 0) {
-      for (const segment of path.segments) {
-        if (!region.segmentInside(segment, tolerance)) report('geometry-outside-blank', 'Segment leaves the blank edge tolerance', segment[0].xy);
+  withAdmissionWork(report, work => {
+    const paths = layer.geometry.map(path => readPath(path, area, report, work)).filter(Boolean);
+    checkContours(paths, area, report, work);
+    for (const path of paths) {
+      const outside = path.points.filter(point => !checkPoint(point));
+      if (region?.segmentInside && outside.length === 0) {
+        for (const segment of path.segments) {
+          if (!region.segmentInside(segment, tolerance)) report('geometry-outside-blank', 'Segment leaves the blank edge tolerance', segment[0].xy);
+        }
       }
     }
-  }
+  });
 }
 
 function checkLayer(layer, index, ids, withinStock, region, tolerance, addCheck, v02 = false) {
