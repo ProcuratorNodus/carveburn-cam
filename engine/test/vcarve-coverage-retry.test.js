@@ -4,10 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const Module = require('node:module');
+const os = require('node:os');
 const path = require('node:path');
 const base = require('./support/vcarve-base.cjs');
 const { stockFloor } = require('./support/vcarve-floor-base.cjs');
 const { covered, uncovered } = require('./support/ava-retry');
+const { runDesign } = require('../src/job');
 const file = path.resolve(__dirname,'../src/vcarve.js');
 
 // Every replacement must match, so an observer cannot silently detach.
@@ -92,6 +94,57 @@ test('the bound refuses with the original answer and builds nothing', () => {
     assert.deepEqual(refusal(v,covered),expected,name);
     assert.equal(v.built.length,2,name);
   }
+});
+
+test('the site bound is checked before any finer contour is built', () => {
+  const [glyph,open] = uncovered;
+  // 64 separate copies pass the group bound; their finer sites do not fit.
+  const copies = Array.from({length:64},(_,i) => ({closed:true,points:open.points.map(([x,y]) =>
+    [Number((x-170+30*(i%8)).toFixed(4)),Number((y-150+20*Math.floor(i/8)).toFixed(4))])}));
+  const v = counted([['function finerSites(group) {','function finerSites(group) {\n  module.exports.finer.push(group);'],
+    ['function planRetry(groups, refused) {','function planRetry(groups, refused) {\n  module.exports.planned.push(refused.length);']]);
+  v.finer = []; v.planned = [];
+  assert.deepEqual(refusal(v,[glyph,...copies]),refusal(base,[glyph,...copies]));
+  assert.deepEqual(v.planned,[64]);
+  assert.equal(v.finer.length,0);
+  // Positive control: the same observer sees the group a bounded retry builds.
+  v.vCarveJob(covered,options);
+  assert.equal(v.finer.length,1);
+});
+
+// At this depth the stock floor of the whole set is one tiny triangle.
+const sliver = {closed:true,points:[[-.0021,-.0081],[0,0],[.0174,.0059],[-.0059,-.002],[-.0128,.0073]]};
+const combo = [...covered,sliver], comboDepth = 8.4642;
+
+test('a design the retry could cover is still refused when its stock floor needs a flat tool', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'cb-retry-'));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const write = (name,value) => {
+    fs.writeFileSync(path.join(root,name),JSON.stringify(value)); return path.join(root,name);
+  };
+  const doc = structuredClone(require('./fixtures/ava-review-coverage.json'));
+  doc.layers.length = 1; delete doc.layers[0].floorTool;
+  Object.assign(doc.layers[0],{geometry:combo,depthLimitMm:comboDepth});
+  doc.blank = {thicknessMm:19.05,material:'maple',origin:'center',shape:'rect',widthMm:200,heightMm:200};
+  const result = await runDesign({designPath:write('design.json',doc),
+    toolsPath:write('tools.json',[{id:'v-60',kind:'v',angleDeg:60,diameterMm:12.7,tipDiameterMm:0,cutLengthMm:25,
+      materials:{maple:{feed:1000,plunge:300,stepdownMm:3,stepover:.4}}}]),
+    profilePath:path.join(__dirname,'fixtures/profile-test.json'),outDir:path.join(root,'out'),stamp:'2000-01-01T00:00:00Z'});
+  assert.equal(result.ok,false);
+  const dest = path.join(root,'out',doc.id.slice(0,8));
+  assert.deepEqual(fs.readdirSync(dest),['result.json']);
+  const {checks} = JSON.parse(fs.readFileSync(path.join(dest,'result.json')));
+  assert.deepEqual(checks.map(c => c.code),['needs-flat-bit']);
+});
+
+test('the retry of that design carries the stock floor', () => {
+  const v = seam([['  let flatPocket;','  module.exports.floors.push([Boolean(earlier),floor]);\n  let flatPocket;']]);
+  v.floors = [];
+  const {coverageRetry} = v.vCarveJob(combo,{...options,depthLimitMm:comboDepth});
+  assert.deepEqual(coverageRetry.groups,[1]);
+  const stock = stockFloor(combo,comboDepth*tan);
+  assert.equal(stock.length,1);
+  assert.deepEqual(v.floors,[[false,stock],[true,stock]]);
 });
 
 test('a finer graph refused by name keeps the first answer; an unnamed failure is not hidden', () => {

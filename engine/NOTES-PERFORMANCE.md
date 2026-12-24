@@ -325,8 +325,9 @@ samples each contour edge as one site. On long or strongly reduced edges its
 graph can stop short of the boundary, and the final coverage proof then
 refuses. Only after that refusal:
 
-1. Every refused group is rebuilt once. Its edges are split so that no two
-   sites are more than 0.1 mm apart, rounded to the 0.0001 mm writer grid.
+1. Every refused group is rebuilt once. Its edges are split into equal steps
+   of at most 0.1 mm. That spacing is nominal: each site is then rounded to the
+   0.0001 mm writer grid, so two sites can be up to 0.00015 mm further apart.
 2. Clearance is computed for the new lines, and the complete final proof runs
    again over every group. Its 0.02 mm limit, interval rule and witnesses are
    unchanged. Clearance, floor and proof use the original contours, so a split
@@ -335,7 +336,8 @@ refuses. Only after that refusal:
    graph is refused by name, the caller gets the first refusal and witness.
 
 The bound is one round, at most 64 refused groups and at most 20,000 sites over
-those groups. A refused group that gains no site also ends the retry. The site
+those groups. Both are checked from the edge lengths, before any finer contour
+is built. A refused group that gains no site also ends the retry. The site
 limit is the cost limit: the bundle's time grows faster than its site count
 (MEASURED: 3,038 sites 3.4 s, 9,539 sites 21 s, 60,394 sites 588 s).
 
@@ -360,7 +362,9 @@ therefore not monotonic in the spacing. The proof decides every time.
 
 `engine/test/vcarve-coverage-retry.test.js` covers one synthetic contour that is
 refused at 7f10092 and passes, one that stays refused with the original answer,
-each bound, and the reuse against a complete recomputation. The fixture
+each bound, and the reuse against a complete recomputation. It also pins a
+design whose stock floor is one tiny triangle: without a flat tool it is
+refused, and with one the retry carries that same floor. The fixture
 `ava-review-coverage.json` was refused at 7f10092 and now publishes; its first
 attempt still equals the frozen answer in `vcarve-index-parity.test.js`.
 Pending the driver's verification.

@@ -557,24 +557,28 @@ function componentVCarve(group, angleDeg, maxDepth) {
 // again. The sites only steer the bundle: clearance, floor and proof keep the
 // original outlines. See NOTES-PERFORMANCE.md for the bound.
 const RETRY_SITE_MM = 0.1, RETRY_GROUPS = 64, RETRY_SITES = 20000;
+const edgeSites = (a, b) => Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / RETRY_SITE_MM));
+const siteCount = group => group.reduce((n, { points }) =>
+  points.reduce((m, a, i) => m + edgeSites(a, points[(i + 1) % points.length]), n), 0);
 function finerSites(group) {
   return group.map(path => ({ ...path, points: path.points.flatMap((a, i) => {
     const b = path.points[(i + 1) % path.points.length];
-    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / RETRY_SITE_MM));
+    const n = edgeSites(a, b);
     return Array.from({ length: n }, (_, k) => k ? [0, 1].map(axis =>
       Math.round((a[axis] + (b[axis] - a[axis]) * k / n) * scale) / scale) : a);
   }) }));
 }
 
 // The proof needs every group, so one that cannot gain a site, or a set past
-// the bound, leaves nothing worth rebuilding.
+// the bound, leaves nothing worth rebuilding. Count first: no finer contour
+// is built for a set that is then refused.
 function planRetry(groups, refused) {
   const count = group => group.reduce((n, path) => n + path.points.length, 0);
   if (refused.length > RETRY_GROUPS) return;
-  const finer = new Map(refused.map(i => [i, finerSites(groups[i])]));
-  if (refused.some(i => count(finer.get(i)) === count(groups[i]))) return;
-  if ([...finer.values()].reduce((n, group) => n + count(group), 0) > RETRY_SITES) return;
-  return finer;
+  const sites = refused.map(i => siteCount(groups[i]));
+  if (sites.some((n, k) => n === count(groups[refused[k]]))) return;
+  if (sites.reduce((sum, n) => sum + n, 0) > RETRY_SITES) return;
+  return new Map(refused.map(i => [i, finerSites(groups[i])]));
 }
 
 function vCarveJob(outlines, options) {
