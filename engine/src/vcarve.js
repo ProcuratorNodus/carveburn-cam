@@ -87,6 +87,43 @@ function offset(paths, delta, end = Clipper.EndType.etClosedPolygon) {
   return result;
 }
 
+// Prove that offset(toGrid(outlines), -radius) is empty without running it.
+// Clipper keeps the points where its raw offset curves wind at least once. A
+// raw curve winds as its own ring minus one for every edge strip and reflex
+// corner fan, of length radius, that covers the point. Rings are offset
+// before they are combined, so that winding is a sum over groups, and it can
+// only fall as the radius grows. If every group alone is empty at a smaller
+// radius, the sum is nowhere positive at the full radius. This needs no claim
+// about how groups touch, abut or overlap: see NOTES-PERFORMANCE.md.
+// The margin exceeds Clipper's point rounding, arc chords and sweep rounding.
+// reaches holds each group's largest medial radius. It only picks a cheaper
+// trial radius, just above that reach; it is never evidence of emptiness.
+const FLOOR_MARGIN_MM = 0.001, FLOOR_TRIAL_MM = 0.01;
+function floorProvedEmpty(outlines, groups, radius, reaches = []) {
+  const limit = radius - FLOOR_MARGIN_MM;
+  if (!(limit >= FLOOR_TRIAL_MM)) return false;
+  // Zero-area rings belong to no group but still reach the stock offset.
+  if (groups.reduce((n, group) => n + group.length, 0) !== outlines.length) return false;
+  const candidates = [];
+  for (const [i, group] of groups.entries()) {
+    const paths = toGrid(group);
+    const boxes = paths.map(path => path.reduce((b, p) => [Math.min(b[0], p.X), Math.min(b[1], p.Y),
+      Math.max(b[2], p.X), Math.max(b[3], p.Y)], [Infinity, Infinity, -Infinity, -Infinity]));
+    const [outer, ...holes] = boxes;
+    // Clipper reverses the whole set when the ring with the highest Y is not
+    // positive. An outer strictly above its holes excludes that in both runs.
+    if (!(Clipper.Clipper.Area(paths[0]) > 0) || holes.some(b => b[3] >= outer[3])) return false;
+    const trial = (reaches[i] ?? limit) + FLOOR_TRIAL_MM;
+    // A cone reaching past the floor radius almost surely leaves a floor.
+    if (trial > radius + 2 * FLOOR_TRIAL_MM) return false;
+    candidates.push({ paths, trial });
+  }
+  const empty = (paths, r) => !offset(paths, -r).length;
+  // The deepest group is the likeliest to keep a floor: decide it first.
+  candidates.sort((a, b) => b.trial - a.trial);
+  return candidates.every(({ paths, trial }) => trial < limit && empty(paths, trial) || empty(paths, limit));
+}
+
 function difference(subject, clip) {
   const c = new Clipper.Clipper();
   c.AddPaths(subject, Clipper.PolyType.ptSubject, true);
@@ -397,40 +434,82 @@ function stripMedial(rings, lines, tan) {
   return result;
 }
 
+// Each node encloses complete segments and records their largest cone radius.
+// The final proof builds one tree and shares it across every component group.
+function coneTree(lines, tan) {
+  const entries = [];
+  let magnitude = 0;
+  for (const line of lines) for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i], reach = Math.max(-a.z, -b.z, 0) * tan;
+    entries.push({ a, b, reach });
+    magnitude = Math.max(magnitude, Math.abs(a.x), Math.abs(a.y), Math.abs(b.x), Math.abs(b.y), reach);
+  }
+  function build(cones) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, reach = 0;
+    for (const { a, b, reach: r } of cones) {
+      x0 = Math.min(x0, a.x, b.x); x1 = Math.max(x1, a.x, b.x);
+      y0 = Math.min(y0, a.y, b.y); y1 = Math.max(y1, a.y, b.y);
+      reach = Math.max(reach, r);
+    }
+    const node = { x0, y0, x1, y1, reach };
+    if (cones.length <= 12) return Object.assign(node, { cones });
+    const axis = x1 - x0 > y1 - y0 ? 'x' : 'y';
+    cones.sort((p, q) => p.a[axis] + p.b[axis] - q.a[axis] - q.b[axis]);
+    const mid = cones.length >> 1;
+    return Object.assign(node, { left: build(cones.slice(0, mid)), right: build(cones.slice(mid)) });
+  }
+  return { root: build(entries), magnitude, tan };
+}
+
+// The original 40-step narrow phase: an upper bound on the cone's minimum.
+function coneGap({ a, b }, x, y, tan) {
+  const f=t=>Math.hypot(a.x+(b.x-a.x)*t-x,a.y+(b.y-a.y)*t-y)+(a.z+(b.z-a.z)*t)*tan;
+  let lo=0,hi=1;
+  for(let k=0;k<40;k++) {
+    const l=(2*lo+hi)/3,r=(lo+2*hi)/3;
+    if(f(l)<f(r)) hi=r; else lo=l;
+  }
+  return Math.min(f(0),f(1),f((lo+hi)/2));
+}
+
+// Every value coneGap can return is a centre distance minus a radius. It is
+// therefore at least the distance to the segment (or to any enclosing box)
+// minus the largest radius there. Skip a cone only when that bound exceeds
+// the smallest value measured so far, plus arithmetic slack: the result is
+// the exhaustive minimum, bit for bit, whatever the visiting order.
+function nearestCone({ root, magnitude, tan }, x, y) {
+  let best = Infinity;
+  const slack = 1e-9 * (1 + Math.abs(x) + Math.abs(y) + magnitude);
+  const lower = n => {
+    const dx = Math.max(0, n.x0 - x, x - n.x1), dy = Math.max(0, n.y0 - y, y - n.y1);
+    return Math.sqrt(dx * dx + dy * dy) - n.reach;
+  };
+  function visit(node, bound) {
+    if (bound > best + slack) return;
+    if (node.cones) {
+      for (const cone of node.cones) {
+        if (edgeDistance({ x, y }, [cone.a.x, cone.a.y], [cone.b.x, cone.b.y]) - cone.reach > best + slack) continue;
+        best = Math.min(best, coneGap(cone, x, y, tan));
+      }
+      return;
+    }
+    const left = lower(node.left), right = lower(node.right);
+    if (left < right) { visit(node.left, left); visit(node.right, right); }
+    else { visit(node.right, right); visit(node.left, left); }
+  }
+  visit(root, lower(root));
+  return best;
+}
+
 // Distance to a union of cone footprints is 1-Lipschitz in the boundary
 // point. A midpoint distance plus half the interval length bounds EVERY
 // point of that interval. Subdivide until proved, or refuse conservatively.
 // Ternary evaluations give upper bounds on the minimum (safe for coverage).
-function medialCovers(rings, lines, tan, gap = 0.02, witness) {
-  const segs = [], cells = new Map();
-  const cellKey = (x,y) => `${Math.floor(x)},${Math.floor(y)}`;
-  for (const line of lines) for (let i = 1; i < line.length; i++) {
-    const a = line[i - 1], b = line[i], r = Math.max(-a.z, -b.z, 0) * tan;
-    const s = { a,b, x0:Math.min(a.x,b.x)-r-gap, x1:Math.max(a.x,b.x)+r+gap,
-      y0:Math.min(a.y,b.y)-r-gap, y1:Math.max(a.y,b.y)+r+gap };
-    segs.push(s);
-    for(let x=Math.floor(s.x0);x<=Math.floor(s.x1);x++) for(let y=Math.floor(s.y0);y<=Math.floor(s.y1);y++) {
-      const k=cellKey(x,y); if(!cells.has(k)) cells.set(k,[]); cells.get(k).push(s);
-    }
-  }
-  function distance(x,y,candidates) {
-    let best=Infinity;
-    for(const {a,b} of candidates) {
-      const f=t=>Math.hypot(a.x+(b.x-a.x)*t-x,a.y+(b.y-a.y)*t-y)+(a.z+(b.z-a.z)*t)*tan;
-      let lo=0,hi=1;
-      for(let k=0;k<40;k++) {
-        const l=(2*lo+hi)/3,r=(lo+2*hi)/3;
-        if(f(l)<f(r)) hi=r; else lo=l;
-      }
-      best=Math.min(best,f(0),f(1),f((lo+hi)/2));
-    }
-    return best;
-  }
+function medialCovers(rings, lines, tan, gap = 0.02, witness, tree = coneTree(lines, tan)) {
   let worst={gapMm:-Infinity,at:null}, ok=true;
   function interval(u,v,level=0) {
     const x=(u[0]+v[0])/2,y=(u[1]+v[1])/2;
-    let d=distance(x,y,cells.get(cellKey(x,y)) || []);
-    if(d>gap && witness) d=distance(x,y,segs);
+    const d=nearestCone(tree,x,y);
     if(d>worst.gapMm) worst={gapMm:d,at:[x,y]};
     const half=Math.hypot(v[0]-u[0],v[1]-u[1])/2;
     if(d+half<=gap) return true;
@@ -588,7 +667,9 @@ function vCarveJob(outlines, options) {
     }
   }
   const floorDepth = Math.floor(limitMm * 1e4 + 1e-7) / 1e4;
-  const floor = offset(toGrid(outlines), -(floorDepth * tan + tipDiameterMm / 2));
+  const floorRadius = floorDepth * tan + tipDiameterMm / 2;
+  const reaches = components.map(lines => lines.reduce((r, line) => line.reduce((m, p) => Math.max(m, -p.z * tan), r), 0));
+  const floor = floorProvedEmpty(outlines, groups, floorRadius, reaches) ? [] : offset(toGrid(outlines), -floorRadius);
   let flatPocket;
   if (floor.length && !flatToolDiameterMm) fail('needs-flat-bit', 'A flat tool is required to clear the V-carve floor');
   if (floor.length && !floorCovered(floor, [], 0, floor, tipDiameterMm / 2)) {
@@ -622,10 +703,11 @@ function vCarveJob(outlines, options) {
       if (a.z >= 0 && b.z >= 0) return [];
       return [[a,b].map(p=>({x:Number(p.x.toFixed(4)),y:Number(p.y.toFixed(4)),z:p.z-tipRaise}))];
     }));
+    const tree = coneTree(final, tan);
     let worst={gapMm:-Infinity}, covered=true;
     for(const group of groups) {
       const w={};
-      if(!medialCovers(group.map(o=>o.points),final,tan,.02,w)) covered=false;
+      if(!medialCovers(group.map(o=>o.points),final,tan,.02,w,tree)) covered=false;
       if(w.gapMm>worst.gapMm) worst=w;
     }
     if(!covered) throw Object.assign(new Error(`vcarve-coverage-insufficient: final rounded passes cannot certify boundary coverage within 0.02 mm; worst witness gap=${worst.gapMm} mm at ${worst.at}`), {code:'vcarve-coverage-insufficient',at:worst.at});

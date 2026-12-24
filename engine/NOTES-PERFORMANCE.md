@@ -248,3 +248,94 @@ compare complete published files without removing result fields. The PERF3
 exhaustive seam now uses that frozen kernel, so it disables both the old edge
 box broad phase and the new tree/support prunes. PERF4 remains in the gate.
 Pending the driver's verification.
+
+## CB-ENGINE-FLOOR-INDEX: empty floors and the final coverage proof
+
+After the V queries were indexed, two whole-face steps dominated large art.
+The floor erosion offset every ring together, although narrow strokes leave
+no floor at the full depth: every ring grows a raw curve one cone radius long,
+those curves cross each other all over the face, and the clipper sorts every
+crossing only to return nothing. The coverage proof then put the final
+segments of the whole face into a cell map once per component group, and
+measured every segment at each boundary point that its cell did not cover.
+
+### The empty-floor certificate
+
+TRACED (`engine/src/vcarve.js`, `floorProvedEmpty`). The stock offset is
+skipped only when every group (an outer with its holes) is proved empty alone.
+
+1. For an inward offset, ClipperOffset builds one raw closed curve per ring and
+   keeps the points where the curves wind at least once in total
+   (`lib/clipperjs/clipper_unminified.js`, `Execute`, `DoOffset`). It never
+   merges the regions first.
+2. A raw curve is its own ring minus the boundary of one strip per edge and one
+   fan per reflex corner, each `r` long on the filled side. At any point the
+   winding is `w - N(r)`: the ring's own winding minus the number of strips and
+   fans that cover the point. Nearly straight corners that Clipper drops are
+   dropped at every radius, so they change the ring, not this identity.
+3. Strips and fans only grow with `r`. Hence a group whose winding is nowhere
+   positive at a smaller radius stays that way at the full radius.
+4. The total is the sum over groups. If no group is positive anywhere, the sum
+   is not positive anywhere, and the stock result is empty.
+
+Touching and abutting regions. The erosion of a union is not the union of
+erosions: two abutting strokes merged into one could hold a cutter that
+neither holds alone. The certificate does not claim otherwise. The stock code
+erodes from every ring, including a shared edge or a shared point, and never
+from the merged outline. The certificate predicts that stock result. Step 4
+adds windings, so it holds for groups that touch, abut, nest or even overlap.
+If the floor step ever merges regions before eroding, this certificate is no
+longer valid and must go.
+
+The proof radius is at least 0.001 mm (ten writer units) below the floor
+radius. That exceeds the sum of what is not exact in steps 2 and 3: vertex
+rounding at both radii (0.71 each), arc chords (at most 2.3, for a last chord
+of one and a half steps) and sweep-line rounding (one unit for each side).
+Clipper's sweep itself is integer code without a formal proof, so the bound is
+also tested against it. Anything else keeps the stock offset unchanged:
+a group that is not empty at the proof radius, a ring outside every group, a
+non-positive outer, a radius near the margin, or a hole as high as its outer
+(Clipper reverses all rings when the highest one is not positive).
+
+The trial radius. An offset costs more as the radius passes the stroke width,
+because more raw curves cross. Each group is therefore first tried 0.01 mm
+above its largest medial radius. Step 3 makes any smaller empty radius
+sufficient, so a wrong medial radius costs time and never correctness. If the
+trial is not empty the group is tried at the proof radius. A group whose
+medial radius clearly passes the floor radius goes to the stock offset at once.
+
+### The coverage index
+
+TRACED (`engine/src/vcarve.js`, `coneTree`, `nearestCone`). One tree holds the
+final below-surface segments and serves every group. A node stores the box of
+its complete segments and their largest cone radius. Every value the narrow
+phase can return is `distance to a centre on the segment - radius there`, so
+it is at least `distance to the box - largest radius`, and for one segment at
+least `distance to the segment - largest radius`. A node or segment is skipped
+only when that bound exceeds the smallest value measured so far, plus slack for
+arithmetic. The minimum is therefore the exhaustive one, bit for bit.
+
+The 40-step ternary search, the interval subdivision, the 0.02 mm limit and
+the worst-witness rule are unchanged. The old proof already measured every
+segment before it reported a gap, and its cell map could omit only segments
+farther than the limit, so both the decision and the witness are the same.
+The per-component check of a repaired graph uses the same search with its own
+tree.
+
+### Evidence
+
+MEASURED on private inputs of 72,612 and 44,894 points: the floor stage takes
+1.7 s and 1.5 s and stays empty, against 96.4 s and 53.6 s for the stock
+offset alone. Both faces then reach the same coverage refusal and witness as
+the earlier indexed probe. A 140,111-point face that had no verdict by 900 s
+is refused in 484 s: floor 8.1 s, coverage proof 120 s. A refusal is a legitimate answer: this work makes
+it arrive, and does not weaken it. One observation each on a shared host.
+
+`engine/test/support/vcarve-floor-base.cjs` freezes the 5d858fa floor and
+coverage code. `engine/test/vcarve-floor-index.test.js` checks the certificate
+against it on generated widths around twice the radius (bars, frames, islands,
+touching, abutting and overlapping regions), decisions and witnesses on
+adversarial cones and every distinct fixture V layer, and each prune against
+the measured value. Two count bounds fail at 5d858fa: rings offset together
+for an empty floor, and cone evaluations per uncovered point.
+Pending the driver's verification.
