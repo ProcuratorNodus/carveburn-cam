@@ -193,10 +193,61 @@ const signedArea = points => points.reduce((sum, [x, y], i) => {
   return sum + x * ny - nx * y;
 }, 0);
 
-function inside(points, p) {
+// Each node encloses complete closed edges; splitting never changes an edge.
+// Indexes belong to one operation and never cache caller geometry across jobs.
+function edgeTree(rings) {
+  const entries = rings.flatMap(points => points.map((a, i) => {
+    const b = points[(i + 1) % points.length];
+    return { a, b, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]),
+      Math.max(a[0], b[0]), Math.max(a[1], b[1])] };
+  }));
+  function build(edges) {
+    const box = edges.reduce((b, e) => [Math.min(b[0], e.box[0]), Math.min(b[1], e.box[1]),
+      Math.max(b[2], e.box[2]), Math.max(b[3], e.box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+    if (edges.length <= 12) return { box, edges };
+    const axis = box[2] - box[0] > box[3] - box[1] ? 0 : 1;
+    edges.sort((a, b) => a.a[axis] + a.b[axis] - b.a[axis] - b.b[axis]);
+    const mid = edges.length >> 1;
+    return { box, left: build(edges.slice(0, mid)), right: build(edges.slice(mid)) };
+  }
+  return build(entries);
+}
+
+function nearbyEdges(tree, x0, y0, x1, y1, result) {
+  const b = tree.box;
+  if (b[0] > x1 || b[2] < x0 || b[1] > y1 || b[3] < y0) return;
+  if (tree.edges) { for (const edge of tree.edges) result.push(edge); return; }
+  nearbyEdges(tree.left, x0, y0, x1, y1, result);
+  nearbyEdges(tree.right, x0, y0, x1, y1, result);
+}
+
+// L-infinity distance to an enclosing box is a lower bound on Euclidean
+// distance to any enclosed edge. The slack also keeps near-equal FP bounds.
+function nearestEdge(tree, p) {
+  let best = Infinity;
+  const slack = 1e-9 * (1 + Math.abs(p.x) + Math.abs(p.y));
+  const lower = b => Math.max(0, b[0] - p.x, p.x - b[2], b[1] - p.y, p.y - b[3]);
+  function visit(node) {
+    if (lower(node.box) > best + slack) return;
+    if (node.edges) {
+      for (const { a, b } of node.edges) best = Math.min(best, edgeDistance(p, a, b));
+    } else if (lower(node.left.box) < lower(node.right.box)) {
+      visit(node.left); visit(node.right);
+    } else { visit(node.right); visit(node.left); }
+  }
+  visit(tree);
+  return best;
+}
+
+function inside(points, p, tree = edgeTree([points])) {
+  // Keep the original directed interpolation, including its boundary rounding.
+  // A horizontal ray can only meet edges whose boxes contain its Y and extend
+  // to its right. Widen the ray for floating arithmetic at a box boundary.
+  const slack = 1e-9 * (1 + Math.abs(p.x) + Math.abs(p.y));
+  const edges = [];
+  nearbyEdges(tree, p.x - slack, p.y - slack, Infinity, p.y + slack, edges);
   let result = false;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const [ax, ay] = points[j], [bx, by] = points[i];
+  for (const { a: [ax, ay], b: [bx, by] } of edges) {
     if ((ay > p.y) !== (by > p.y) && p.x < (bx - ax) * (p.y - ay) / (by - ay) + ax) result = !result;
   }
   return result;
@@ -210,14 +261,34 @@ function edgeDistance(p, a, b) {
   const t = Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / (dx * dx + dy * dy) || 0));
   return Math.hypot(p.x - a[0] - t * dx, p.y - a[1] - t * dy);
 }
+// A unit support plane separates the whole fixed edge from the cone at
+// BOTH move endpoints. Signed plane distance minus the linear cone radius is
+// affine, hence its endpoint minimum bounds every moving cutter position.
+// Reserve more than the 48-step solver's maximum unsearched-interval error:
+// (2/3)^48 / 2 < 1.8e-9 times its Lipschitz constant. Extra scale slack
+// covers support dot products and cancellation; uncertain cases use the solver.
+function supportSafe(a, b, u, v, tan, tip, margin) {
+  const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+  const dx = v[0] - u[0], dy = v[1] - u[1];
+  const t = Math.max(0, Math.min(1, ((x - u[0]) * dx + (y - u[1]) * dy) / (dx * dx + dy * dy) || 0));
+  const nx = x - u[0] - t * dx, ny = y - u[1] - t * dy;
+  const length = Math.hypot(nx, ny);
+  // A vanishing normal cannot give a reliable normalized floating bound.
+  if (!(length >= 1e-12)) return false;
+  const h = Math.max(nx * u[0] + ny * u[1], nx * v[0] + ny * v[1]);
+  const lipschitz = Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan;
+  const magnitude = Math.max(...[a, b].map(p => Math.abs(p.x) + Math.abs(p.y)),
+    Math.abs(u[0]) + Math.abs(u[1]), Math.abs(v[0]) + Math.abs(v[1]));
+  const slack = 1e-7 * (1 + lipschitz) + 1e-12 * magnitude;
+  return [a, b].every(p => (nx * p.x + ny * p.y - h) / length + p.z * tan - tip >=
+    -0.0005 + margin + slack);
+}
 function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
   // XY rounding moves a centre by at most sqrt(2)/2 quanta;
   // reserve Z rounding as well, although pass depths round toward stock.
   const margin = reserveQuantum ? (Math.SQRT2 + tan) * 0.00005 : 0;
-  const edges = outlines.flatMap(o => o.points.map((p, i) => [p, o.points[(i + 1) % o.points.length]]));
-  const boxes = edges.map(([a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]),
-    Math.max(a[0], b[0]), Math.max(a[1], b[1])]);
-  const clearance = p => edges.reduce((d, [a, b]) => Math.min(d, edgeDistance(p, a, b)), Infinity);
+  const tree = edgeTree(outlines.map(o => o.points));
+  const clearance = p => nearestEdge(tree, p);
   const cap = p => {
     const distance = clearance(p);
     if (tip - p.z * tan <= distance + 0.0002 - margin) return p;
@@ -234,10 +305,11 @@ function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
       (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * 1e-7;
     const x0 = Math.min(a.x, b.x) - pad, x1 = Math.max(a.x, b.x) + pad;
     const y0 = Math.min(a.y, b.y) - pad, y1 = Math.max(a.y, b.y) + pad;
-    for (let edge = 0; edge < edges.length; edge++) {
-      const box = boxes[edge];
+    const candidates = [];
+    nearbyEdges(tree, x0, y0, x1, y1, candidates);
+    for (const { a: u, b: v, box } of candidates) {
       if (box[0] > x1 || box[2] < x0 || box[1] > y1 || box[3] < y0) continue;
-      const [u, v] = edges[edge];
+      if (supportSafe(a, b, u, v, tan, tip, margin)) continue;
       const gap = t => { const p = lerp(a, b, t); return edgeDistance(p, u, v) - tip + p.z * tan; };
       let lo = 0, hi = 1;
       for (let i = 0; i < 48; i++) {
@@ -266,22 +338,19 @@ function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
 }
 
 // Winding number of a point against closed rings (outers positive, holes negative).
-function windingNumber(rings, x, y) {
+function windingNumber(rings, x, y, tree = edgeTree(rings)) {
+  const edges = [], slack = 1e-9 * (1 + Math.abs(x) + Math.abs(y));
+  nearbyEdges(tree, x - slack, y - slack, Infinity, y + slack, edges);
   let w = 0;
-  for (const pts of rings) for (let i = 0; i < pts.length; i++) {
-    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+  for (const { a: [ax, ay], b: [bx, by] } of edges) {
     const side = (bx - ax) * (y - ay) - (x - ax) * (by - ay);
     if (ay <= y) { if (by > y && side > 0) w++; } else if (by <= y && side < 0) w--;
   }
   return w;
 }
 
-function ringDistance(rings, x, y) {
-  let d = Infinity;
-  for (const pts of rings) for (let i = 0; i < pts.length; i++) {
-    d = Math.min(d, edgeDistance({ x, y }, pts[i], pts[(i + 1) % pts.length]));
-  }
-  return d;
+function ringDistance(rings, x, y, tree = edgeTree(rings)) {
+  return nearestEdge(tree, { x, y });
 }
 
 // The bundle's exterior Voronoi edges between nearly parallel sites end at a
@@ -296,10 +365,11 @@ const OUTSIDE_MM = 0.001, OVER_DEPTH_MM = 0.05;
 // 5400 mm * 390625 units stays below the bundle's signed 32-bit coordinate range.
 const WIDE_PASS_MM = 5400;
 function stripMedial(rings, lines, tan) {
+  const tree = edgeTree(rings);
   const bad = p => {
     if (![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0) return true;
-    const d = ringDistance(rings, p.x, p.y);
-    if (windingNumber(rings, p.x, p.y) === 0 && d > OUTSIDE_MM) return true;
+    const d = ringDistance(rings, p.x, p.y, tree);
+    if (windingNumber(rings, p.x, p.y, tree) === 0 && d > OUTSIDE_MM) return true;
     return -p.z * tan > d + OVER_DEPTH_MM;
   };
   const result = [];
@@ -396,12 +466,13 @@ function componentVCarve(group, angleDeg, maxDepth) {
   const reach = Math.hypot(box[1] - box[0], box[3] - box[2]) / 2 + 0.01;
   const coneTan = Math.tan(angleDeg * Math.PI / 360);
   const rings = group.map(p => p.points);
+  const tree = edgeTree(rings);
   const invalid = paths => !paths.length || paths.some(line => line.some(p =>
     ![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0 ||
     p.x < box[0] - 0.01 || p.x > box[1] + 0.01 || p.y < box[2] - 0.01 || p.y > box[3] + 0.01 ||
     -p.z * coneTan > reach ||
-    (windingNumber(rings,p.x,p.y) === 0 && ringDistance(rings,p.x,p.y) > OUTSIDE_MM) ||
-    -p.z * coneTan > ringDistance(rings,p.x,p.y) + OVER_DEPTH_MM));
+    (windingNumber(rings,p.x,p.y,tree) === 0 && ringDistance(rings,p.x,p.y,tree) > OUTSIDE_MM) ||
+    -p.z * coneTan > ringDistance(rings,p.x,p.y,tree) + OVER_DEPTH_MM));
   let raw = run(group);
   if (!invalid(raw)) return raw;
   const original = toGrid(group);
@@ -466,11 +537,16 @@ function vCarveJob(outlines, options) {
   // its signed integer XYZ intermediates. Disjoint filled components do not
   // share a medial graph: call the bundle separately, retaining each hole
   // with its nearest enclosing outer (including nested filled islands).
+  const polygonTrees = new WeakMap();
+  const contains = (points, p) => {
+    if (!polygonTrees.has(points)) polygonTrees.set(points, edgeTree([points]));
+    return inside(points, p, polygonTrees.get(points));
+  };
   const outers = outlines.filter(p => signedArea(p.points) > 0);
   const groups = outers.map(outer => [outer]);
   for (const hole of outlines.filter(p => signedArea(p.points) < 0)) {
     const p = { x: hole.points[0][0], y: hole.points[0][1] };
-    const owner = outers.reduce((best, outer, i) => inside(outer.points, p) &&
+    const owner = outers.reduce((best, outer, i) => contains(outer.points, p) &&
       (best < 0 || signedArea(outer.points) < signedArea(outers[best].points)) ? i : best, -1);
     if (owner < 0) fail('program-unsafe', 'V-carve hole has no enclosing filled contour');
     groups[owner].push(hole);
@@ -506,8 +582,8 @@ function vCarveJob(outlines, options) {
   const negative = corrected.flat().filter(p => p.z <= -0.0001);
   const holes = outlines.filter(p => signedArea(p.points) < 0);
   for (const outer of outlines.filter(p => signedArea(p.points) > 0)) {
-    const innerHoles = holes.filter(h => inside(outer.points, { x: h.points[0][0], y: h.points[0][1] }));
-    if (!negative.some(p => inside(outer.points, p) && !innerHoles.some(h => inside(h.points, p)))) {
+    const innerHoles = holes.filter(h => contains(outer.points, { x: h.points[0][0], y: h.points[0][1] }));
+    if (!negative.some(p => contains(outer.points, p) && !innerHoles.some(h => contains(h.points, p)))) {
       fail('stroke-narrower-than-tip', 'A filled contour produces no cut below stock top');
     }
   }

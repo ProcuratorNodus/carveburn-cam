@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), Module = require('node:module');
 function seam(exhaustive = false) {
-  const file = path.resolve(__dirname, '../src/vcarve.js');
+  const file = path.resolve(__dirname, exhaustive ? './support/vcarve-base.cjs' : '../src/vcarve.js');
   const m = new Module(file, module); m.filename = file; m.paths = module.paths;
   const original = fs.readFileSync(file, 'utf8');
   let source = original.replace('function edgeDistance(p, a, b) {',
