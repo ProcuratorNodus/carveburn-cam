@@ -375,6 +375,22 @@ V clearing pass; otherwise `floor-not-cleared` still refuses publication.
 No larger lateral tolerance is added to the flat sweep. This supersedes the
 historical square-bar, narrow-lobe and 12-gon refusals recorded above.
 
+**What is proved is what is published.** The 0.02 mm coverage proof
+(`carveComponents`) runs on the V paths before these corner passes exist,
+because they depend on the flat worker's output. Two rules make its verdict
+hold for the published V file:
+
+1. **Every certified segment reaches the writer.** `runDesign` only appends to
+   the certified paths. It never drops, moves or shortens one. Extra cuts can
+   only bring the cutter closer to an outline point, so a covered outline stays
+   covered.
+2. **Every appended row passes clearance.** `rowsClear` runs the whole-move
+   test that the certified lines pass (`moveClear`, 0.0005 mm) on every linked
+   row, at every pass depth. A row that fails refuses the job with
+   `program-unsafe`; it is never repaired silently.
+
+`engine/test/vcarve-published.test.js` reads both back from the written program.
+
 Corner passes follow the contour paths in the same V file and use the V
 recipe's quantized stepdown, feed and plunge limits. The schedule remains
 flat, V, flat when a later cut-out uses the floor bit. When no flat path

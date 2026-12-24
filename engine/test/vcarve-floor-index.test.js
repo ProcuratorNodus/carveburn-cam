@@ -131,7 +131,7 @@ test('the V floor equals the stock offset at the requested radius on seeded near
 });
 
 test('three translated notch glyphs share one final coverage tree', t => {
-  const v = seam([['  if (repaired) {','  if (repaired) {\n    proving = true;'],
+  const v = seam([['  let tree = coneTree(final, tan);','  proving = true;\n  let tree = coneTree(final, tan);'],
     ['function coneTree(lines, tan) {','function coneTree(lines, tan) {\n  if (proving) builds.push(lines.length);']],
   '\nlet proving = false; const builds = []; module.exports.builds = builds;');
   const glyph = require('./fixtures/vcarve-notch-glyph.json').contours[0];
@@ -244,8 +244,7 @@ function fixtureLayers() {
 }
 
 test('floor and coverage answers equal 5d858fa on every fixture V layer', async t => {
-  // Run the final proof for every layer, including those that never needed a
-  // repaired graph, and compare each call with the frozen code.
+  // The final proof runs for every layer: compare each call with the frozen code.
   const compared = {proofs:0,uncovered:0,floors:0,empty:0};
   global.cbCompare = {
     proof(actual,args) {
@@ -264,7 +263,6 @@ test('floor and coverage answers equal 5d858fa on every fixture V layer', async 
   t.after(() => { delete global.cbCompare; });
   const v = seam([
     ['function medialCovers(','function medialCovers(...args) { return cbCompare.proof(provedCovers,args); }\nfunction provedCovers('],
-    ['  if (repaired) {','  if (true) {'],
     ['  let flatPocket;','  cbCompare.floor(outlines,floorRadius,floor);\n  let flatPocket;']]);
   const layers = fixtureLayers();
   let refusals=0;

@@ -341,8 +341,7 @@ is built. A refused group that gains no site also ends the retry. The site
 limit is the cost limit: the bundle's time grows faster than its site count
 (MEASURED: 3,038 sites 3.4 s, 9,539 sites 21 s, 60,394 sites 588 s).
 
-A job whose first proof passes, or that never needs the proof, runs the code it
-ran before and carries no extra field. A retried answer adds `coverageRetry`:
+A job whose first proof passes carries no extra field. A retried answer adds `coverageRetry`:
 the rebuilt groups and the final proof's worst gap. The floor depends only on
 the contours and each line is cleared alone, so the floor and the lines of the
 kept groups are reused.
@@ -367,4 +366,90 @@ design whose stock floor is one tiny triangle: without a flat tool it is
 refused, and with one the retry carries that same floor. The fixture
 `ava-review-coverage.json` was refused at 7f10092 and now publishes; its first
 attempt still equals the frozen answer in `vcarve-index-parity.test.js`.
+Pending the driver's verification.
+
+## Every V job is proved (CB-ENGINE-V-PROOF-ALL)
+
+TRACED (`engine/src/vcarve.js`, `carveComponents`). The final coverage proof ran
+only for a job in which `componentVCarve` had repaired a graph. A plain contour
+whose graph stopped short of the outline was published. MEASURED: a synthetic
+five-point contour left 0.432 mm of its boundary uncut that way. The proof now
+runs on the final passes of every job. A refusal goes to the retry above, then
+to the caller with the first refusal and witness. The 0.02 mm limit, the
+interval check and the witness rule are unchanged. A job that passes on its
+first attempt writes the same bytes as before. A plain job that passes only
+after the retry does not: it used to publish its uncovered paths and now
+publishes the corrected ones. MEASURED: the plain six-point contour of
+`vcarve-coverage-retry.test.js` changed that way in this unit, from a gap of
+0.0644 mm to 0.0113 mm.
+
+`clearSegments` still reserves writer rounding only after a repair. The reserve
+guards the other direction, a cut outside the contour, and the proof reads the
+rounded passes, so it does not need the reserve. Reserving for every job would
+change the output of jobs that pass, for no gain in coverage. A retry keeps the
+first attempt's reserve and adds it if a rebuilt graph is repaired; kept lines
+are reused only while the reserve is the same.
+
+What the proof now refuses, besides graphs that miss an outline:
+
+- **A flat tip in a corner.** A tip of radius `t` leaves `t/sin(a/2) - t` of
+  stock at a corner of interior angle `a`. In a square corner that passes 0.02 mm
+  at a tip diameter of about 0.097 mm, so a 0.2 mm tip is refused on any square
+  corner. No retry can help. Pointed bits are not affected.
+- **A web thinner than the writer grid can cut,** such as 0.0001 mm.
+
+MEASURED: no engine fixture and no golden changes. One golden does hold a V
+layer: `channel-skin-result.json` in `test/golden/channel-skin-results.json`
+pins a complete design whose label is V-carved (`through-review.test.js`), and
+its digest is unchanged. Of the 88 generated cases in
+`vcarve-index-parity.test.js`, 44 become refusals: 41 with a 0.2 mm tip and 3
+with a 0.0001 mm web. That test requires the refusal of the frozen kernel with
+its proof always on, and the frozen paths underneath it. The new rows are in
+`vcarve-coverage-retry.test.js`. The proof adds about 12 s to a 25 s V stage of
+170,614 final segments.
+Pending the driver's verification.
+
+## Shallow corners get their cut (CB-ENGINE-V-CORNER)
+
+MEASURED (`bundledVCarve` alone, before any of our filtering): the bundle emits
+no medial branch into a corner of 138 degrees or more, and does emit one at 137.
+A regular 12-gon comes back as a few points at its centre and nothing else. The
+code after the bundle loses nothing: it never receives the branch.
+
+TRACED (`engine/src/vcarve.js`, `cornerCuts`, `cornerReach`). After the passes
+of an attempt are rounded, and before its proof, each convex corner of the
+filled area wider than 137 degrees is measured against those passes. One that is
+more than the proof's 0.02 mm from every cone gets one extra line along its
+bisector. The line is the missing branch only while the cone touches both edges
+of the corner. So it ends at the first of these: the job's floor depth, the
+point where either contact reaches the end of its edge, or the point where the
+cone meets another edge. It then goes through `clearSegments` like every other
+line. The proof reads the passes with the added lines; its limit, intervals and
+witness are unchanged.
+
+The line also stays in the filled area it starts in. `clearSegments` and the
+proof measure the distance to an edge without its side, so neither would notice
+a line that had crossed into a hole. `cornerReach` therefore finds where the
+bisector crosses each edge. If the cone there is narrower than 0.0005 mm, the
+0.0002 mm tolerance and the writer's rounding could carry the line across, and
+the corner gets no cut. A wider cone meets the edge before its centre does, and
+the line ends there. A job whose wood is that thin is refused by the proof.
+
+A corner is a point of the outline the proof judges. A job that already passes
+therefore has no corner over the limit, gets no cut and writes the same bytes.
+Only a job that would have gone to the retry or been refused can change.
+
+Limits. The cut covers one corner. Past the end of a short edge the branch
+would bend round the nearest point of the outline; that part is not added. Where two missing branches would have joined
+into a third, only the two are added, and what remains goes to the finer-site
+retry. A corner sharper than 137 degrees is never cut this way, whatever the
+reason it was missed, and a flat tip still leaves its stock in a corner.
+
+`engine/test/vcarve-corner.test.js` holds the evidence: regular polygons of 9 to
+20 sides pass on the first attempt, with and without a depth limit. The contours
+of `vcarve-coverage-retry.test.js` and the fixture `ava-review-coverage.json`
+missed their outline only at such a corner, so they no longer need the retry.
+Those tests now run without the corner cuts, to keep testing the retry itself.
+MEASURED: of the 76 fixture V layers and 88 generated cases, that fixture is the
+only one whose output changes; its proved gap goes from 0.0152 to 0.0060 mm.
 Pending the driver's verification.

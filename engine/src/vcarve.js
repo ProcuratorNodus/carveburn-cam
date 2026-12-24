@@ -283,6 +283,37 @@ function supportSafe(a, b, u, v, tan, tip, margin) {
   return [a, b].every(p => (nx * p.x + ny * p.y - h) / length + p.z * tan - tip >=
     -0.0005 + margin + slack);
 }
+const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+// One whole move against the contours, to 0.0005 mm less the margin.
+function moveClear(tree, a, b, tan, tip, margin) {
+  if (a.z === 0 && b.z === 0) return true;
+  // A linearly varying cone fits within the segment box expanded by its
+  // largest radius. Disjoint edge boxes cannot constrain this move. Reserve
+  // more than the old 48-step search's Lipschitz error (width < 4e-9), plus
+  // arithmetic slack, so even its conservative rejection remains unchanged.
+  const pad = tip - Math.min(a.z, b.z) * tan + margin + 0.000001 +
+    (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * 1e-7;
+  const x0 = Math.min(a.x, b.x) - pad, x1 = Math.max(a.x, b.x) + pad;
+  const y0 = Math.min(a.y, b.y) - pad, y1 = Math.max(a.y, b.y) + pad;
+  const candidates = [];
+  nearbyEdges(tree, x0, y0, x1, y1, candidates);
+  for (const { a: u, b: v, box } of candidates) {
+    if (box[0] > x1 || box[2] < x0 || box[1] > y1 || box[3] < y0) continue;
+    if (supportSafe(a, b, u, v, tan, tip, margin)) continue;
+    const gap = t => { const p = lerp(a, b, t); return edgeDistance(p, u, v) - tip + p.z * tan; };
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 48; i++) {
+      const l = (2 * lo + hi) / 3, r = (lo + 2 * hi) / 3;
+      if (gap(l) < gap(r)) hi = r; else lo = l;
+    }
+    // Lipschitz bound on the unsearched interval makes this a whole-segment
+    // check rather than a finite set of samples.
+    const error = (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * (hi - lo) / 2;
+    if (Math.min(gap(0), gap(1), gap((lo + hi) / 2) - error) < -0.0005 + margin) return false;
+  }
+  return true;
+}
+
 function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
   // XY rounding moves a centre by at most sqrt(2)/2 quanta;
   // reserve Z rounding as well, although pass depths round toward stock.
@@ -294,35 +325,7 @@ function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
     if (tip - p.z * tan <= distance + 0.0002 - margin) return p;
     return { ...p, z: Math.max(p.z, -Math.max(0, (distance - tip) / tan)) };
   };
-  const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
-  function safe(a, b) {
-    if (a.z === 0 && b.z === 0) return true;
-    // A linearly varying cone fits within the segment box expanded by its
-    // largest radius. Disjoint edge boxes cannot constrain this move. Reserve
-    // more than the old 48-step search's Lipschitz error (width < 4e-9), plus
-    // arithmetic slack, so even its conservative rejection remains unchanged.
-    const pad = tip - Math.min(a.z, b.z) * tan + margin + 0.000001 +
-      (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * 1e-7;
-    const x0 = Math.min(a.x, b.x) - pad, x1 = Math.max(a.x, b.x) + pad;
-    const y0 = Math.min(a.y, b.y) - pad, y1 = Math.max(a.y, b.y) + pad;
-    const candidates = [];
-    nearbyEdges(tree, x0, y0, x1, y1, candidates);
-    for (const { a: u, b: v, box } of candidates) {
-      if (box[0] > x1 || box[2] < x0 || box[1] > y1 || box[3] < y0) continue;
-      if (supportSafe(a, b, u, v, tan, tip, margin)) continue;
-      const gap = t => { const p = lerp(a, b, t); return edgeDistance(p, u, v) - tip + p.z * tan; };
-      let lo = 0, hi = 1;
-      for (let i = 0; i < 48; i++) {
-        const l = (2 * lo + hi) / 3, r = (lo + 2 * hi) / 3;
-        if (gap(l) < gap(r)) hi = r; else lo = l;
-      }
-      // Lipschitz bound on the unsearched interval makes this a whole-segment
-      // check rather than a finite set of samples.
-      const error = (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * (hi - lo) / 2;
-      if (Math.min(gap(0), gap(1), gap((lo + hi) / 2) - error) < -0.0005 + margin) return false;
-    }
-    return true;
-  }
+  const safe = (a, b) => moveClear(tree, a, b, tan, tip, margin);
   function append(result, a, b, level = 0) {
     if (safe(a, b)) { result.push(b); return; }
     if (level >= 24) fail('program-unsafe', 'Cannot certify V cutter segment clearance');
@@ -335,6 +338,14 @@ function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
     for (let i = 1; i < line.length; i++) append(result, result.at(-1), cap(line[i]));
     return result;
   });
+}
+
+// Rows added after the coverage proof cannot uncover anything, so clearance is
+// what they still owe. This is the test every certified move has passed. The
+// rows already sit on the writer's XYZ grid, so they need no rounding reserve.
+function rowsClear(rows, outlines, angleDeg, tipDiameterMm = 0) {
+  const tree = edgeTree(outlines.map(o => o.points)), tan = Math.tan(angleDeg * Math.PI / 360);
+  return rows.every(line => line.every((p, i) => !i || moveClear(tree, line[i - 1], p, tan, tipDiameterMm / 2, 0)));
 }
 
 // Winding number of a point against closed rings (outers positive, holes negative).
@@ -581,6 +592,87 @@ function planRetry(groups, refused) {
   return new Map(refused.map(i => [i, finerSites(groups[i])]));
 }
 
+// The bundle drops the medial branch into a corner wider than about 137
+// degrees. Where the first passes leave such a corner uncovered, cut its
+// bisector: as long as the cone touches both edges, that line is the missing
+// branch. A corner that is already covered gets nothing, which keeps every job
+// that passes the proof unchanged. See NOTES-PERFORMANCE.md.
+const SHALLOW_TURN_DEG = 43, COVER_MM = 0.02;
+function cornerCuts(groups, tree, tan, tip, floorDepth) {
+  const cuts = [], shallow = Math.cos(SHALLOW_TURN_DEG * Math.PI / 180);
+  for (const group of groups) {
+    let edges;
+    for (const { points } of group) for (const [i, c] of points.entries()) {
+      // Filled area is on the left of every ring, so a left turn is convex.
+      const a = points.at(i - 1), b = points[(i + 1) % points.length];
+      const inLength = Math.hypot(c[0] - a[0], c[1] - a[1]), outLength = Math.hypot(b[0] - c[0], b[1] - c[1]);
+      if (!(inLength > 0 && outLength > 0)) continue;
+      const ux = (c[0] - a[0]) / inLength, uy = (c[1] - a[1]) / inLength;
+      const vx = (b[0] - c[0]) / outLength, vy = (b[1] - c[1]) / outLength;
+      const cos = ux * vx + uy * vy;
+      if (ux * vy - uy * vx <= 0 || cos < shallow || nearestCone(tree, c[0], c[1]) <= COVER_MM) continue;
+      edges ??= edgeTree(group.map(p => p.points));
+      const dx = vx - ux, dy = vy - uy, length = Math.hypot(dx, dy);
+      const sin = Math.sqrt((1 + cos) / 2);
+      const at = s => ({ x: c[0] + dx / length * s, y: c[1] + dy / length * s });
+      // The points of contact move along the edges by this much of the bisector.
+      // They may pass an end by the 0.0002 mm that clearance allows.
+      const along = Math.sqrt((1 - cos) / 2);
+      const end = cornerReach(edges, a, c, b, at, sin,
+        Math.min((floorDepth * tan + tip) / sin, (Math.min(inLength, outLength) + 0.0002) / along));
+      const start = tip / sin;
+      if (end * sin - tip < MIN_V_DEPTH_MM * tan) continue;
+      cuts.push([{ ...at(start), z: 0 }, { ...at(end), z: Math.max(-floorDepth, (tip - end * sin) / tan) }]);
+    }
+  }
+  return cuts;
+}
+
+// How far along the bisector the cone touching both corner edges reaches
+// before it first meets another edge, within the 0.0002 mm that clearance
+// allows. Each edge's distance minus the cone radius is convex along the
+// bisector, so its minimum brackets the first crossing.
+// That distance has no side. The line stays in the filled area because it stops
+// before any edge it would cross, and the distance to that edge falls to zero.
+// Where the cone is no wider at the crossing than WEB_MM, the tolerance and the
+// writer's rounding could carry the line over the edge, so there is no cut.
+const WEB_MM = 0.0005;
+function cornerReach(tree, a, c, b, at, sin, limit) {
+  let end = limit;
+  const far = at(end), pad = end * sin + 0.001, edges = [];
+  nearbyEdges(tree, Math.min(c[0], far.x) - pad, Math.min(c[1], far.y) - pad,
+    Math.max(c[0], far.x) + pad, Math.max(c[1], far.y) + pad, edges);
+  for (const { a: u, b: v } of edges) {
+    if (u === a && v === c || u === c && v === b) continue;
+    if (Math.abs(crossing(c, far, u, v)) * sin < WEB_MM) return 0;
+    const gap = s => edgeDistance(at(s), u, v) - s * sin + 0.0002;
+    let lo = 0, hi = end;
+    for (let i = 0; i < 48; i++) {
+      const l = (2 * lo + hi) / 3, r = (lo + 2 * hi) / 3;
+      if (gap(l) < gap(r)) hi = r; else lo = l;
+    }
+    const lowest = gap(end) < gap(hi) ? end : hi;
+    if (gap(lowest) >= 0) continue;
+    let clear = 0, met = lowest;
+    for (let i = 0; i < 48; i++) {
+      const mid = (clear + met) / 2;
+      if (gap(mid) < 0) met = mid; else clear = mid;
+    }
+    end = clear;
+  }
+  return end;
+}
+
+// Where the line from c through p meets the segment uv, as a distance from c.
+function crossing(c, p, u, v) {
+  const length = Math.hypot(p.x - c[0], p.y - c[1]);
+  const dx = (p.x - c[0]) / length, dy = (p.y - c[1]) / length;
+  const [[su, hu], [sv, hv]] = [u, v].map(([x, y]) =>
+    [(x - c[0]) * dx + (y - c[1]) * dy, (y - c[1]) * dx - (x - c[0]) * dy]);
+  if (hu * hv > 0) return Infinity;
+  return hu === hv ? Math.min(su, sv) : su + (sv - su) * hu / (hu - hv);
+}
+
 function vCarveJob(outlines, options) {
   const { angleDeg, bitDiameterMm, tipDiameterMm = 0, cutLengthMm,
     depthLimitMm, stockThicknessMm, minFloorMm, passDepthMm, flatToolDiameterMm } = options;
@@ -626,14 +718,13 @@ function vCarveJob(outlines, options) {
   const build = group => componentVCarve(group, angleDeg, maxDepth);
   const job = { outlines, groups, contains, tan, tipDiameterMm, limitMm, limitedBy, passDepthMm, flatToolDiameterMm };
   const components = groups.map(build);
-  const first = carveComponents(job, components, components.some(paths => paths.repaired));
+  const first = carveComponents(job, components);
   if (!first.refusal) return first.carved;
   const finer = planRetry(groups, first.refused);
   if (!finer) throw first.refusal;
   let next;
   try {
-    // The proof stays on even if no rebuilt graph needed a repair.
-    next = carveComponents(job, components.map((lines, i) => finer.has(i) ? build(finer.get(i)) : lines), true, first);
+    next = carveComponents(job, components.map((lines, i) => finer.has(i) ? build(finer.get(i)) : lines), first);
   } catch (error) {
     // A named refusal of the finer graph leaves the first answer standing.
     if (!error.code) throw error;
@@ -642,12 +733,41 @@ function vCarveJob(outlines, options) {
   return { ...next.carved, coverageRetry: { groups: first.refused, gapMm: next.gapMm } };
 }
 
+// Every pass of the cleared lines, and the segments of the deepest one as the
+// writer rounds them.
+function roundedPasses(cleared, passDepthMm, tipRaise) {
+  const deepest = cleared.reduce((d, line) => line.reduce((m, p) => Math.max(m, -p.z), d), 0);
+  const step = Math.floor(passDepthMm * 1e4) / 1e4;
+  const passes = Math.ceil(deepest / step);
+  if (passes > 10000) fail('field-invalid', 'Too many V-carve passes');
+  const vPaths = [];
+  for (let pass = 1; pass <= passes; pass++) {
+    const depth = Math.min(pass * step, deepest);
+    for (const line of cleared) vPaths.push(line.map(p => ({ ...p,
+      z: -Math.floor(Math.min(-p.z, depth) * 1e4 + 1e-7) / 1e4 })));
+  }
+  // Last-depth passes dominate earlier footprints. Match the writer XY
+  // and already quantized Z; include floor contours and the actual tip.
+  const final = vPaths.slice(-cleared.length).flatMap(line => line.slice(1).flatMap((b,i) => {
+    const a=line[i];
+    // A Z0 traverse removes no stock, even with a flat tip. Endpoints on
+    // the surface bound the closure of an adjoining below-surface cut.
+    if (a.z >= 0 && b.z >= 0) return [];
+    return [[a,b].map(p=>({x:Number(p.x.toFixed(4)),y:Number(p.y.toFixed(4)),z:p.z-tipRaise}))];
+  }));
+  return { vPaths, final };
+}
+
 // One complete V job from its medial components. A failed proof is returned
 // with the indexes of its groups; every other refusal is thrown. earlier is a
 // previous answer for the same job: the floor depends only on the outlines,
-// and a kept component keeps its cleared lines.
-function carveComponents(job, components, repaired, earlier) {
+// and a kept component keeps its cleared lines while the reserve is the same.
+function carveComponents(job, components, earlier) {
   const { outlines, groups, contains, tan, tipDiameterMm, limitMm, limitedBy, passDepthMm, flatToolDiameterMm } = job;
+  // Only a repaired graph reserves clearance for writer rounding. That guards
+  // against cutting outside a contour; the coverage proof below reads the
+  // rounded passes themselves, so it needs no reserve and runs for every job.
+  const repaired = Boolean(earlier?.repaired) || components.some(paths => paths.repaired);
   const raw = components.flat();
   for (const [i, line] of raw.entries()) for (const [j, p] of line.entries()) {
     if (![p.x, p.y, p.z].every(Number.isFinite) || p.z > 0)
@@ -700,43 +820,29 @@ function carveComponents(job, components, repaired, earlier) {
     clipped.push([...line, { ...line[0] }]);
   }
   // Clearance judges each line alone, and floor lines follow the raw lines.
-  const known = clipped.map((_, i) => earlier?.clearedLines.get(raw[i] ?? i - raw.length));
+  const known = clipped.map((_, i) => earlier?.repaired === repaired ?
+    earlier.clearedLines.get(raw[i] ?? i - raw.length) : undefined);
   const fresh = clearSegments(clipped.filter((_, i) => !known[i]), outlines, tan, tipDiameterMm / 2, repaired);
   let used = 0;
   const cleared = known.map(line => line ?? fresh[used++]);
-  const deepest = cleared.reduce((d, line) => line.reduce((m, p) => Math.max(m, -p.z), d), 0);
-  const step = Math.floor(passDepthMm * 1e4) / 1e4;
-  const passes = Math.ceil(deepest / step);
-  if (passes > 10000) fail('field-invalid', 'Too many V-carve passes');
-  const vPaths = [];
-  for (let pass = 1; pass <= passes; pass++) {
-    const depth = Math.min(pass * step, deepest);
-    for (const line of cleared) vPaths.push(line.map(p => ({ ...p,
-      z: -Math.floor(Math.min(-p.z, depth) * 1e4 + 1e-7) / 1e4 })));
+  let { vPaths, final } = roundedPasses(cleared, passDepthMm, tipRaise);
+  let tree = coneTree(final, tan);
+  const cuts = cornerCuts(groups, tree, tan, tipDiameterMm / 2, floorDepth);
+  if (cuts.length) {
+    ({ vPaths, final } = roundedPasses([...cleared,
+      ...clearSegments(cuts, outlines, tan, tipDiameterMm / 2, repaired)], passDepthMm, tipRaise));
+    tree = coneTree(final, tan);
   }
-  let gapMm;
-  if (repaired) {
-    // Last-depth passes dominate earlier footprints. Match the writer XY
-    // and already quantized Z; include floor contours and the actual tip.
-    const final = vPaths.slice(-cleared.length).flatMap(line => line.slice(1).flatMap((b,i) => {
-      const a=line[i];
-      // A Z0 traverse removes no stock, even with a flat tip. Endpoints on
-      // the surface bound the closure of an adjoining below-surface cut.
-      if (a.z >= 0 && b.z >= 0) return [];
-      return [[a,b].map(p=>({x:Number(p.x.toFixed(4)),y:Number(p.y.toFixed(4)),z:p.z-tipRaise}))];
-    }));
-    const tree = coneTree(final, tan);
-    let worst={gapMm:-Infinity}, covered=true;
-    const refused=[];
-    for(const [i,group] of groups.entries()) {
-      const w={};
-      if(!medialCovers(group.map(o=>o.points),final,tan,.02,w,tree)) { covered=false; refused.push(i); }
-      if(w.gapMm>worst.gapMm) worst=w;
-    }
-    gapMm=worst.gapMm;
-    if(!covered) return { refused, floor, clearedLines: new Map(cleared.map((line, i) => [raw[i] ?? i - raw.length, line])),
-      refusal: Object.assign(new Error(`vcarve-coverage-insufficient: final rounded passes cannot certify boundary coverage within 0.02 mm; worst witness gap=${worst.gapMm} mm at ${worst.at}`), {code:'vcarve-coverage-insufficient',at:worst.at}) };
+  let worst={gapMm:-Infinity}, covered=true;
+  const refused=[];
+  for(const [i,group] of groups.entries()) {
+    const w={};
+    if(!medialCovers(group.map(o=>o.points),final,tan,COVER_MM,w,tree)) { covered=false; refused.push(i); }
+    if(w.gapMm>worst.gapMm) worst=w;
   }
+  const gapMm=worst.gapMm;
+  if(!covered) return { refused, repaired, floor, clearedLines: new Map(cleared.map((line, i) => [raw[i] ?? i - raw.length, line])),
+    refusal: Object.assign(new Error(`vcarve-coverage-insufficient: final rounded passes cannot certify boundary coverage within 0.02 mm; worst witness gap=${worst.gapMm} mm at ${worst.at}`), {code:'vcarve-coverage-insufficient',at:worst.at}) };
   return { gapMm, carved: { vPaths, ...(flatPocket ? { flatPocket } : {}), limitMm, limitedBy } };
 }
 
@@ -824,4 +930,4 @@ function linkFloorRows(lines, flatPocket, spacing) {
   return result;
 }
 
-module.exports = { stripMedial, medialCovers, linkFloorRows, bundledVCarve, vCarveJob, verifyFloor, floorCorners };
+module.exports = { stripMedial, medialCovers, linkFloorRows, bundledVCarve, vCarveJob, verifyFloor, floorCorners, rowsClear };

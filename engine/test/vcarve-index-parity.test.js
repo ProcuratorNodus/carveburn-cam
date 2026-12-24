@@ -25,23 +25,40 @@ function job(v) {
   const filename = path.resolve(__dirname,'../src/job.js');
   const m = new Module(filename,module);
   m.filename=filename; m.paths=module.paths;
-  m.require = name => name === './vcarve' ? v : Module.prototype.require.call(m,name);
+  // The frozen kernel predates the clearance check on cleanup rows.
+  m.require = name => name === './vcarve' ? {rowsClear:current.rowsClear,...v} : Module.prototype.require.call(m,name);
   m._compile(fs.readFileSync(filename,'utf8'),filename);
   return m.exports.runDesign;
 }
-// The base refuses this fixture's coverage and the finer-site retry now cuts it
-// (vcarve-coverage-retry.test.js). Its first attempt must still equal the base,
-// so compare it with the retry bound at zero. Every other input runs as shipped.
+// The base refuses this fixture's coverage and its shallow corner is now cut
+// (vcarve-corner.test.js). Without that cut and without the finer-site retry its
+// first attempt must still equal the base. Every other input runs as shipped.
 const RETRIED=new Set(['ava-review-coverage.json']);
 function withoutRetry() {
-  const filename=path.resolve(__dirname,'../src/vcarve.js'),source=fs.readFileSync(filename,'utf8');
+  const filename=path.resolve(__dirname,'../src/vcarve.js'); let source=fs.readFileSync(filename,'utf8');
   const m=new Module(filename,module); m.filename=filename; m.paths=module.paths;
-  assert.equal(source.split('RETRY_GROUPS = 64').length,2);
-  m._compile(source.replace('RETRY_GROUPS = 64','RETRY_GROUPS = 0'),filename);
+  for(const [from,to] of [['RETRY_GROUPS = 64','RETRY_GROUPS = 0'],['SHALLOW_TURN_DEG = 43','SHALLOW_TURN_DEG = 0']]) {
+    assert.equal(source.split(from).length,2,from);
+    source=source.replace(from,to);
+  }
+  m._compile(source,filename);
   return m.exports;
 }
 const unretried=withoutRetry();
+// The base proved coverage only for a job with a repaired graph. Two seams
+// separate that gate from the rest of the kernel: the frozen base with its
+// proof always on, and the current source with the proof's refusal ignored.
+function gate(name,from,to) {
+  const filename=path.resolve(__dirname,name),source=fs.readFileSync(filename,'utf8');
+  const m=new Module(filename,module); m.filename=filename; m.paths=module.paths;
+  assert.equal(source.split(from).length,2);
+  m._compile(source.replace(from,to),filename);
+  return m.exports;
+}
+const provedBase=gate('./support/vcarve-base.cjs','  if (repaired) {','  if (true) {');
+const unproved=gate('../src/vcarve.js','  if(!covered) return {','  if(false) return {');
 const runBase=job(base),runCurrent=job(current),runUnretried=job(unretried);
+const runProvedBase=job(provedBase),runUnproved=job(unproved);
 
 function designFiles(dir) {
   return fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name)).flatMap(e=>
@@ -120,14 +137,14 @@ function library(angleDeg=60,tipDiameterMm=0) {
   ];
 }
 
-async function compareFiles(root,doc,tools,label,run=runCurrent) {
+async function compareFiles(root,doc,tools,label,run=runCurrent,runExpected=runBase) {
   const dir=path.join(root,String(compareFiles.next++));
   fs.mkdirSync(dir);
   const designPath=path.join(dir,'design.json'),toolsPath=path.join(dir,'tools.json');
   fs.writeFileSync(designPath,JSON.stringify(doc));
   fs.writeFileSync(toolsPath,JSON.stringify(tools));
   const request={designPath,toolsPath,profilePath:path.join(fixtures,'profile-test.json'),stamp:'2000-01-01T00:00:00Z'};
-  const expected=await runBase({...request,outDir:path.join(dir,'base')});
+  const expected=await runExpected({...request,outDir:path.join(dir,'base')});
   const actual=await run({...request,outDir:path.join(dir,'current')});
   const oldDir=path.join(dir,'base',doc.id.slice(0,8)),newDir=path.join(dir,'current',doc.id.slice(0,8));
   const names=fs.readdirSync(oldDir).sort();
@@ -153,26 +170,46 @@ test('every original V fixture writes byte-identical G-code, preview and result 
   t.diagnostic(`${vFixtures.length} original documents + ${geometryFixtures.length} geometry fixtures: ${published} published, ${refused} refused; ${files} files compared`);
 });
 
+// The base published these and the proof refuses them (NOTES-PERFORMANCE.md):
+// a 0.2 mm tip leaves more than 0.02 mm in a corner, and a 0.0001 mm web is
+// never cut. With a 30 degree bit that web stays covered.
+const uncovered=(name,angleDeg,tip)=>tip>0 || name==='Ava hole at one grid unit' && angleDeg!==30;
+
 test('generated V angles, tips, nested/touching rings and margins preserve every output byte', async t => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'cb-v-index-generated-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  let published=0,refused=0,files=0,answers=0;
+  let published=0,refused=0,files=0,answers=0,newlyRefused=0;
   for(const angleDeg of [30,60,90,120]) for(const tipDiameterMm of [0,.2]) for(const item of generated()) {
     await t.test(`${item.name}: ${angleDeg}/${tipDiameterMm}`,async()=>{
       const opts={...options,angleDeg,tipDiameterMm};
-      const expected=answer(base,item.geometry,opts);
-      assert.deepEqual(answer(current,item.geometry,opts),expected,`${item.name}: ${angleDeg}/${tipDiameterMm}`);
+      const label=`${item.name}: ${angleDeg}/${tipDiameterMm}`;
+      const expected=answer(base,item.geometry,opts),actual=answer(current,item.geometry,opts);
+      const newly=Boolean(expected.value && actual.error);
+      assert.equal(newly,Boolean(expected.value && uncovered(item.name,angleDeg,tipDiameterMm)),label);
+      if(newly) {
+        // Same refusal as the frozen proof, and the same paths underneath it.
+        assert.equal(JSON.parse(actual.error).code,'vcarve-coverage-insufficient');
+        assert.deepEqual(actual,answer(provedBase,item.geometry,opts),label);
+        assert.deepEqual(answer(unproved,item.geometry,opts),expected,label);
+        newlyRefused++;
+      } else assert.deepEqual(actual,expected,label);
       if(expected.value)answers++;
       const doc=structuredClone(require('./fixtures/accept-0.1.json'));
       doc.layers=[{id:'ava',operation:'v-carve',tool:{kind:'v',angleDeg},depthLimitMm:3,
         floorTool:{kind:'flat',diameterMm:3.175},geometry:item.geometry}];
-      const result=await compareFiles(root,doc,library(angleDeg,tipDiameterMm),`${item.name}: ${angleDeg}/${tipDiameterMm}`);
+      const tools=library(angleDeg,tipDiameterMm);
+      if(newly) {
+        const refusal=await compareFiles(root,doc,tools,label,runCurrent,runProvedBase);
+        assert.deepEqual(refusal,{ok:false,names:['result.json']},label);
+      }
+      const result=await compareFiles(root,doc,tools,label,newly?runUnproved:runCurrent);
       files+=result.names.length; if(result.ok)published++;else refused++;
     });
     await yieldTurn();
   }
   assert.ok(answers>30 && published>20 && refused>0);
-  t.diagnostic(`${generated().length*8} generated cases: ${answers} direct V answers; ${published} published, ${refused} refused; ${files} files compared`);
+  assert.equal(newlyRefused,44);
+  t.diagnostic(`${generated().length*8} generated cases: ${answers} direct V answers; ${published} published, ${refused} refused by the base; ${newlyRefused} base answers now refused for coverage; ${files} files compared`);
 });
 
 test('indexes cannot retain stale caller geometry across successive V jobs', () => {
