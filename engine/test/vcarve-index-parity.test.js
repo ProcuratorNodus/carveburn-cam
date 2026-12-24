@@ -25,7 +25,8 @@ function job(v) {
   const filename = path.resolve(__dirname,'../src/job.js');
   const m = new Module(filename,module);
   m.filename=filename; m.paths=module.paths;
-  m.require = name => name === './vcarve' ? v : Module.prototype.require.call(m,name);
+  // The frozen kernel predates the clearance check on cleanup rows.
+  m.require = name => name === './vcarve' ? {rowsClear:current.rowsClear,...v} : Module.prototype.require.call(m,name);
   m._compile(fs.readFileSync(filename,'utf8'),filename);
   return m.exports.runDesign;
 }

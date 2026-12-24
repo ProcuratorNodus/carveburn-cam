@@ -283,6 +283,37 @@ function supportSafe(a, b, u, v, tan, tip, margin) {
   return [a, b].every(p => (nx * p.x + ny * p.y - h) / length + p.z * tan - tip >=
     -0.0005 + margin + slack);
 }
+const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+// One whole move against the contours, to 0.0005 mm less the margin.
+function moveClear(tree, a, b, tan, tip, margin) {
+  if (a.z === 0 && b.z === 0) return true;
+  // A linearly varying cone fits within the segment box expanded by its
+  // largest radius. Disjoint edge boxes cannot constrain this move. Reserve
+  // more than the old 48-step search's Lipschitz error (width < 4e-9), plus
+  // arithmetic slack, so even its conservative rejection remains unchanged.
+  const pad = tip - Math.min(a.z, b.z) * tan + margin + 0.000001 +
+    (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * 1e-7;
+  const x0 = Math.min(a.x, b.x) - pad, x1 = Math.max(a.x, b.x) + pad;
+  const y0 = Math.min(a.y, b.y) - pad, y1 = Math.max(a.y, b.y) + pad;
+  const candidates = [];
+  nearbyEdges(tree, x0, y0, x1, y1, candidates);
+  for (const { a: u, b: v, box } of candidates) {
+    if (box[0] > x1 || box[2] < x0 || box[1] > y1 || box[3] < y0) continue;
+    if (supportSafe(a, b, u, v, tan, tip, margin)) continue;
+    const gap = t => { const p = lerp(a, b, t); return edgeDistance(p, u, v) - tip + p.z * tan; };
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 48; i++) {
+      const l = (2 * lo + hi) / 3, r = (lo + 2 * hi) / 3;
+      if (gap(l) < gap(r)) hi = r; else lo = l;
+    }
+    // Lipschitz bound on the unsearched interval makes this a whole-segment
+    // check rather than a finite set of samples.
+    const error = (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * (hi - lo) / 2;
+    if (Math.min(gap(0), gap(1), gap((lo + hi) / 2) - error) < -0.0005 + margin) return false;
+  }
+  return true;
+}
+
 function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
   // XY rounding moves a centre by at most sqrt(2)/2 quanta;
   // reserve Z rounding as well, although pass depths round toward stock.
@@ -294,35 +325,7 @@ function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
     if (tip - p.z * tan <= distance + 0.0002 - margin) return p;
     return { ...p, z: Math.max(p.z, -Math.max(0, (distance - tip) / tan)) };
   };
-  const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
-  function safe(a, b) {
-    if (a.z === 0 && b.z === 0) return true;
-    // A linearly varying cone fits within the segment box expanded by its
-    // largest radius. Disjoint edge boxes cannot constrain this move. Reserve
-    // more than the old 48-step search's Lipschitz error (width < 4e-9), plus
-    // arithmetic slack, so even its conservative rejection remains unchanged.
-    const pad = tip - Math.min(a.z, b.z) * tan + margin + 0.000001 +
-      (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * 1e-7;
-    const x0 = Math.min(a.x, b.x) - pad, x1 = Math.max(a.x, b.x) + pad;
-    const y0 = Math.min(a.y, b.y) - pad, y1 = Math.max(a.y, b.y) + pad;
-    const candidates = [];
-    nearbyEdges(tree, x0, y0, x1, y1, candidates);
-    for (const { a: u, b: v, box } of candidates) {
-      if (box[0] > x1 || box[2] < x0 || box[1] > y1 || box[3] < y0) continue;
-      if (supportSafe(a, b, u, v, tan, tip, margin)) continue;
-      const gap = t => { const p = lerp(a, b, t); return edgeDistance(p, u, v) - tip + p.z * tan; };
-      let lo = 0, hi = 1;
-      for (let i = 0; i < 48; i++) {
-        const l = (2 * lo + hi) / 3, r = (lo + 2 * hi) / 3;
-        if (gap(l) < gap(r)) hi = r; else lo = l;
-      }
-      // Lipschitz bound on the unsearched interval makes this a whole-segment
-      // check rather than a finite set of samples.
-      const error = (Math.hypot(b.x - a.x, b.y - a.y) + Math.abs(b.z - a.z) * tan) * (hi - lo) / 2;
-      if (Math.min(gap(0), gap(1), gap((lo + hi) / 2) - error) < -0.0005 + margin) return false;
-    }
-    return true;
-  }
+  const safe = (a, b) => moveClear(tree, a, b, tan, tip, margin);
   function append(result, a, b, level = 0) {
     if (safe(a, b)) { result.push(b); return; }
     if (level >= 24) fail('program-unsafe', 'Cannot certify V cutter segment clearance');
@@ -335,6 +338,14 @@ function clearSegments(lines, outlines, tan, tip, reserveQuantum = false) {
     for (let i = 1; i < line.length; i++) append(result, result.at(-1), cap(line[i]));
     return result;
   });
+}
+
+// Rows added after the coverage proof cannot uncover anything, so clearance is
+// what they still owe. This is the test every certified move has passed. The
+// rows already sit on the writer's XYZ grid, so they need no rounding reserve.
+function rowsClear(rows, outlines, angleDeg, tipDiameterMm = 0) {
+  const tree = edgeTree(outlines.map(o => o.points)), tan = Math.tan(angleDeg * Math.PI / 360);
+  return rows.every(line => line.every((p, i) => !i || moveClear(tree, line[i - 1], p, tan, tipDiameterMm / 2, 0)));
 }
 
 // Winding number of a point against closed rings (outers positive, holes negative).
@@ -900,4 +911,4 @@ function linkFloorRows(lines, flatPocket, spacing) {
   return result;
 }
 
-module.exports = { stripMedial, medialCovers, linkFloorRows, bundledVCarve, vCarveJob, verifyFloor, floorCorners };
+module.exports = { stripMedial, medialCovers, linkFloorRows, bundledVCarve, vCarveJob, verifyFloor, floorCorners, rowsClear };

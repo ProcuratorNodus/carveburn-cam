@@ -445,11 +445,20 @@ test('R2 flat tolerance stays 0.01 mm; larger corners get V cleanup',async t=>{
   const halfExterior = Math.PI / 8, radius = 6.35 / 2;
   assert.ok(Math.hypot(radius / Math.cos(halfExterior) - .05, .04) - radius > .01);
   assert.ok(.05 * Math.cos(halfExterior) - .04 * Math.sin(halfExterior) > .01);
-  const {result:bad}=await reviewJob(t,d=>{
+  const {result:bad,programs}=await reviewJob(t,d=>{
     d.geometryToleranceMm=.0001;
     d.layers[0].geometry=[reviewOutline(Array.from({length:8},(_,i)=>[12*Math.cos(i*2*Math.PI/8),12*Math.sin(i*2*Math.PI/8)]))];
   });
   assert.equal(bad.ok,true,JSON.stringify(bad.checks));
+  // That witness beside the corner at (12,0). The floor contour passes 0.0309 mm
+  // from it and the radial line 0.04 mm, so only an emitted cleanup row, at most
+  // half a pitch (0.0289 mm) away, brings a full-depth V cut closer.
+  const v = programs[bad.files.findIndex(f=>f.tool.kind==='v')];
+  const depth = Math.min(...v.flat().map(p=>p[2])), tan = Math.tan(Math.PI/6);
+  const witness = {x:12+depth*tan/Math.cos(halfExterior)-.05,y:.04};
+  const nearest = Math.min(...v.filter(([a,b])=>a[2]===depth && b[2]===depth)
+    .map(([a,b])=>distanceToSegment(witness,{x:a[0],y:a[1]},{x:b[0],y:b[1]})));
+  assert.ok(nearest<=.05*tan+.0002,`no cleanup cut within half a pitch of the witness: ${nearest}`);
 });
 
 

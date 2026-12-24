@@ -17,7 +17,7 @@ const { contactMargin, cutterRadiusAtU } = require('./floorClearance');
 const { planRoundover, roundoverGroup, roundoverBody } = require('./roundover');
 const { channelDepth, planChannel, planRelease, holdingBody, checkHolding, releaseDependencies, releaseCells, cellDependencies, freedRegions } = require('./holding');
 const { planTabs, liftTabs } = require('./tabs');
-const { vCarveJob, floorCorners, linkFloorRows } = require('./vcarve');
+const { vCarveJob, floorCorners, linkFloorRows, rowsClear } = require('./vcarve');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 // Canonical execution bytes: recursive key order, compact JSON, no numeric
@@ -1554,7 +1554,13 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               });
               // Floor jobs run before their V job, so append after its contours.
               const spacing = 0.1 * Math.tan(parent.tool.angleDeg * Math.PI / 360) + tipDiameterMm;
-              for (const line of linkFloorRows(corners, flatPocket, spacing)) parent.vPaths.push(line);
+              // The coverage proof has run: only ever add to the paths it certified.
+              const rows = linkFloorRows(corners, flatPocket, spacing);
+              if (!rowsClear(rows, parent.layer.geometry, parent.tool.angleDeg, tipDiameterMm)) {
+                report(result, 'program-unsafe', 'A V floor cleanup row leaves the contour', parentId);
+                continue;
+              }
+              for (const line of rows) parent.vPaths.push(line);
               if (!cuttingLines(group).length) continue;
             } else if (!cuttingLines(group).length) {
               report(result, 'feature-narrower-than-tool', 'Layer produced no toolpath', parentId ?? id);

@@ -376,8 +376,12 @@ whose graph stopped short of the outline was published. MEASURED: a synthetic
 five-point contour left 0.432 mm of its boundary uncut that way. The proof now
 runs on the final passes of every job. A refusal goes to the retry above, then
 to the caller with the first refusal and witness. The 0.02 mm limit, the
-interval check and the witness rule are unchanged, and a job that passes writes
-the same bytes as before.
+interval check and the witness rule are unchanged. A job that passes on its
+first attempt writes the same bytes as before. A plain job that passes only
+after the retry does not: it used to publish its uncovered paths and now
+publishes the corrected ones. MEASURED: the plain six-point contour of
+`vcarve-coverage-retry.test.js` changed that way in this unit, from a gap of
+0.0644 mm to 0.0113 mm.
 
 `clearSegments` still reserves writer rounding only after a repair. The reserve
 guards the other direction, a cut outside the contour, and the proof reads the
@@ -394,7 +398,10 @@ What the proof now refuses, besides graphs that miss an outline:
   corner. No retry can help. Pointed bits are not affected.
 - **A web thinner than the writer grid can cut,** such as 0.0001 mm.
 
-MEASURED: no engine fixture and no golden changes. Of the 88 generated cases in
+MEASURED: no engine fixture and no golden changes. One golden does hold a V
+layer: `channel-skin-result.json` in `test/golden/channel-skin-results.json`
+pins a complete design whose label is V-carved (`through-review.test.js`), and
+its digest is unchanged. Of the 88 generated cases in
 `vcarve-index-parity.test.js`, 44 become refusals: 41 with a 0.2 mm tip and 3
 with a 0.0001 mm web. That test requires the refusal of the frozen kernel with
 its proof always on, and the frozen paths underneath it. The new rows are in
