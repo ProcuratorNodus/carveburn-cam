@@ -339,3 +339,50 @@ adversarial cones and every distinct fixture V layer, and each prune against
 the measured value. Two count bounds fail at 5d858fa: rings offset together
 for an empty floor, and cone evaluations per uncovered point.
 Pending the driver's verification.
+
+## Retry of V groups that fail coverage
+
+TRACED (`engine/src/vcarve.js`, `planRetry`, `carveComponents`). The bundle
+samples each contour edge as one site. On long or strongly reduced edges its
+graph can stop short of the boundary, and the final coverage proof then
+refuses. Only after that refusal:
+
+1. Every refused group is rebuilt once. Its edges are split so that no two
+   sites are more than 0.1 mm apart, rounded to the 0.0001 mm writer grid.
+2. Clearance is computed for the new lines, and the complete final proof runs
+   again over every group. Its 0.02 mm limit, interval rule and witnesses are
+   unchanged. Clearance, floor and proof use the original contours, so a split
+   site can never excuse a cut outside them or a strip left uncut.
+3. The job publishes only if that proof passes. If it does not, or the finer
+   graph is refused by name, the caller gets the first refusal and witness.
+
+The bound is one round, at most 64 refused groups and at most 20,000 sites over
+those groups. A refused group that gains no site also ends the retry. The site
+limit is the cost limit: the bundle's time grows faster than its site count
+(MEASURED: 3,038 sites 3.4 s, 9,539 sites 21 s, 60,394 sites 588 s).
+
+A job whose first proof passes, or that never needs the proof, runs the code it
+ran before and carries no extra field. A retried answer adds `coverageRetry`:
+the rebuilt groups and the final proof's worst gap. The floor depends only on
+the contours and each line is cleared alone, so the floor and the lines of the
+kept groups are reused.
+
+### Evidence
+
+MEASURED on private inputs, one observation each on a shared host. A 72,612
+point face refused at 7f10092 (0.049957 mm) passes after rebuilding 4 of its
+337 groups; the 140,111 point version of the same face passes with the same 4
+groups. A 44,894 point face is still refused at 0.077113 mm: 34 groups fail and
+one of them alone needs 60,394 sites.
+
+Limits. The retry is not a general repair. When the split sites make the bundle
+return an invalid graph, `componentVCarve` cleans the group, which removes the
+nearly collinear split sites again and restores the uncovered graph. Success is
+therefore not monotonic in the spacing. The proof decides every time.
+
+`engine/test/vcarve-coverage-retry.test.js` covers one synthetic contour that is
+refused at 7f10092 and passes, one that stays refused with the original answer,
+each bound, and the reuse against a complete recomputation. The fixture
+`ava-review-coverage.json` was refused at 7f10092 and now publishes; its first
+attempt still equals the frozen answer in `vcarve-index-parity.test.js`.
+Pending the driver's verification.
