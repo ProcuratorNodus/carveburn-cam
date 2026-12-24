@@ -249,60 +249,39 @@ exhaustive seam now uses that frozen kernel, so it disables both the old edge
 box broad phase and the new tree/support prunes. PERF4 remains in the gate.
 Pending the driver's verification.
 
-## CB-ENGINE-FLOOR-INDEX: empty floors and the final coverage proof
+## CB-ENGINE-FLOOR-INDEX: the V floor and the final coverage proof
 
 After the V queries were indexed, two whole-face steps dominated large art.
-The floor erosion offset every ring together, although narrow strokes leave
-no floor at the full depth: every ring grows a raw curve one cone radius long,
-those curves cross each other all over the face, and the clipper sorts every
-crossing only to return nothing. The coverage proof then put the final
-segments of the whole face into a cell map once per component group, and
-measured every segment at each boundary point that its cell did not cover.
+The floor erosion offsets every ring together: every ring grows a raw curve
+one cone radius long, those curves cross each other all over the face, and the
+clipper walks every active edge at every height, often to return nothing. The
+coverage proof put the final segments of the whole face into a cell map once
+per component group, and measured every segment at each boundary point that
+its cell did not cover. Only the second step has a shortcut.
 
-### The empty-floor certificate
+### The floor has no shortcut
 
-TRACED (`engine/src/vcarve.js`, `floorProvedEmpty`). The stock offset is
-skipped only when every group (an outer with its holes) is proved empty alone.
+TRACED (`engine/src/vcarve.js`, `carveComponents`). The floor is always
+`offset(toGrid(outlines), -r)` at the requested radius. A retry reuses it.
 
-1. For an inward offset, ClipperOffset builds one raw closed curve per ring and
-   keeps the points where the curves wind at least once in total
-   (`lib/clipperjs/clipper_unminified.js`, `Execute`, `DoOffset`). It never
-   merges the regions first.
-2. A raw curve is its own ring minus the boundary of one strip per edge and one
-   fan per reflex corner, each `r` long on the filled side. At any point the
-   winding is `w - N(r)`: the ring's own winding minus the number of strips and
-   fans that cover the point. Nearly straight corners that Clipper drops are
-   dropped at every radius, so they change the ring, not this identity.
-3. Strips and fans only grow with `r`. Hence a group whose winding is nowhere
-   positive at a smaller radius stays that way at the full radius.
-4. The total is the sum over groups. If no group is positive anywhere, the sum
-   is not positive anywhere, and the stock result is empty.
+7f10092 skipped that offset when every group was empty alone at a smaller
+radius, on the claim that the winding of the raw curves can only fall as the
+radius grows. **That claim is false** (CB-ENGINE-FLOOR-INDEX-FF). Clipper skips
+a vertex when the sine of its turn is below 0.00005 and keeps the previous
+normal (`lib/clipperjs/clipper_unminified.js`, `OffsetPoint`). At a near
+reversal the two normals are opposite, so the next edge is offset to its wrong
+side, and the error grows with the radius. A ring can be empty at one radius
+and return at a larger one. Two admitted single rings do so: one is empty at
+5.3485 mm and not at 5.3495 mm, the other is empty at 0.0144 mm and not at
+0.125 mm. The shortcut returned cutting paths for both, where the offset
+requires a flat tool.
 
-Touching and abutting regions. The erosion of a union is not the union of
-erosions: two abutting strokes merged into one could hold a cutter that
-neither holds alone. The certificate does not claim otherwise. The stock code
-erodes from every ring, including a shared edge or a shared point, and never
-from the merged outline. The certificate predicts that stock result. Step 4
-adds windings, so it holds for groups that touch, abut, nest or even overlap.
-If the floor step ever merges regions before eroding, this certificate is no
-longer valid and must go.
-
-The proof radius is at least 0.001 mm (ten writer units) below the floor
-radius. That exceeds the sum of what is not exact in steps 2 and 3: vertex
-rounding at both radii (0.71 each), arc chords (at most 2.3, for a last chord
-of one and a half steps) and sweep-line rounding (one unit for each side).
-Clipper's sweep itself is integer code without a formal proof, so the bound is
-also tested against it. Anything else keeps the stock offset unchanged:
-a group that is not empty at the proof radius, a ring outside every group, a
-non-positive outer, a radius near the margin, or a hole as high as its outer
-(Clipper reverses all rings when the highest one is not positive).
-
-The trial radius. An offset costs more as the radius passes the stroke width,
-because more raw curves cross. Each group is therefore first tried 0.01 mm
-above its largest medial radius. Step 3 makes any smaller empty radius
-sufficient, so a wrong medial radius costs time and never correctness. If the
-trial is not empty the group is tried at the proof radius. A group whose
-medial radius clearly passes the floor radius goes to the stock offset at once.
+No replacement was found that proves the integer output. Excluding near
+reversals would repair the winding argument, but not the clipper's rounding: it
+decides crossings on whole units, at heights set by every ring in the set, and
+can return a triangle one unit wide. A result for one ring, for one group or
+for another radius is therefore evidence, not proof. Do not bring back a
+skip on differential tests alone.
 
 ### The coverage index
 
@@ -324,20 +303,19 @@ tree.
 
 ### Evidence
 
-MEASURED on private inputs of 72,612 and 44,894 points: the floor stage takes
-1.7 s and 1.5 s and stays empty, against 96.4 s and 53.6 s for the stock
-offset alone. Both faces then reach the same coverage refusal and witness as
-the earlier indexed probe. A 140,111-point face that had no verdict by 900 s
-is refused in 484 s: floor 8.1 s, coverage proof 120 s. A refusal is a legitimate answer: this work makes
-it arrive, and does not weaken it. One observation each on a shared host.
+MEASURED on private inputs, one observation each on a shared host: the
+stock floor takes 98 s at 72,612 points, 47 s at 44,894 and 283 s at 140,111,
+and is empty each time. The V stage of the largest input takes 853 s, retry
+included, of which the final coverage proof is 128 s and then 133 s. The
+verdicts and witnesses are those of the skipped floor.
 
 `engine/test/support/vcarve-floor-base.cjs` freezes the 5d858fa floor and
-coverage code. `engine/test/vcarve-floor-index.test.js` checks the certificate
-against it on generated widths around twice the radius (bars, frames, islands,
-touching, abutting and overlapping regions), decisions and witnesses on
-adversarial cones and every distinct fixture V layer, and each prune against
-the measured value. Two count bounds fail at 5d858fa: rings offset together
-for an empty floor, and cone evaluations per uncovered point.
+coverage code. `engine/test/vcarve-floor-index.test.js` checks both rings above
+against it, one through a complete job, and the floor of 3,000 seeded rings
+with near reversals. It checks decisions and witnesses on adversarial cones and
+every distinct fixture V layer, and each prune against the measured value. Two
+counts guard the coverage index: cone evaluations per uncovered point, and one
+final tree for a job of three groups.
 Pending the driver's verification.
 
 ## Retry of V groups that fail coverage

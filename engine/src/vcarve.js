@@ -87,43 +87,6 @@ function offset(paths, delta, end = Clipper.EndType.etClosedPolygon) {
   return result;
 }
 
-// Prove that offset(toGrid(outlines), -radius) is empty without running it.
-// Clipper keeps the points where its raw offset curves wind at least once. A
-// raw curve winds as its own ring minus one for every edge strip and reflex
-// corner fan, of length radius, that covers the point. Rings are offset
-// before they are combined, so that winding is a sum over groups, and it can
-// only fall as the radius grows. If every group alone is empty at a smaller
-// radius, the sum is nowhere positive at the full radius. This needs no claim
-// about how groups touch, abut or overlap: see NOTES-PERFORMANCE.md.
-// The margin exceeds Clipper's point rounding, arc chords and sweep rounding.
-// reaches holds each group's largest medial radius. It only picks a cheaper
-// trial radius, just above that reach; it is never evidence of emptiness.
-const FLOOR_MARGIN_MM = 0.001, FLOOR_TRIAL_MM = 0.01;
-function floorProvedEmpty(outlines, groups, radius, reaches = []) {
-  const limit = radius - FLOOR_MARGIN_MM;
-  if (!(limit >= FLOOR_TRIAL_MM)) return false;
-  // Zero-area rings belong to no group but still reach the stock offset.
-  if (groups.reduce((n, group) => n + group.length, 0) !== outlines.length) return false;
-  const candidates = [];
-  for (const [i, group] of groups.entries()) {
-    const paths = toGrid(group);
-    const boxes = paths.map(path => path.reduce((b, p) => [Math.min(b[0], p.X), Math.min(b[1], p.Y),
-      Math.max(b[2], p.X), Math.max(b[3], p.Y)], [Infinity, Infinity, -Infinity, -Infinity]));
-    const [outer, ...holes] = boxes;
-    // Clipper reverses the whole set when the ring with the highest Y is not
-    // positive. An outer strictly above its holes excludes that in both runs.
-    if (!(Clipper.Clipper.Area(paths[0]) > 0) || holes.some(b => b[3] >= outer[3])) return false;
-    const trial = (reaches[i] ?? limit) + FLOOR_TRIAL_MM;
-    // A cone reaching past the floor radius almost surely leaves a floor.
-    if (trial > radius + 2 * FLOOR_TRIAL_MM) return false;
-    candidates.push({ paths, trial });
-  }
-  const empty = (paths, r) => !offset(paths, -r).length;
-  // The deepest group is the likeliest to keep a floor: decide it first.
-  candidates.sort((a, b) => b.trial - a.trial);
-  return candidates.every(({ paths, trial }) => trial < limit && empty(paths, trial) || empty(paths, limit));
-}
-
 function difference(subject, clip) {
   const c = new Clipper.Clipper();
   c.AddPaths(subject, Clipper.PolyType.ptSubject, true);
@@ -717,8 +680,9 @@ function carveComponents(job, components, repaired, earlier) {
   }
   const floorDepth = Math.floor(limitMm * 1e4 + 1e-7) / 1e4;
   const floorRadius = floorDepth * tan + tipDiameterMm / 2;
-  const reaches = components.map(lines => lines.reduce((r, line) => line.reduce((m, p) => Math.max(m, -p.z * tan), r), 0));
-  const floor = earlier ? earlier.floor : floorProvedEmpty(outlines, groups, floorRadius, reaches) ? [] : offset(toGrid(outlines), -floorRadius);
+  // Always the offset at this radius: an empty offset at a smaller radius does
+  // not prove this one empty. See NOTES-PERFORMANCE.md.
+  const floor = earlier ? earlier.floor : offset(toGrid(outlines), -floorRadius);
   let flatPocket;
   if (floor.length && !flatToolDiameterMm) fail('needs-flat-bit', 'A flat tool is required to clear the V-carve floor');
   if (floor.length && !floorCovered(floor, [], 0, floor, tipDiameterMm / 2)) {

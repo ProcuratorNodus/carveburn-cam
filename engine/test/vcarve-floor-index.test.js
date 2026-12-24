@@ -4,9 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const Module = require('node:module');
+const os = require('node:os');
 const path = require('node:path');
 const {setImmediate: yieldTurn} = require('node:timers/promises');
 const base = require('./support/vcarve-floor-base.cjs');
+const { runDesign } = require('../src/job');
 const fixtures = path.join(__dirname,'fixtures');
 const file = path.resolve(__dirname,'../src/vcarve.js');
 
@@ -31,15 +33,6 @@ function random(seed = 0x415641) {
 const options = {angleDeg:60,bitDiameterMm:25,tipDiameterMm:0,cutLengthMm:25.4,
   stockThicknessMm:30,minFloorMm:3,depthLimitMm:6,passDepthMm:6,flatToolDiameterMm:3.175};
 
-test('an empty floor over many Ava strokes never runs the combined offset', () => {
-  const v = seam([['  co.AddPaths(paths, Clipper.JoinType.jtRound, end);',
-    '  if (delta < 0) largest = Math.max(largest, paths.length);\n  co.AddPaths(paths, Clipper.JoinType.jtRound, end);']],
-  '\nlet largest = 0; module.exports.largest = () => largest;');
-  const outlines = Array.from({length:40},(_,i) => rect(i%8*9,Math.floor(i/8)*9,6,2));
-  assert.equal(v.vCarveJob(outlines,options).flatPocket,undefined);
-  assert.ok(v.largest()<=1,`${v.largest()} rings were offset together`);
-});
-
 // Uncovered boundary makes the frozen proof measure every cone at each point.
 function openArt() {
   const lines = Array.from({length:4000},(_,i) => [{x:i*.05,y:5,z:-1},{x:i*.05+.05,y:5,z:-1}]);
@@ -54,106 +47,99 @@ test('witness queries stay within a cone evaluation budget', t => {
   t.diagnostic(`${v.cones()} cone evaluations over ${lines.length} cones`);
 });
 
-// d is the local width minus 2r, in writer-grid units.
-const DELTAS = [-400,-60,-25,-22,-21,-20,-19,-18,-10,-3,-2,-1,0,1,2,3,10,20,60];
-function thresholdCases(r,d) {
-  const w = Math.round(2*r*1e4)/1e4+d*1e-4, long = 3*w, cases = [];
-  const add = (name,...groups) => cases.push({name,groups});
-  const bar = rect(0,0,long,w), square = rect(0,0,w,w);
-  add('bar',[bar]);
-  add('upright bar',[rect(.00004,.00006,w,long)]);
-  for (const angle of [.1,.5,Math.PI/4,1.2]) {
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const turn = p => ring(p.points.map(([x,y]) => [x*c-y*s,x*s+y*c]));
-    add(`bar at ${angle}`,[turn(bar)]);
-    add(`abutting bars at ${angle}`,[turn(bar)],[turn(rect(0,w,long,w))]);
-  }
-  for (const n of [3,5,8,64]) {
-    add(`${n}-gon`,[ring(Array.from({length:n},(_,i) => {
-      const a = 2*Math.PI*i/n, k = w/2/Math.cos(Math.PI/n);
-      return [k*Math.cos(a),k*Math.sin(a)];
-    }))]);
-  }
-  const inner = rect(w,w,4*r,4*r), frame = [rect(0,0,4*r+2*w,4*r+2*w),hole(inner)];
-  add('frame',frame);
-  add('island in a hole',frame,[rect(w+r,w+r,w,w)]);
-  add('island touching its hole at a point',frame,
-    [ring([[w,w+2*r],[w+w/2,w+2*r-w/2],[w+w,w+2*r],[w+w/2,w+2*r+w/2]])]);
-  add('island abutting its hole',frame,[rect(w,w+r,w,w)]);
-  // Round hole: its reflex corners exercise Clipper's arc fans.
-  const k = w+r;
-  add('round hole in a plate',[rect(0,0,2*k,2*k),ring(Array.from({length:48},(_,i) => {
-    const a = -2*Math.PI*i/48; return [k+r*Math.cos(a),k+r*Math.sin(a)];
-  }))]);
-  add('L with a reflex corner',[ring([[0,0],[long,0],[long,w],[w,w],[w,long],[0,long]])]);
-  add('squares touching at a corner',[square],[rect(w,w,w,w)]);
-  add('squares sharing an edge',[square],[rect(w,0,w,w)]);
-  add('squares sharing part of an edge',[square],[rect(w,w/3,w,w)]);
-  add('four squares around one point',[square],[rect(w,0,w,w)],[rect(0,w,w,w)],[rect(w,w,w,w)]);
-  add('squares one grid unit apart',[square],[rect(w+.0001,0,w,w)]);
-  // Admission refuses these, yet the kernel accepts them: winding exceeds one.
-  add('overlapping squares',[square],[rect(w/2,w/4,w,w)]);
-  add('identical squares',[square],[rect(0,0,w,w)]);
-  add('three identical squares',[square],[rect(0,0,w,w)],[rect(0,0,w,w)]);
-  add('square inside a square',[rect(0,0,w,w)],[rect(w/4,w/4,w/2,w/2)]);
-  add('hole touching its outer at the top',[rect(0,0,w,w),hole(ring([[w/2,w],[w/4,w/2],[w*3/4,w/2]]))]);
-  return cases;
-}
+// Two rings whose raw offset vanishes at a small radius and returns at a larger
+// one: Clipper skips the vertex of a near reversal (see NOTES-PERFORMANCE.md).
+const REENTRANT = [
+  {radius:5.3495,empty:[5.3485],points:[[.0479,0],[-.0333,.0576],[1.5418,17.2622],[-.0459,-.0796],[-2.8881,-2.5047]]},
+  {radius:.125,empty:[.01443904],points:[[.1601,0],[.0975,.0068],[-.0448,.0031],[-.1175,0],[-.0753,-.0052],
+    [-22.896,-.4309],[.0428,-.003],[-5.3181,-.1638]]}
+];
+const pointed = (radius,flat) => ({...options,angleDeg:90,bitDiameterMm:12.7,stockThicknessMm:19.05,
+  depthLimitMm:radius,passDepthMm:3,flatToolDiameterMm:flat});
 
-test('the empty-floor certificate never disagrees with the stock offset at the width threshold', t => {
-  const {floorProvedEmpty} = seam([],'\nmodule.exports.floorProvedEmpty=floorProvedEmpty;');
-  let certified=0, hinted=0, retained=0, floors=0;
-  const certifiedNames = new Set(), floorNames = new Set();
-  function check(label,name,groups,r) {
-    const outlines = groups.flat(), stock = base.stockFloor(outlines,r);
-    const proved = floorProvedEmpty(outlines,groups,r);
-    // Trial radii are only hints. Useless ones must never create a false proof.
-    for (const hint of [0,r/2,r-.0125,r-.002,r,5*r]) {
-      if (floorProvedEmpty(outlines,groups,r,groups.map(() => hint))) {
-        assert.equal(stock.length,0,`${label} hint=${hint}`); hinted++;
-      }
-    }
-    if (proved) { assert.equal(stock.length,0,label); certified++; certifiedNames.add(name); }
-    else if (stock.length) { floors++; floorNames.add(name); }
-    else retained++;
+test('a floor that is empty only at a smaller radius still needs its flat tool', () => {
+  const {vCarveJob} = require(file);
+  for (const {radius,empty,points} of REENTRANT) {
+    const outlines = [ring(points)];
+    for (const r of empty) assert.equal(base.stockFloor(outlines,r).length,0,`stock at ${r}`);
+    assert.ok(base.stockFloor(outlines,radius).length>0,`stock at ${radius}`);
+    assert.throws(() => vCarveJob(outlines,pointed(radius)),{code:'needs-flat-bit'});
   }
-  for (const r of [.05,.5,3*Math.tan(Math.PI/6),6*Math.tan(Math.PI/6),7.5]) for (const d of DELTAS) {
-    if (2*r+d*1e-4<=0) continue;
-    for (const {name,groups} of thresholdCases(r,d)) check(`${name}: r=${r} d=${d}`,name,groups,r);
-  }
-  const rand = random();
-  for (let trial=0;trial<400;trial++) {
-    // Overlapping, spiky and touching strokes whose widths straddle 2r.
-    const r = .5+rand()*3;
-    const groups = Array.from({length:1+trial%5},() => {
-      const n = 5+Math.floor(rand()*30), x = rand()*6*r, y = rand()*6*r;
-      return [ring(Array.from({length:n},(_,i) => {
-        const a = 2*Math.PI*i/n, k = r*(.55+rand()*.6);
-        return [x+k*Math.cos(a),y+k*Math.sin(a)];
-      }))];
-    });
-    check(`generated ${trial}`,'generated',groups,r);
-  }
-  // Positive controls: both roads are exercised for every ordinary shape.
-  for (const {name} of thresholdCases(1,0).filter(c => !/hole touching its outer/.test(c.name))) {
-    assert.ok(certifiedNames.has(name),`${name} never certified`);
-    // The inner square only removes winding, so stock is empty here as well.
-    if (name!=='square inside a square') assert.ok(floorNames.has(name),`${name} never kept a floor`);
-  }
-  assert.ok(certified>500 && retained>100 && floors>500);
-  t.diagnostic(`${certified} certified and empty (${hinted} more by hinted radii); ${retained} empty but left to stock; ${floors} floors`);
 });
 
-test('uncertain ring sets keep the stock offset', () => {
-  const {floorProvedEmpty} = seam([],'\nmodule.exports.floorProvedEmpty=floorProvedEmpty;');
-  const thin = rect(0,0,6,1);
-  assert.equal(floorProvedEmpty([thin],[[thin]],2),true);
-  const flat = ring([[0,9],[1,9],[2,9]]);
-  assert.equal(floorProvedEmpty([thin,flat],[[thin]],2),false,'a ring outside every group');
-  const top = hole(ring([[3,1],[2,.5],[4,.5]]));
-  assert.equal(floorProvedEmpty([thin,top],[[thin,top]],2),false,'a hole level with its outer');
-  assert.equal(floorProvedEmpty([hole(thin)],[[hole(thin)]],2),false,'a negative outer');
-  assert.equal(floorProvedEmpty([thin],[[thin]],.005),false,'a radius near the margin');
+test('the five-vertex ring is a published refusal, not a program', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'cb-floor-'));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const write = (name,value) => {
+    fs.writeFileSync(path.join(root,name),JSON.stringify(value)); return path.join(root,name);
+  };
+  const doc = structuredClone(require('./fixtures/accept-0.1.json'));
+  delete doc.render;
+  const [{radius,points}] = REENTRANT;
+  doc.layers = [{id:'ava',operation:'v-carve',tool:{kind:'v',angleDeg:90},depthLimitMm:radius,geometry:[ring(points)]}];
+  const tools = [{id:'v-90',kind:'v',angleDeg:90,diameterMm:12.7,tipDiameterMm:0,cutLengthMm:25,
+    materials:{maple:{feed:1000,plunge:300,stepdownMm:3,stepover:.4}}}];
+  const result = await runDesign({designPath:write('design.json',doc),toolsPath:write('tools.json',tools),
+    profilePath:path.join(fixtures,'profile-test.json'),outDir:path.join(root,'out'),stamp:'2000-01-01T00:00:00Z'});
+  assert.equal(result.ok,false);
+  const files = fs.readdirSync(path.join(root,'out'),{recursive:true}).map(String);
+  assert.equal(files.filter(name => name.endsWith('.nc')).length,0,files.join());
+  const written = files.filter(name => path.basename(name)==='result.json');
+  assert.equal(written.length,1);
+  const {checks} = JSON.parse(fs.readFileSync(path.join(root,'out',written[0])));
+  assert.deepEqual(checks.map(c => c.code),['needs-flat-bit']);
+});
+
+// Star rings, some squashed flat, with long spikes that nearly double back.
+function reversalRing(rand,trial) {
+  const count = 3+Math.floor(rand()*6), size = .01+rand()**2, squash = trial%4 ? 1 : .04;
+  const star = Array.from({length:count},(_,i) => {
+    const a = 2*Math.PI*i/count, k = size*(.45+rand());
+    return [k*Math.cos(a),k*Math.sin(a)*squash];
+  });
+  const points = star.flatMap((a,i) => {
+    if (rand()>.58) return [a];
+    const b = star[(i+1)%count], dx = b[0]-a[0], dy = b[1]-a[1], l = Math.hypot(dx,dy);
+    const over = (rand()>.5 ? 1 : -1)*(3+rand()*25), rise = (rand()-.5)*.5*l;
+    return [a,[a[0]+(over*dx-rise*dy)/l,a[1]+(over*dy+rise*dx)/l]];
+  }).map(p => p.map(n => Math.round(n*1e4)/1e4));
+  const area = points.reduce((sum,[x,y],i) => { const [u,v] = points[(i+1)%points.length]; return sum+x*v-u*y; },0);
+  return area<0 ? points.reverse() : points;
+}
+
+test('the V floor equals the stock offset at the requested radius on seeded near reversals', t => {
+  // Only the floor is under test: skip the medial graph, which the bundle
+  // refuses for most self-crossing rings, and stop once the floor is known.
+  const v = seam([['  const components = groups.map(build);','  const components = groups.map(() => []);'],
+    ["      fail('stroke-narrower-than-tip', 'A filled contour produces no cut below stock top');",''],
+    ['  let flatPocket;','  if (cbFloor(outlines,floorRadius,floor)) return { carved: {} };\n  let flatPocket;']]);
+  const rand = random(0x51F321);
+  let floors=0, empty=0, reentrant=0;
+  global.cbFloor = (outlines,radius,floor) => {
+    assert.deepEqual(floor,base.stockFloor(outlines,radius));
+    if (!floor.length) empty++;
+    else { floors++; if ([.9,.5,.1].some(k => !base.stockFloor(outlines,radius*k).length)) reentrant++; }
+    return true;
+  };
+  t.after(() => { delete global.cbFloor; });
+  const run = (points,radius) => v.vCarveJob([ring(points)],pointed(radius));
+  for (const {points,radius} of REENTRANT) run(points,radius);
+  for (let trial=0;trial<3000;trial++) run(reversalRing(rand,trial),[.02,.05,.125,.5,2][trial%5]);
+  const counts = `${floors} floors (${reentrant} empty at a smaller radius), ${empty} empty`;
+  assert.ok(floors>1000 && empty>500 && reentrant>10,counts);
+  t.diagnostic(counts);
+});
+
+test('three translated notch glyphs share one final coverage tree', t => {
+  const v = seam([['  if (repaired) {','  if (repaired) {\n    proving = true;'],
+    ['function coneTree(lines, tan) {','function coneTree(lines, tan) {\n  if (proving) builds.push(lines.length);']],
+  '\nlet proving = false; const builds = []; module.exports.builds = builds;');
+  const glyph = require('./fixtures/vcarve-notch-glyph.json').contours[0];
+  const outlines = [0,20,40].map(dx => ring(glyph.map(([x,y]) => [x+dx,y])));
+  const job = v.vCarveJob(outlines,{...options,depthLimitMm:3,passDepthMm:3});
+  assert.equal(job.coverageRetry,undefined);
+  assert.equal(v.builds.length,1,`${v.builds.length} trees over ${v.builds.join('+')} segments`);
+  t.diagnostic(`one tree over ${v.builds[0]} segments`);
 });
 
 function sameProof(actual,rings,lines,tan,gap,label,...tree) {
@@ -260,7 +246,7 @@ function fixtureLayers() {
 test('floor and coverage answers equal 5d858fa on every fixture V layer', async t => {
   // Run the final proof for every layer, including those that never needed a
   // repaired graph, and compare each call with the frozen code.
-  const compared = {proofs:0,uncovered:0,floors:0,certified:0};
+  const compared = {proofs:0,uncovered:0,floors:0,empty:0};
   global.cbCompare = {
     proof(actual,args) {
       const [rings,lines,tan,gap=.02,witness,tree] = args;
@@ -270,16 +256,16 @@ test('floor and coverage answers equal 5d858fa on every fixture V layer', async 
       compared.proofs++; if (!answer) compared.uncovered++;
       return answer;
     },
-    floor(outlines,radius,floor,certified) {
+    floor(outlines,radius,floor) {
       assert.deepEqual(floor,base.stockFloor(outlines,radius));
-      if (floor.length) compared.floors++; else if (certified) compared.certified++;
+      if (floor.length) compared.floors++; else compared.empty++;
     }
   };
   t.after(() => { delete global.cbCompare; });
   const v = seam([
     ['function medialCovers(','function medialCovers(...args) { return cbCompare.proof(provedCovers,args); }\nfunction provedCovers('],
     ['  if (repaired) {','  if (true) {'],
-    ['  let flatPocket;','  cbCompare.floor(outlines,floorRadius,floor,floorProvedEmpty(outlines,groups,floorRadius,reaches));\n  let flatPocket;']]);
+    ['  let flatPocket;','  cbCompare.floor(outlines,floorRadius,floor);\n  let flatPocket;']]);
   const layers = fixtureLayers();
   let refusals=0;
   for (const {label,geometry,opts} of layers) {
@@ -289,6 +275,6 @@ test('floor and coverage answers equal 5d858fa on every fixture V layer', async 
     });
     await yieldTurn();
   }
-  assert.ok(compared.proofs>30 && compared.uncovered>0 && compared.floors>0 && compared.certified>0,JSON.stringify(compared));
+  assert.ok(compared.proofs>30 && compared.uncovered>0 && compared.floors>0 && compared.empty>0,JSON.stringify(compared));
   t.diagnostic(`${layers.length} distinct V layers (${refusals} refused): ${JSON.stringify(compared)}`);
 });
