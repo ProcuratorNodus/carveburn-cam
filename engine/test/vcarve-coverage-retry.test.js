@@ -9,20 +9,32 @@ const path = require('node:path');
 const base = require('./support/vcarve-base.cjs');
 const { stockFloor } = require('./support/vcarve-floor-base.cjs');
 const { covered, uncovered } = require('./support/ava-retry');
-const { runDesign } = require('../src/job');
 const file = path.resolve(__dirname,'../src/vcarve.js');
 
+// Every contour here misses its outline only at a corner over 137 degrees, which
+// the engine now cuts before any retry (vcarve-corner.test.js). These tests are
+// about the retry, so every seam runs without that cut.
+const NO_CORNER_CUTS = ['SHALLOW_TURN_DEG = 43','SHALLOW_TURN_DEG = 0'];
 // Every replacement must match, so an observer cannot silently detach.
 function seam(replacements = [], tail = '') {
   const m = new Module(file,module); m.filename = file; m.paths = module.paths;
   let source = fs.readFileSync(file,'utf8');
-  for (const [from,to] of replacements) {
+  for (const [from,to] of [NO_CORNER_CUTS,...replacements]) {
     assert.equal(source.split(from).length,2,`observer site: ${from}`);
     source = source.replace(from,to);
   }
   m._compile(source+tail,file);
   return m.exports;
 }
+const retryOnly = seam();
+// The real job pipeline with only its V module substituted.
+const runDesign = (() => {
+  const filename = path.resolve(__dirname,'../src/job.js'), m = new Module(filename,module);
+  m.filename = filename; m.paths = module.paths;
+  m.require = name => name==='./vcarve' ? retryOnly : Module.prototype.require.call(m,name);
+  m._compile(fs.readFileSync(filename,'utf8'),filename);
+  return m.exports.runDesign;
+})();
 const COMPONENT = 'function componentVCarve(group, angleDeg, maxDepth) {';
 const counted = (replacements = []) => seam([[COMPONENT,
   `${COMPONENT}\n  built.push(group.reduce((n, p) => n + p.points.length, 0));`], ...replacements],
@@ -71,7 +83,7 @@ test('the fixture refused at 7f10092 now publishes, and a retried flat floor is 
   let floors = 0;
   for (const outlines of [fixture,covered]) {
     assert.equal(refusal(base,outlines,opts).code,'vcarve-coverage-insufficient');
-    const {vPaths,flatPocket,coverageRetry} = require(file).vCarveJob(outlines,opts);
+    const {vPaths,flatPocket,coverageRetry} = retryOnly.vCarveJob(outlines,opts);
     assert.ok(coverageRetry.groups.length && coverageRetry.gapMm<=.02);
     const stock = stockFloor(outlines,3*tan).map(r => r.map(p => [p.X/1e4,p.Y/1e4]));
     if (flatPocket) { floors++; assert.deepEqual(flatPocket.geometry.map(p => p.points),stock); }
@@ -90,7 +102,7 @@ test('a plain contour that misses its outline is refused with its witness and wr
   const plain = uncovered.slice(1), published = deepest(plain,base.vCarveJob(plain,options));
   assert.equal(published.ok,false);
   assert.ok(published.gapMm>.43,`the base left ${published.gapMm} mm`);
-  const {code,message,at} = refusal(require(file),plain);
+  const {code,message,at} = refusal(retryOnly,plain);
   assert.equal(code,'vcarve-coverage-insufficient');
   assert.deepEqual(at,published.at);
   assert.ok(message.includes(`worst witness gap=${published.gapMm} mm at ${at}`),message);
@@ -122,24 +134,20 @@ test('a plain contour that finer sites cover publishes after one retry', () => {
 });
 
 test('the proof runs for a job with no repaired group and leaves a covered one unchanged', () => {
-  const v = seam([['  const tree = coneTree(final, tan);','  module.exports.proofs.push(repaired);\n  const tree = coneTree(final, tan);']]);
+  const v = seam([['  let tree = coneTree(final, tan);','  module.exports.proofs.push(repaired);\n  let tree = coneTree(final, tan);']]);
   v.proofs = [];
   const bar = [{closed:true,points:[[0,0],[2,0],[2,20],[0,20]]}];
   assert.equal(JSON.stringify(v.vCarveJob(bar,options)),JSON.stringify(base.vCarveJob(bar,options)));
   assert.deepEqual(v.proofs,[false]);
 });
 
-test('a flat tip or a shallow corner that leaves more than 0.02 mm is refused', () => {
+test('a flat tip that leaves more than 0.02 mm in a corner is refused', () => {
   const bar = [{closed:true,points:[[0,0],[2,0],[2,20],[0,20]]}];
   // A square corner keeps (sqrt(2)-1) tip radii of stock.
   assert.ok(require(file).vCarveJob(bar,{...options,tipDiameterMm:.09}).vPaths.length);
-  // The bundle drops the short medial branches into 150 degree corners.
-  const dozen = [{closed:true,points:Array.from({length:12},(_,i) =>
-    [Math.cos(i*Math.PI/6),Math.sin(i*Math.PI/6)].map(n => Number((5*n).toFixed(4))))}];
-  for (const [shape,opts] of [[bar,{...options,tipDiameterMm:.2}],[dozen,{...options,depthLimitMm:3}]]) {
-    assert.ok(base.vCarveJob(shape,opts).vPaths.length);
-    assert.equal(refusal(require(file),shape,opts).code,'vcarve-coverage-insufficient');
-  }
+  const opts = {...options,tipDiameterMm:.2};
+  assert.ok(base.vCarveJob(bar,opts).vPaths.length);
+  assert.equal(refusal(require(file),bar,opts).code,'vcarve-coverage-insufficient');
 });
 
 test('an Ava contour still uncovered after one retry keeps the original refusal and witness', () => {
@@ -227,7 +235,7 @@ test('lines and floor kept from the first attempt equal a complete second comput
   const call = 'build(finer.get(i)) : lines), first)';
   const fresh = seam([[call,call.replace('first','undefined')]]);
   for (const [shape,opts] of [[covered,options],[covered.slice(1),options],[covered,{...options,depthLimitMm:3}],[outlines,{...options,depthLimitMm:3}]]) {
-    assert.equal(JSON.stringify(require(file).vCarveJob(shape,opts)),JSON.stringify(fresh.vCarveJob(shape,opts)));
+    assert.equal(JSON.stringify(retryOnly.vCarveJob(shape,opts)),JSON.stringify(fresh.vCarveJob(shape,opts)));
   }
 });
 

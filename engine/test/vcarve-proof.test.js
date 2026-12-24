@@ -18,9 +18,11 @@ test('review row 59 CLI refuses uncovered sibling with a boundary witness and no
   const tools = [{id:'v-60',kind:'v',diameterMm:12.7,angleDeg:60,cutLengthMm:12,materials:{maple:{feed:1500,plunge:500,stepdownMm:1,stepover:.4}}}];
   tools.push(...[3.175,6.35].map(d=>({id:'flat-'+d,kind:'flat',diameterMm:d,cutLengthMm:25.4,materials:{maple:{feed:1500,plunge:500,stepdownMm:1,stepover:.4}}})));
   fs.writeFileSync(path.join(dir,'tools.json'),JSON.stringify(tools));
-  // An Ava contour that stays uncovered after the finer-site retry.
+  // The wood between this hole and its outline is 0.0001 mm wide, so no pass
+  // can cover it: neither a corner cut nor the finer-site retry helps.
   const design=structuredClone(require('./fixtures/ava-review-coverage.json'));
-  design.layers[0].geometry=require('./support/ava-retry').uncovered;
+  design.layers[0].geometry=[[[20,-5],[30,-5],[30,5],[20,5]],[[-10,-10],[10,-10],[10,10],[-10,10]],[[-9.9999,-4],[-9.9999,4],[-5,4],[-5,-4]]]
+    .map(points=>({closed:true,points}));
   // The refused V layer must also withhold the program of the profile layer.
   assert.deepEqual(design.layers.map(l=>l.operation),['v-carve','profile']);
   design.blank={thicknessMm:19.05,material:'maple',origin:'center',shape:'rect',widthMm:200,heightMm:200};

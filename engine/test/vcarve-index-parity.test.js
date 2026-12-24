@@ -29,15 +29,18 @@ function job(v) {
   m._compile(fs.readFileSync(filename,'utf8'),filename);
   return m.exports.runDesign;
 }
-// The base refuses this fixture's coverage and the finer-site retry now cuts it
-// (vcarve-coverage-retry.test.js). Its first attempt must still equal the base,
-// so compare it with the retry bound at zero. Every other input runs as shipped.
+// The base refuses this fixture's coverage and its shallow corner is now cut
+// (vcarve-corner.test.js). Without that cut and without the finer-site retry its
+// first attempt must still equal the base. Every other input runs as shipped.
 const RETRIED=new Set(['ava-review-coverage.json']);
 function withoutRetry() {
-  const filename=path.resolve(__dirname,'../src/vcarve.js'),source=fs.readFileSync(filename,'utf8');
+  const filename=path.resolve(__dirname,'../src/vcarve.js'); let source=fs.readFileSync(filename,'utf8');
   const m=new Module(filename,module); m.filename=filename; m.paths=module.paths;
-  assert.equal(source.split('RETRY_GROUPS = 64').length,2);
-  m._compile(source.replace('RETRY_GROUPS = 64','RETRY_GROUPS = 0'),filename);
+  for(const [from,to] of [['RETRY_GROUPS = 64','RETRY_GROUPS = 0'],['SHALLOW_TURN_DEG = 43','SHALLOW_TURN_DEG = 0']]) {
+    assert.equal(source.split(from).length,2,from);
+    source=source.replace(from,to);
+  }
+  m._compile(source,filename);
   return m.exports;
 }
 const unretried=withoutRetry();

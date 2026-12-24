@@ -131,7 +131,7 @@ test('the V floor equals the stock offset at the requested radius on seeded near
 });
 
 test('three translated notch glyphs share one final coverage tree', t => {
-  const v = seam([['  const tree = coneTree(final, tan);','  proving = true;\n  const tree = coneTree(final, tan);'],
+  const v = seam([['  let tree = coneTree(final, tan);','  proving = true;\n  let tree = coneTree(final, tan);'],
     ['function coneTree(lines, tan) {','function coneTree(lines, tan) {\n  if (proving) builds.push(lines.length);']],
   '\nlet proving = false; const builds = []; module.exports.builds = builds;');
   const glyph = require('./fixtures/vcarve-notch-glyph.json').contours[0];
