@@ -223,3 +223,20 @@ MEASURED additional `gcode.test.js` cases on the same profile:
 The run directory's `check-parity.cjs` reproduces these diagnostics and
 `parity.log` lists every refused line. Task 2's tab defect is still a separate
 finding about the worker at this base.
+
+## Clearance writer precision (CB-ENGINE-WRITER-PRECISION)
+
+TRACED `engine/src/job.js`: the channel, release and roundover bodies use
+`writtenAbove` on their entire required clearance. For roundover this is the
+larger of the profile minimum and the recipe clearance, so 12.70004 mm writes
+Z12.7001. Before constructing these bodies, a rounded height over the exact
+job ceiling refuses `program-unsafe`, naming the required minimum, job ceiling
+and the 4-decimal grid (0.0001 mm). Publication remains atomic: a refused job
+writes only its result, with no programs or preview. A recipe already above
+the ceiling retains `tool-recipe-incomplete` at admission.
+
+The adapted parity writer preserves extra decimal places in clearance words;
+it already states the required height directly and remains checked against
+the exact ceiling. Its published bytes and its exact non-grid fit behavior
+are preserved. MEASURED coverage and golden comparisons are recorded in the
+run's EVIDENCE.md. Pending the driver's verification.

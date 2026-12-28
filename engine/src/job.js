@@ -1638,8 +1638,20 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             writtenIds.push(id);
-            let body = channel || release ? holdingBody(channel ?? release, recipe, writtenAbove(safeZ.min)) : roundover ? roundoverBody(roundover, recipe, Math.max(writtenAbove(safeZ.min), recipe.clearanceMm)) : adaptBody(toolpathGcode(output, index, post), recipe,
-              vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined);
+            let body;
+            if (channel || release || roundover) {
+              // These writers state four decimals. Round the entire required
+              // height upward, including the roundover's own recipe clearance.
+              const minimum = roundover ? Math.max(safeZ.min, recipe.clearanceMm) : safeZ.min;
+              const clearance = writtenAbove(minimum);
+              if (clearance > safeZ.max) {
+                throw Object.assign(new Error(`Clearance minimum ${minimum} mm and ceiling ${safeZ.max} mm above stock top leave no height on the 4-decimal grid (0.0001 mm)`), { code: 'program-unsafe' });
+              }
+              body = roundover ? roundoverBody(roundover, recipe, clearance) : holdingBody(channel ?? release, recipe, clearance);
+            } else {
+              body = adaptBody(toolpathGcode(output, index, post), recipe,
+                vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined);
+            }
             if (startDepth > 0 && !vPaths && !flatPocket) {
               // Retain the checker's ban on subzero rapids. Feed through the
               // proved air to the floor before plunging the first depth step.
