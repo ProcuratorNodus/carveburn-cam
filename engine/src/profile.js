@@ -252,6 +252,48 @@ function programWords(line) {
   return words;
 }
 
+// Coordinates, radii and travel are decimals as written. Binary sums drift by an
+// ulp, which refuses an exact fit or lets a start leave the travel, so they are
+// added as decimals. A number stands for its shortest decimal form.
+function decimal(value) {
+  if (typeof value === 'object') return value;
+  const [mantissa, power = '0'] = String(value).split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  return { units: BigInt(whole + fraction), exp: Number(power) - fraction.length };
+}
+
+function minus(a, b) {
+  const x = decimal(a), y = decimal(b), exp = Math.min(x.exp, y.exp);
+  const units = value => value.units * 10n ** BigInt(value.exp - exp);
+  return { units: units(x) - units(y), exp };
+}
+
+function toNumber({ units, exp }) {
+  return Number(`${units}e${exp}`);
+}
+
+// The next 4-decimal value at or above (up), or at or below, the exact one.
+function toGrid(value, up) {
+  if (value.exp >= -4) return toNumber(value);
+  const step = 10n ** BigInt(-4 - value.exp);
+  let units = value.units / step; // truncates toward zero
+  const rest = value.units % step;
+  if (up && rest > 0n) units += 1n;
+  if (!up && rest < 0n) units -= 1n;
+  return toNumber({ units, exp: -4 });
+}
+
+// Grows one footprint edge to take in `at - radius` (min edges) or, with the
+// radius negated, `at + radius` (max edges).
+function widen(footprint, edge, at, radius) {
+  const lower = edge.startsWith('min');
+  const current = footprint[edge] ?? (lower ? Infinity : -Infinity);
+  const near = at - radius;
+  // Cheap skip: far inside the box, binary drift cannot matter.
+  if (lower ? near > current + 1e-6 : near < current - 1e-6) return;
+  footprint[edge] = (lower ? Math.min : Math.max)(current, toNumber(minus(at, radius)));
+}
+
 function checkProgram(gcode, profile, bounds) {
   const recipeSpindle = profile.spindle.mode === 'recipe';
   const programSpindle = profile.spindle.mode === 'program' || recipeSpindle;
@@ -373,10 +415,10 @@ function checkProgram(gcode, profile, bounds) {
           if (!Number.isFinite(radius)) radius = bounds.tool.diameterMm / 2;
         }
         for (const { X, Y } of endpoints) {
-          footprint.minX = Math.min(footprint.minX ?? Infinity, X - radius);
-          footprint.maxX = Math.max(footprint.maxX ?? -Infinity, X + radius);
-          footprint.minY = Math.min(footprint.minY ?? Infinity, Y - radius);
-          footprint.maxY = Math.max(footprint.maxY ?? -Infinity, Y + radius);
+          widen(footprint, 'minX', X, radius);
+          widen(footprint, 'maxX', X, -radius);
+          widen(footprint, 'minY', Y, radius);
+          widen(footprint, 'maxY', Y, -radius);
         }
       }
 
@@ -404,23 +446,32 @@ function checkProgram(gcode, profile, bounds) {
 // Zero is the part's front-left, wherever the maker puts it on the bed. A job
 // fits when its footprint is no wider than the travel; the start range is every
 // place, measured from the front-left end of travel, where zero may then go.
+// Fit and startSpotFits are judged on the unrounded bounds. Published numbers
+// are on the 4-decimal grid: the footprint never shrinks, a range never grows.
 function placeFootprint(footprint, { workMm, startSpotMm }) {
-  // Written coordinates have 4 decimals; adding 0 turns -0 into 0.
-  const round = value => Math.round(value * 1e4) / 1e4 + 0;
-  const footprintMm = Object.fromEntries(['minX', 'maxX', 'minY', 'maxY'].map(edge => [edge, round(footprint[edge])]));
-  const { minX, maxX, minY, maxY } = footprintMm;
-  const startRangeMm = {
-    x: [round(-minX), round(workMm.x - maxX)],
-    y: [round(-minY), round(workMm.y - maxY)]
-  };
-  const tooWide = [['X', maxX - minX, workMm.x], ['Y', maxY - minY, workMm.y]]
-    .map(([axis, span, travel]) => ({ axis, span: round(span), travel, overshoot: round(span - travel) }))
-    .filter(({ overshoot }) => overshoot > 0);
-  const placement = { footprintMm, startRangeMm };
-  if (startSpotMm !== undefined) {
-    placement.startSpotFits = [startRangeMm.x, startRangeMm.y]
-      .every(([low, high], index) => startSpotMm[index] >= low && startSpotMm[index] <= high);
+  const footprintMm = {};
+  const startRangeMm = {};
+  const tooWide = [];
+  let startSpotFits = true;
+  for (const [index, axis] of ['X', 'Y'].entries()) {
+    const key = axis.toLowerCase();
+    const min = footprint[`min${axis}`], max = footprint[`max${axis}`], travel = workMm[key];
+    footprintMm[`min${axis}`] = toGrid(decimal(min), false);
+    footprintMm[`max${axis}`] = toGrid(decimal(max), true);
+    const low = minus(0, min), high = minus(travel, max);
+    const span = minus(max, min), overshoot = minus(span, travel);
+    if (overshoot.units > 0n) {
+      tooWide.push({ axis, span: toGrid(span, true), travel, overshoot: toGrid(overshoot, true) });
+    }
+    startRangeMm[key] = [toGrid(low, true), toGrid(high, false)];
+    // A fit with no grid point inside its range gets the exact ends.
+    if (startRangeMm[key][0] > startRangeMm[key][1]) startRangeMm[key] = [toNumber(low), toNumber(high)];
+    if (startSpotMm !== undefined) {
+      startSpotFits &&= minus(startSpotMm[index], low).units >= 0n && minus(high, startSpotMm[index]).units >= 0n;
+    }
   }
+  const placement = { footprintMm, startRangeMm };
+  if (startSpotMm !== undefined) placement.startSpotFits = startSpotFits;
   return { placement, tooWide };
 }
 

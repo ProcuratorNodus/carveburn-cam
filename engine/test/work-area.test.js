@@ -27,7 +27,7 @@ const oneLine = [line('name', 2, [-40, -20], [40, 20])];
 // Two files: x -41..42, y -21..22; neither file alone spans that much.
 const twoLines = [line('left', 2, [-40, -20], [0, 0]), line('right', 4, [0, 0], [40, 20])];
 
-function inputs(t, { layers = oneLine, work = {}, change = () => {} } = {}) {
+function inputs(t, { layers = oneLine, bits = tools, work = {}, change = () => {} } = {}) {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'cb-area-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const design = read('accept-0.1.json');
@@ -37,7 +37,7 @@ function inputs(t, { layers = oneLine, work = {}, change = () => {} } = {}) {
   profile.workMm = { x: 200, y: 150, z: 80, ...work };
   change(profile);
   const files = { designPath: 'design.json', profilePath: 'profile.json', toolsPath: 'tools.json' };
-  for (const [name, value] of Object.entries({ design, profile, tools })) {
+  for (const [name, value] of Object.entries({ design, profile, tools: bits })) {
     fs.writeFileSync(path.join(root, name + '.json'), JSON.stringify(value));
   }
   for (const [key, name] of Object.entries(files)) files[key] = path.join(root, name);
@@ -158,4 +158,108 @@ test('travel in X and Y must be positive', () => {
     profile.workMm[axis] = value;
     assert.throws(() => validateProfile(profile), new RegExp(`workMm\\.${axis} must be positive`));
   }
+});
+
+// Bounds off the 4-decimal grid: a fractional bit, travel or post coordinate.
+const bit = (diameterMm, to = [40, 20]) => ({
+  layers: [line('name', diameterMm, [-40, -20], to)], bits: [tool('ava-2', diameterMm)] });
+const park = gcode => p => { p.post.endGcode = `G0 Z10\n${gcode}\nM30`; };
+
+// An independent containment check, in fixed-point BigInt: every move and every
+// widened cut in the written programs, with zero at `start`, is inside travel.
+const fixed = value => {
+  const [, sign, whole, fraction = ''] = String(value).match(/^([+-]?)(\d*)(?:\.(\d+))?$/);
+  return (sign === '-' ? -1n : 1n) * BigInt(whole + fraction.padEnd(12, '0'));
+};
+function moves({ result, dir }, diameterMm) {
+  const found = [];
+  for (const file of result.files) {
+    let at = { X: '0', Y: '0', Z: '0' };
+    for (const block of fs.readFileSync(path.join(dir, file.name), 'utf8').split('\n')) {
+      const words = [...block.replace(/\(.*?\)|;.*/g, '').matchAll(/([XYZ])\s*([+-]?[\d.]+)/g)];
+      if (!words.length) continue;
+      const next = { ...at, ...Object.fromEntries(words.map(([, axis, value]) => [axis, value])) };
+      const radius = Math.min(Number(at.Z), Number(next.Z)) < 0 ? fixed(diameterMm) / 2n : 0n;
+      for (const point of [at, next]) found.push({ x: fixed(point.X), y: fixed(point.Y), radius });
+      at = next;
+    }
+  }
+  assert.ok(found.length);
+  return found;
+}
+const inside = (found, axis, start, travel) => found.every(move =>
+  fixed(start) + move[axis] - move.radius >= 0n && fixed(start) + move[axis] + move.radius <= fixed(travel));
+
+function contained(job, diameterMm, work) {
+  const placement = fits(job);
+  const found = moves(job, diameterMm);
+  const travel = { x: 200, y: 150, ...work };
+  for (const axis of ['x', 'y']) {
+    const [low, high] = placement.startRangeMm[axis];
+    assert.ok(low <= high, `${axis} range [${low}, ${high}]`);
+    for (const start of [low, high]) assert.ok(inside(found, axis, start, travel[axis]), `${axis} start ${start}`);
+    // Nor is the range needlessly short: 0.0001 further out leaves the travel.
+    assert.ok(!inside(found, axis, (low - 0.0001).toFixed(8), travel[axis]), `${axis} below ${low}`);
+    assert.ok(!inside(found, axis, (high + 0.0001).toFixed(8), travel[axis]), `${axis} above ${high}`);
+  }
+  const { minX, maxX, minY, maxY } = placement.footprintMm;
+  assert.ok(found.every(m => m.x - m.radius >= fixed(minX) && m.x + m.radius <= fixed(maxX) &&
+    m.y - m.radius >= fixed(minY) && m.y + m.radius <= fixed(maxY)), 'footprint covers every move');
+  return placement;
+}
+
+test('a fractional cutter radius rounds the range inward, never outward', async t => {
+  const job = await run(t, { ...bit(2.00008), change: p => { p.startSpotMm = [41, 21]; } });
+  assert.deepEqual(contained(job, 2.00008), {
+    footprintMm: { minX: -41.0001, maxX: 41.0001, minY: -21.0001, maxY: 21.0001 },
+    startRangeMm: { x: [41.0001, 158.9999], y: [21.0001, 128.9999] },
+    startSpotFits: false });
+});
+
+test('startSpotFits is judged on the true bounds, in X and in Y', async t => {
+  for (const [spot, expected] of [[[41.00004, 40], true], [[41.00003, 40], false],
+    [[158.99996, 40], true], [[158.99997, 40], false], [[60, 21.00004], true], [[60, 21.00003], false],
+    [[60, 128.99996], true], [[60, 128.99997], false]]) {
+    const placement = fits(await run(t, { ...bit(2.00008), change: p => { p.startSpotMm = spot; } }));
+    assert.equal(placement.startSpotFits, expected, JSON.stringify(spot));
+  }
+});
+
+test('a travel a hair under the footprint is refused, the overshoot rounded up', async t => {
+  outside(await run(t, { ...bit(2), work: { x: 81.99998 } }),
+    'The job is 0.0001 mm wider than the travel in X (footprint 82 mm, travel 81.99998 mm)');
+  outside(await run(t, { ...bit(2), work: { y: 41.99998 } }),
+    'The job is 0.0001 mm wider than the travel in Y (footprint 42 mm, travel 41.99998 mm)');
+});
+
+test('a fractional post coordinate keeps the final park inside travel at both ends', async t => {
+  const x = contained(await run(t, { ...bit(2), change: park('G0 X120.00004 Y0') }), 2);
+  assert.deepEqual(x.startRangeMm.x, [41, 79.9999]);
+  const y = contained(await run(t, { ...bit(2), change: park('G0 X0 Y-30.00004') }), 2);
+  assert.deepEqual(y.startRangeMm.y, [30.0001, 129]);
+});
+
+test('an exact fit between grid points publishes, with the exact one-point range', async t => {
+  const work = { x: 82.00012, y: 42.00012 };
+  const at = spot => run(t, { ...bit(2.00012), work, change: p => { p.startSpotMm = spot; } });
+  const placement = contained(await at([41.00006, 21.00006]), 2.00012, work);
+  assert.deepEqual(placement.startRangeMm, { x: [41.00006, 41.00006], y: [21.00006, 21.00006] });
+  assert.equal(placement.startSpotFits, true);
+  for (const spot of [[41.0001, 21.00006], [41, 21.00006], [41.00006, 21.0001], [41.00006, 21]]) {
+    assert.equal(fits(await at(spot)).startSpotFits, false, JSON.stringify(spot));
+  }
+});
+
+test('an exact fit that binary sums would miss by one ulp publishes', async t => {
+  // In doubles, (40.1 + 1.1) - (-40 - 1.1) is 82.30000000000001.
+  const work = { x: 82.3, y: 42.2 };
+  const placement = contained(await run(t, { ...bit(2.2, [40.1, 20]), work }), 2.2, work);
+  assert.deepEqual(placement.startRangeMm, { x: [41.1, 41.1], y: [21.1, 21.1] });
+});
+
+test('travel that 0.1 cuts no longer fit is refused: 82 mm in 81 mm', async t => {
+  // A design 0.1 cut is widened by the bit radius, as every cut is.
+  assert.equal(read('accept-0.1.json').version, '0.1');
+  outside(await run(t, { ...bit(2), work: { x: 81 } }),
+    'The job is 1 mm wider than the travel in X (footprint 82 mm, travel 81 mm)');
 });
