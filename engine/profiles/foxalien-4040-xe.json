@@ -12,10 +12,6 @@
     "xy": "TODO-from-gSender",
     "z": "TODO-from-gSender"
   },
-  "jig": {
-    "originMm": "TODO-from-gSender",
-    "xyWindowMm": "TODO-from-gSender"
-  },
   "clearanceMm": "TODO-from-gSender",
   "spindle": {
     "mode": "TODO-from-gSender"

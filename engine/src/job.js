@@ -7,7 +7,7 @@ const { createHash } = require('node:crypto');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { readDesign, stockAllowanceUnits, depthFitsStock, MIN_V_DEPTH_MM } = require('./design');
 const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, stockCuttingRadius, cutterGeometry } = require('./cutters');
-const { validateProfile, loadTools, matchTool, checkProgram } = require('./profile');
+const { validateProfile, loadTools, matchTool, checkProgram, placeFootprint } = require('./profile');
 const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
@@ -38,7 +38,7 @@ const vCarveErrors = new Set(['vcarve-coverage-insufficient', 'field-invalid', '
   'floor-carve-outside-flat', 'floor-reference-invalid', 'operation-not-supported', 'sequence-invalid',
   'feature-narrower-than-tool', 'floor-coverage-insufficient', 'bowl-depth-below-radius', 'tool-reach-insufficient',
   'tool-envelope-collision', 'edge-inaccessible', 'edge-boundary-mismatch', 'tool-recipe-incomplete', 'tool-geometry-incomplete',
-  'holding-region-removed', 'geometry-outside-blank', 'part-unretained', 'tab-place-unsound']);
+  'holding-region-removed', 'geometry-outside-blank', 'part-unretained', 'tab-place-unsound', 'outside-work-area']);
 const generationErrorCode = error => vCarveErrors.has(error.code) ? error.code : 'program-unsafe';
 
 function report(result, code, message, layer, severity = 'error', at) {
@@ -78,6 +78,7 @@ function refuseDestination(result) {
   report(result, 'destination-exists', 'The job directory already exists');
   result.ok = false;
   delete result.holding;
+  delete result.placement;
   delete result.inputs.executionSha256;
   result.files = [];
   result.toolpaths = [];
@@ -1205,6 +1206,8 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     }
   }
   const programs = [];
+  // One zero serves every file, so the job's footprint is their union.
+  const footprint = {};
   const flatStartRefusals = [];
   if (!hasErrors(result)) {
     const rapidSpeed = profile.post.rapidSpeed ?? 1000; // parity writer default
@@ -1439,9 +1442,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           parts.push('M5\n');
         }
         const text = assembleProgram(parts, post, stamp ?? doc.createdAt);
-        const checked = checkProgram(text, profile, { minZ, ...(recipeSpindle ? { rpm } : {}), ...(doc.version === '0.2' ? { tool: jobs.get(file.layerIds[0]).tool } : {}) });
+        const checked = checkProgram(text, profile, { minZ, footprint, tool: jobs.get(file.layerIds[0]).tool, ...(recipeSpindle ? { rpm } : {}) });
         if (!checked.ok) {
-          for (const message of checked.errors) report(result, message.includes('Cutting envelope') ? 'tool-envelope-collision' : 'program-unsafe', 'File ' + file.file + ': ' + message);
+          for (const message of checked.errors) report(result, 'program-unsafe', 'File ' + file.file + ': ' + message);
           return;
         }
         const { moves, estimateMin } = parseFinal(text, rapidSpeed);
@@ -1741,10 +1744,19 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       doc.layers.some(l => l.operation === 'profile' && l.through && !l.tabs))
     report(result,'holding-required','Holding is required for unretained through work');
   if (fixtureUnverified) report(result,'holding-unverified','Declared fixture must have a verified profile record with retainsAfterRelease');
+  let placement;
+  if (footprint.minX !== undefined) {
+    const placed = placeFootprint(footprint, profile);
+    placement = placed.placement;
+    for (const { axis, span, travel, overshoot } of placed.tooWide) {
+      report(result, 'outside-work-area', `The job is ${overshoot} mm wider than the travel in ${axis} (footprint ${span} mm, travel ${travel} mm)`);
+    }
+  }
   if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');
   result.ok = !hasErrors(result);
   let executionBytes;
   if (result.ok) {
+    if (placement) result.placement = placement;
     result.estimateMin = result.files.reduce((sum, file) => sum + file.estimateMin, 0);
     if (doc.version === '0.2') {
       if (doc.fills?.some(fill => fill.kind !== 'none')) execution.fillPolicy = profile.fillPolicy;

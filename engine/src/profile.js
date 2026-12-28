@@ -57,6 +57,8 @@ function loadProfile(path) {
 // Validate the exact snapshot whose digest the job records.
 function validateProfile(profile) {
   requireObject(profile, 'profile');
+  // Named before the TODO scan, so an old placeholder profile hears the real reason.
+  if (Object.hasOwn(profile, 'jig')) throw new Error('jig was replaced by startSpotMm');
   refuseTodo(profile);
   if (profile.minWebMm !== undefined && !(Number.isFinite(profile.minWebMm) && profile.minWebMm > 0)) throw new Error('minWebMm must be positive mm');
   if (profile.fillPolicy !== undefined) {
@@ -104,16 +106,17 @@ function validateProfile(profile) {
   requireFinite(maxFeed.xy, 'maxFeed.xy');
   requireFinite(maxFeed.z, 'maxFeed.z');
 
-  const jig = requireObject(profile.jig, 'jig');
-  if (!Array.isArray(jig.originMm) || jig.originMm.length !== 2) {
-    throw new Error('jig.originMm must be an [x, y] pair');
+  for (const axis of ['x', 'y']) {
+    if (work[axis] <= 0) throw new Error(`workMm.${axis} must be positive`);
   }
-  jig.originMm.forEach((coordinate, index) => requireFinite(coordinate, `jig.originMm.${index}`));
-  const window = requireObject(jig.xyWindowMm, 'jig.xyWindowMm');
-  for (const edge of ['minX', 'maxX', 'minY', 'maxY']) {
-    requireFinite(window[edge], `jig.xyWindowMm.${edge}`);
+  if (profile.startSpotMm !== undefined) {
+    const spot = profile.startSpotMm;
+    if (!Array.isArray(spot) || spot.length !== 2) throw new Error('startSpotMm must be an [x, y] pair');
+    ['x', 'y'].forEach((axis, index) => {
+      requireFinite(spot[index], `startSpotMm.${index}`);
+      if (spot[index] < 0 || spot[index] > work[axis]) throw new Error(`startSpotMm.${index} must be inside the travel, 0 to workMm.${axis}`);
+    });
   }
-
   const clearance = requireObject(profile.clearanceMm, 'clearanceMm');
   requireFinite(clearance.min, 'clearanceMm.min');
   requireFinite(clearance.max, 'clearanceMm.max');
@@ -274,7 +277,7 @@ function checkProgram(gcode, profile, bounds) {
     errors.push('File planned rpm must be a positive finite number within spindle.minRpm/maxRpm');
   }
   const clearance = profile.clearanceMm;
-  const window = profile.jig.xyWindowMm;
+  const footprint = bounds.footprint;
   let position = { X: 0, Y: 0, Z: 0 };
   let firstMotion = true;
   let millimetres = false;
@@ -359,20 +362,21 @@ function checkProgram(gcode, profile, bounds) {
       if (endpoints.some(point => point.Z > clearance.max || point.Z < bounds.minZ)) {
         refuse('Z outside the file depth or clearance ceiling');
       }
-      if (endpoints.some(point => point.X < window.minX || point.X > window.maxX || point.Y < window.minY || point.Y > window.maxY)) {
-        refuse('XY outside the jig window');
-      }
-
-      if (bounds.tool && Math.min(position.Z, next.Z) < 0) {
+      if (footprint) {
         // Linear segments lie inside their endpoint box. The deepest endpoint
         // supplies a conservative radius throughout a sloped segment.
-        const radius = stockCuttingRadius(bounds.tool, Math.min(position.Z, next.Z));
-        const [ox, oy] = profile.jig.originMm;
-        if (endpoints.some(p => p.X - radius < Math.max(window.minX, -ox) ||
-            p.X + radius > Math.min(window.maxX, profile.workMm.x - ox) ||
-            p.Y - radius < Math.max(window.minY, -oy) ||
-            p.Y + radius > Math.min(window.maxY, profile.workMm.y - oy))) {
-          refuse('Cutting envelope outside jig or work-area window');
+        const depth = Math.min(position.Z, next.Z);
+        let radius = 0;
+        if (bounds.tool && depth < 0) {
+          radius = stockCuttingRadius(bounds.tool, depth);
+          // A legacy V bit may state no angle: take its full radius.
+          if (!Number.isFinite(radius)) radius = bounds.tool.diameterMm / 2;
+        }
+        for (const { X, Y } of endpoints) {
+          footprint.minX = Math.min(footprint.minX ?? Infinity, X - radius);
+          footprint.maxX = Math.max(footprint.maxX ?? -Infinity, X + radius);
+          footprint.minY = Math.min(footprint.minY ?? Infinity, Y - radius);
+          footprint.maxY = Math.max(footprint.maxY ?? -Infinity, Y + radius);
         }
       }
 
@@ -397,4 +401,27 @@ function checkProgram(gcode, profile, bounds) {
   return { ok: errors.length === 0, errors };
 }
 
-module.exports = { loadProfile, validateProfile, loadTools, matchTool, checkProgram };
+// Zero is the part's front-left, wherever the maker puts it on the bed. A job
+// fits when its footprint is no wider than the travel; the start range is every
+// place, measured from the front-left end of travel, where zero may then go.
+function placeFootprint(footprint, { workMm, startSpotMm }) {
+  // Written coordinates have 4 decimals; adding 0 turns -0 into 0.
+  const round = value => Math.round(value * 1e4) / 1e4 + 0;
+  const footprintMm = Object.fromEntries(['minX', 'maxX', 'minY', 'maxY'].map(edge => [edge, round(footprint[edge])]));
+  const { minX, maxX, minY, maxY } = footprintMm;
+  const startRangeMm = {
+    x: [round(-minX), round(workMm.x - maxX)],
+    y: [round(-minY), round(workMm.y - maxY)]
+  };
+  const tooWide = [['X', maxX - minX, workMm.x], ['Y', maxY - minY, workMm.y]]
+    .map(([axis, span, travel]) => ({ axis, span: round(span), travel, overshoot: round(span - travel) }))
+    .filter(({ overshoot }) => overshoot > 0);
+  const placement = { footprintMm, startRangeMm };
+  if (startSpotMm !== undefined) {
+    placement.startSpotFits = [startRangeMm.x, startRangeMm.y]
+      .every(([low, high], index) => startSpotMm[index] >= low && startSpotMm[index] <= high);
+  }
+  return { placement, tooWide };
+}
+
+module.exports = { loadProfile, validateProfile, loadTools, matchTool, checkProgram, placeFootprint };

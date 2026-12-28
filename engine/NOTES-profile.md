@@ -57,6 +57,29 @@ To verify from the repository root, run the focused tests with
 `node --test --test-concurrency=2 engine/test/spindle-rpm.test.js engine/test/profile.test.js engine/test/cli.test.js`,
 then the engine gate with `npm test --prefix engine -- --test-concurrency=2`.
 
+## Start spot inside the work area (CB-ENGINE-WORK-AREA)
+
+The profile has no `jig`: one that does is refused ("jig was replaced by
+startSpotMm"). `workMm.x` and `workMm.y` are the travel and must be positive.
+`startSpotMm: [x, y]` is optional: the usual place of the part's front-left,
+measured from the front-left end of travel and inside it. To find it, jog to the
+front-left end of travel and zero X and Y, jog to the usual spot, and read the
+work position. It is not needed to verify a profile.
+
+`checkProgram(text, profile, { minZ, tool, footprint })` grows the caller's
+`footprint` object (`minX`, `maxX`, `minY`, `maxY`, in program coordinates) by
+every move's two ends, rapids included; a move below stock top is widened by the
+cutter radius at its deepest end. It no longer refuses any X or Y by itself. A
+job passes one object for all its files, because one zero serves them all, and
+`placeFootprint(footprint, profile)` judges it: a span over the travel refuses
+`outside-work-area`, naming the axis and the overshoot. Because zero is where the
+first lift happens, X0 Y0 is always part of the footprint.
+
+A published `result.json` (and the CLI's printed line) has a top-level
+`placement`: `footprintMm`, `startRangeMm` (`x: [-minX, workMm.x - maxX]`, `y`
+the same) and, when the profile has `startSpotMm`, `startSpotFits`. A refused
+job has no `placement`. Program bytes do not depend on any of this.
+
 ## Verification and provenance (CB-S1E)
 
 TRACED `engine/src/profile.js`: profiles require `verified` (boolean) and
@@ -75,7 +98,7 @@ the machine; neither an internet citation nor an owner id verifies it.
 TRACED `engine/profiles/`: the LongMill file holds approximate published
 cutting travel and cutting maxima with dated Sienci citations; the FoxAlien
 reference holds the owner's 15-inch XY report. Both remain unverified.
-Unknown settings, including the jig, clearance, breakthrough and custom
+Unknown settings, including the clearance, breakthrough and custom
 post, remain `TODO-from-gSender`. The existing loader refuses these files
 until those settings are supplied. Runs report both that refusal and
 `profile-unverified`; these files can be inspected as JSON for comparison.
@@ -96,7 +119,7 @@ Allowing incomplete profiles to load requires a separate contract decision.
 - TRACED `engine/test/fixtures/profile-test.json`,
   `profile-program-test.json` and `tools-test.json` in the same directory
   contain synthetic examples. The program example uses RPM 18000 and a
-  3-second spin-up. The sender example uses a ±60 mm jig window, 3–15 mm
+  3-second spin-up. The sender example uses 200 x 200 mm of travel, 3–15 mm
   clearance and maximum feeds of 2500 XY and 750 Z. The tool examples retain
   the two flat tools in descending diameter order.
 - MEASURED `engine/test/profile.test.js` had 14 failing tests with only
@@ -109,7 +132,7 @@ Allowing incomplete profiles to load requires a separate contract decision.
 - TRACED `engine/src/profile.js:84,216`: G4 requires exactly one finite, non-negative P and no other words; optional `spindle.spinUpSec` must also be non-negative (CB-N1).
 - TRACED `engine/src/profile.js:125-252` implements `checkProgram` over the
   assembled lines, including custom start and end snippets. Its initial
-  logical position is (0, 0, 0) in the jig's coordinate frame and it requires
+  logical position is (0, 0, 0) in the program's coordinate frame and it requires
   an initial Z-only lift. Actual start position, work zero and clearance
   require the human checks in Task 10.
 - MEASURED `engine/test/profile.test.js` passed all 35 tests (14 existing,

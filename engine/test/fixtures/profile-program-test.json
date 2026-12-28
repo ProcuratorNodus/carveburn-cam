@@ -8,10 +8,6 @@
   "controller": "grblHAL",
   "workMm": { "x": 200, "y": 200, "z": 80 },
   "maxFeed": { "xy": 2500, "z": 750 },
-  "jig": {
-    "originMm": [100, 100],
-    "xyWindowMm": { "minX": -60, "maxX": 60, "minY": -60, "maxY": 60 }
-  },
   "clearanceMm": { "min": 3, "max": 15 },
   "spindle": { "mode": "program", "rpm": 18000, "spinUpSec": 3 },
   "breakthroughMm": 0.5,

@@ -33,7 +33,6 @@ async function pocketJob(t, geometry, diameterMm = 3.175) {
   doc.layers = [{ id: 'Ava', operation: 'pocket', depthMm: 1.5,
     tool: { kind: 'flat', diameterMm }, geometry }];
   const profile = structuredClone(require('./fixtures/profile-test.json'));
-  profile.jig.xyWindowMm = { minX: -100, maxX: 100, minY: -100, maxY: 100 };
   const tools = [{ id: 'synthetic-flat', kind: 'flat', diameterMm, cutLengthMm: 12,
     materials: { maple: { feed: 900, plunge: 250, stepdownMm: 1, stepover: .4 } } }];
   for (const [name, data] of Object.entries({ design: doc, profile, tools }))

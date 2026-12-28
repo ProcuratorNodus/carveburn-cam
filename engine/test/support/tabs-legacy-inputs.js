@@ -25,8 +25,6 @@ function legacyInputs() {
   for(const size of ['4x4','5x5','8x10']) {
     const name='compiled-sign-'+size,synthetic=holdingProfile();
     synthetic.workMm.x=synthetic.workMm.y=500;
-    synthetic.jig.originMm=[250,250];
-    synthetic.jig.xyWindowMm={minX:-220,maxX:220,minY:-220,maxY:220};
     add(name,fixture('tabs-legacy/'+name+'.json'),fixture('tools-test.json'),synthetic);
   }
   const big=d=>{d.blank.widthMm=d.blank.heightMm=160;return d;};

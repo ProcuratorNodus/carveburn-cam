@@ -54,7 +54,6 @@ for(const kind of ['bowl','v','engrave']) for(const gap of [2,3.5]) test(kind+' 
  const r=await run(t,(d,tools,p)=>{
  const tool=require('./support/cutter-data').cutter('roundover');
  tool.tipDiameterMm=0;tool.datum.tipBelowDatumMm=0;tools.push(tool);
- p.jig.xyWindowMm={minX:-80,maxX:80,minY:-80,maxY:80};
  webTools(tools);p.fixtures.push({id:'ava-jig',verified:true});
  d.blank={shape:'outline',outline:box(-59.5,-59.5,119,119),thicknessMm:25.4,material:'maple',origin:'center'};
  d.layers=kind==='bowl' ? [{...d.layers[0],geometry:[move(h.rounded(30,30,8),59.5-4-gap-15)]}] : kind==='engrave' ? [{id:'groove',operation:'engrave',tool:flat,depthMm:1,geometry:line(59.5-4-gap-1)}] :

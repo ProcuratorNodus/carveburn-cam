@@ -252,8 +252,7 @@ test('complete section 10 key tray publishes all bowls, labels and holding stage
   const tools=holdingTools(), profile=holdingProfile();
   // Keep the worked geometry and recipes at their full size; use a synthetic
   // test window, as in the existing bowl-floor worked-example test.
-  profile.workMm.x=profile.workMm.y=500; profile.jig.originMm=[250,250];
-  profile.jig.xyWindowMm={minX:-200,maxX:200,minY:-200,maxY:200};
+  profile.workMm.x=profile.workMm.y=500;
   profile.fixtures[0].id=doc.holding.fixtureRequirement;
   Object.assign(tools[0],{diameterMm:19.05,cornerRadiusMm:6.35}); tools[0].materials.maple.stepover=0.3;
   tools[3].diameterMm=12.7; tools[3].cutLengthMm=25;

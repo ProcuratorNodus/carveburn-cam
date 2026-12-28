@@ -42,7 +42,7 @@ function refuses(t, loader, data, field) {
 
 test('loads the sender profile and preserves the synthetic limits and custom post', () => {
   assert.deepEqual(loadProfile(PROFILE_PATH), P);
-  assert.deepEqual(P.jig.xyWindowMm, { minX: -60, maxX: 60, minY: -60, maxY: 60 });
+  assert.deepEqual(P.workMm, { x: 200, y: 200, z: 80 });
   assert.deepEqual(P.clearanceMm, { min: 3, max: 15 });
   assert.deepEqual(P.maxFeed, { xy: 2500, z: 750 });
   assert.deepEqual(P.spindle, { mode: 'sender' });
@@ -94,14 +94,12 @@ test('refuses a profile with TODO-from-gSender markers and names their fields', 
 
 const requiredNumbers = [
   'workMm.x', 'workMm.y', 'workMm.z', 'maxFeed.xy', 'maxFeed.z',
-  'jig.originMm.0', 'jig.originMm.1',
-  'jig.xyWindowMm.minX', 'jig.xyWindowMm.maxX', 'jig.xyWindowMm.minY', 'jig.xyWindowMm.maxY',
   'clearanceMm.min', 'clearanceMm.max', 'breakthroughMm'
 ];
 
 test('refuses missing required fields and names each field', (t) => {
   const otherRequired = [
-    'id', 'controller', 'workMm', 'maxFeed', 'jig', 'jig.originMm', 'jig.xyWindowMm',
+    'id', 'controller', 'workMm', 'maxFeed',
     'clearanceMm', 'spindle', 'spindle.mode', 'post', 'post.startGcode', 'post.endGcode', 'post.extraWords'
   ];
   for (const field of [...requiredNumbers, ...otherRequired]) {
@@ -122,7 +120,7 @@ test('refuses non-finite required numbers and names each field', (t) => {
 test('refuses wrong field types, invalid controller and malformed origins', (t) => {
   for (const [field, value] of [
     ['id', 42], ['controller', 'other'], ['maxFeed.xy', '2500'], ['workMm.z', null],
-    ['jig.originMm', [0, 0, 0]], ['post.endGcode', null], ['post.extraWords', 'G4'], ['post.extraWords.0', 4]
+    ['startSpotMm', [0, 0, 0]], ['post.endGcode', null], ['post.extraWords', 'G4'], ['post.extraWords.0', 4]
   ]) {
     refuses(t, loadProfile, setField(structuredClone(P), field, value), field);
   }
@@ -237,19 +235,14 @@ test('refuses lateral rapids below clearance at either endpoint', () => {
   good('G0 Z3\nG0 X1 Y1\nG0 Z0\nG0 X1 Y1 Z3\nG0 X2\n');
 });
 
-test('refuses Z beyond the ceiling or the file depth, and XY outside the window', () => {
+test('refuses Z beyond the ceiling or the file depth', () => {
   bad('G0 Z40\n', 1);
   bad('G0 Z5\nG1 Z-3.5 F300\n', 2);
-  bad('G0 Z5\nG0 X70\n', 2);
-  for (const axis of ['X-61', 'Y-61', 'Y61']) {
-    bad(`G0 Z5\nG1 ${axis} F500\n`, 2);
-  }
   good('G0 Z15\nG0 X-60 Y60\nG1 Z-3 F750\nG1 X60 Y-60 F2500\nG0 Z3\n');
 });
 
-test('refuses a move whose starting endpoint was outside the window or Z bounds', () => {
+test('refuses a move whose starting endpoint was outside the Z bounds', () => {
   bad('G0 Z40\nG0 Z5\n', 2);
-  bad('G0 Z5\nG0 X70\nG0 X60\n', 3);
   bad('G0 Z5\nG1 Z-4 F300\nG0 Z5\n', 3);
 });
 
@@ -272,19 +265,19 @@ test('refuses XY feed over the limit, including an inherited feed', () => {
 test('tracks modal motion and feed across lines without motion codes', () => {
   good('G0\nZ5\nX1 Y1\nG1 F300\nZ-1\nX5 F1000\nG0 Z5\n');
   bad('G0 Z5\nZ0\nX1\n', 3);
-  bad('G0 Z5\nG1 Z-1 F300\nX70\n', 3);
+  bad('G0 Z5\nG1 Z-1 F300\nZ-9\n', 3);
   bad('Z5\n', 1);
 });
 
 test('reads compact lowercase words', () => {
-  bad('g0z5\ng1x70f500\n', 2);
+  bad('g0z5\ng1z-9f500\n', 2);
   good('g0z5\ng0x1y1\n');
   good('g00z+5.\ng01x.5y-.5f500\n');
 });
 
 test('strips semicolon and parenthesis comments and preserves original line numbers', () => {
   good('(G91 and ; S18000)g0z5; G20\r\n(g1x99)g0x1(y70)y1\n; G91\n');
-  bad('(comment)\n\nG0 Z5\nG1 X70 F500 ; X1\n', 4);
+  bad('(comment)\n\nG0 Z5\nG1 Z-9 F500 ; Z1\n', 4);
   bad('G0 Z5\n(G20\n', 2);
 });
 
@@ -408,7 +401,7 @@ test('extra words cannot re-enable expressly prohibited modes or sender spindle 
 });
 
 test('checks the motion in assembled start and end snippets', () => {
-  const profile = { ...P, post: { ...P.post, startGcode: 'G90 G94 G17 G54\nG0 X70 Z5', endGcode: 'G0 X80\nM30' } };
+  const profile = { ...P, post: { ...P.post, startGcode: 'G90 G94 G17 G54\nG0 X70 Z5', endGcode: 'G0 X80 Z1\nM30' } };
   const { assembleProgram } = require('../src/gcode');
   const gcode = assembleProgram(['G0 Z5\nG1 Z-1 F300\nG0 Z5\n'], profile.post, '2026-12-16');
   refusesProgram(gcode, 4, profile);

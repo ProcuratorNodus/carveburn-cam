@@ -150,7 +150,9 @@ for (const id of ['sienci-longmill-mk2-30x30', 'foxalien-4040-xe']) {
         assert.equal(field, 'TODO-from-gSender');
       }
     }
-    for (const value of [profile.jig.originMm, profile.jig.xyWindowMm, profile.clearanceMm, profile.breakthroughMm]) {
+    assert.equal(Object.hasOwn(profile, 'jig'), false);
+    assert.equal(Object.hasOwn(profile, 'startSpotMm'), false);
+    for (const value of [profile.clearanceMm, profile.breakthroughMm]) {
       assert.equal(value, 'TODO-from-gSender');
     }
   });

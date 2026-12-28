@@ -29,8 +29,6 @@ async function run(t, doc, tools = [h.bowlTool(), vTool()]) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const profile = JSON.parse(fs.readFileSync(path.join(h.fixtures, 'profile-test.json')));
   profile.workMm.x = profile.workMm.y = 500;
-  profile.jig.originMm = [250, 250];
-  profile.jig.xyWindowMm = { minX: -200, maxX: 200, minY: -200, maxY: 200 };
   for (const [name, value] of Object.entries({ design: doc, tools, profile })) fs.writeFileSync(path.join(root, name + '.json'), JSON.stringify(value));
   const result = await runDesign({ designPath: path.join(root, 'design.json'), toolsPath: path.join(root, 'tools.json'),
     profilePath: path.join(root, 'profile.json'), outDir: path.join(root, 'out') });

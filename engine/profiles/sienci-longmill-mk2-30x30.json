@@ -12,10 +12,6 @@
     "xy": 4000,
     "z": 3000
   },
-  "jig": {
-    "originMm": "TODO-from-gSender",
-    "xyWindowMm": "TODO-from-gSender"
-  },
   "clearanceMm": "TODO-from-gSender",
   "spindle": {
     "mode": "sender"
@@ -56,5 +52,5 @@
       "date": "2026-12-16"
     }
   },
-  "notes": "Internet defaults only: cutting envelope is about 820 x 868 x 126 mm; rates are cutting maxima, not separately published rapid limits. Confirm travel, rates, jig, clearance, breakthrough and custom post on the machine before verification."
+  "notes": "Internet defaults only: cutting envelope is about 820 x 868 x 126 mm; rates are cutting maxima, not separately published rapid limits. Confirm travel, rates, clearance, breakthrough and custom post on the machine before verification."
 }

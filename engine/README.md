@@ -98,4 +98,17 @@ The committed generator under `engine/test/support/tabs-legacy-inputs.js` suppli
 31 synthetic designs, including compiled sign templates, legacy spacing tabs and both
 channel-skin cases. The command checks the loaded base sources, then compares
 every published file byte for byte and confirms that legacy results have no
-`tabs` key. Captures go into a fresh directory on each invocation.
+`tabs` key. The base run gets the `jig` its loader requires, so `result.json` is
+compared without `placement` and `inputs.profileSha256`. Captures go into a fresh
+directory on each invocation.
+
+## Where a job goes on the bed
+
+Program zero is the part's front-left, and the maker sets it wherever the part
+sits. A job fits when its footprint (every move's ends, rapids included, with
+cuts widened by the cutter radius, over all files) is no wider than the travel
+`workMm` in X and in Y; otherwise it refuses `outside-work-area`. A published
+result has `placement.footprintMm` and `placement.startRangeMm`, the places
+zero may go, measured from the front-left end of travel. A profile with
+`startSpotMm` also gets `placement.startSpotFits`. See
+[NOTES-profile.md](NOTES-profile.md).

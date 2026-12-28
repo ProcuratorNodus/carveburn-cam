@@ -7,6 +7,14 @@
 // the browser entrypoints. Compare complete file bytes, without normalisation.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
+// The profile's shape differs across the two runs, so its digest and the new
+// placement block are the only result differences.
+function comparable(file) {
+  if(path.basename(file)!=='result.json') return fs.readFileSync(file);
+  const result=JSON.parse(fs.readFileSync(file));
+  delete result.placement;delete result.inputs.profileSha256;
+  return result;
+}
 async function main([revision,out,inputs,baseline]) {
   const repo=path.resolve(__dirname,'../..');
   assert.ok(out,'provide a capture directory');
@@ -59,6 +67,14 @@ async function main([revision,out,inputs,baseline]) {
   assert.ok(cases.length>=25,'provide at least 25 legacy input triplets');
   const designs=new Set();let files=0,programs=0;
   for(const {name,...args} of cases) {
+    // The base loader requires a jig, which the tip refuses: give the base run a wide one.
+    if(revision!=='tip') {
+      const profile=JSON.parse(fs.readFileSync(args.profilePath));
+      profile.jig={originMm:[profile.workMm.x/2,profile.workMm.y/2],xyWindowMm:{minX:-220,maxX:220,minY:-220,maxY:220}};
+      delete profile.startSpotMm;
+      args.profilePath=path.join(out,name+'.base-profile.json');
+      fs.writeFileSync(args.profilePath,JSON.stringify(profile));
+    }
     const doc=JSON.parse(fs.readFileSync(args.designPath));
     assert.ok(!doc.layers.some(l=>l.tabs?.placement),name);designs.add(JSON.stringify(doc));
     const outDir=path.join(out,name,'out'),result=await runDesign({...args,outDir});
@@ -68,7 +84,7 @@ async function main([revision,out,inputs,baseline]) {
       const base=path.join(baseline,name,'out',doc.id.slice(0,8));
       assert.deepEqual(fs.readdirSync(dir).sort(),fs.readdirSync(base).sort(),name);
       for(const file of fs.readdirSync(dir)) {
-        assert.deepEqual(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(base,file)),name+'/'+file);
+        assert.deepEqual(comparable(path.join(dir,file)),comparable(path.join(base,file)),name+'/'+file);
         files++; if(file.endsWith('.nc'))programs++;
       }
     }

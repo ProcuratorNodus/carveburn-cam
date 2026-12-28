@@ -41,8 +41,6 @@ for (const fixture of require('./fixtures/manifest.json').filter(f => f.schema =
     const tools = namedRefusal ? holdingTools() : toolsFor(doc);
     if (namedRefusal) {
       profile.workMm.x = profile.workMm.y = 500;
-      profile.jig.originMm = [250, 250];
-      profile.jig.xyWindowMm = { minX: -200, maxX: 200, minY: -200, maxY: 200 };
       profile.fixtures[0].id = doc.holding.fixtureRequirement;
       Object.assign(tools[0], { diameterMm: 19.05, cornerRadiusMm: 6.35 });
       tools[0].materials.maple.stepover = 0.3;

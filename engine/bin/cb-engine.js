@@ -25,7 +25,7 @@ async function main() {
   });
   // The full result lives in the published directory. A refusal is also
   // visible when the destination already exists or a UUID cannot be read.
-  console.log(JSON.stringify({ ok: result.ok, checks: result.checks, estimateMin: result.estimateMin }));
+  console.log(JSON.stringify({ ok: result.ok, checks: result.checks, estimateMin: result.estimateMin, placement: result.placement }));
   if (!result.ok) process.exitCode = 1;
 }
 

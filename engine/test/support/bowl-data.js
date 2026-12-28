@@ -188,7 +188,7 @@ function resultV02Problems(r) {
     for (const k of required) if (!(k in o)) bad.push(`${label}: missing ${k}`);
   };
   const sha = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
-  keys(r, ['format', 'version', 'documentId', 'profileId', 'engine', 'inputs', 'ok', 'checks', 'layers', 'files', 'toolpaths', 'estimateMin', 'production', 'holding'],
+  keys(r, ['format', 'version', 'documentId', 'profileId', 'engine', 'inputs', 'ok', 'checks', 'layers', 'files', 'toolpaths', 'estimateMin', 'production', 'holding', 'placement'],
     'result', ['format', 'version', 'documentId', 'profileId', 'engine', 'inputs', 'ok', 'checks', 'layers', 'files', 'toolpaths', 'estimateMin', 'production']);
   if (r.format !== 'carveburn.result' || r.version !== '0.2') bad.push('format/version');
   keys(r.inputs ?? {}, ['documentSha256', 'profileSha256', 'toolsSha256', 'executionSha256'], 'inputs', ['documentSha256', 'profileSha256', 'toolsSha256']);
@@ -217,6 +217,12 @@ function resultV02Problems(r) {
     seen.add(f.name); previous = index;
   }
   keys(r.production ?? {}, ['fills', 'finish'], 'production', ['fills']);
+  if (r.ok !== ('placement' in r)) bad.push('placement is present exactly on a published job');
+  if (r.placement) {
+    keys(r.placement, ['footprintMm', 'startRangeMm', 'startSpotFits'], 'placement', ['footprintMm', 'startRangeMm']);
+    keys(r.placement.footprintMm ?? {}, ['minX', 'maxX', 'minY', 'maxY'], 'placement.footprintMm');
+    keys(r.placement.startRangeMm ?? {}, ['x', 'y'], 'placement.startRangeMm');
+  }
   if (r.ok === r.checks.some(c => c.severity === 'error')) bad.push('ok vs errors');
   return bad;
 }

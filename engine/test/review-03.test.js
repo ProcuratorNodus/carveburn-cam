@@ -66,10 +66,14 @@ test('B2 engraving crossing bowl conflicts; y36 thin web refuses; y36.7 publishe
     if (ok) assert.equal(r.result.ok, true, JSON.stringify(r.result.checks)); else refused(r, y === 36 ? 'edge-web-too-thin' : 'layer-conflict');
   }
 });
-test('B3 jig-envelope includes the bowl cutting radius', async t => {
+test('B3 work-area footprint includes the bowl cutting radius', async t => {
   const shape = h.circle(30); shape.points = shape.points.map(([x, y]) => [+(x + 34).toFixed(4), y]);
   const d = h.designFor(shape); d.blank.widthMm = 140;
-  refused(await run(t, d), 'tool-envelope-collision');
+  // The bowl wall is at x 64: the bit's centre stays inside 63 mm of travel, its cutting edge does not.
+  const fits = await run(t, d, undefined, p => { p.workMm.x = 64; });
+  assert.equal(fits.result.ok, true, JSON.stringify(fits.result.checks));
+  assert.ok(Math.max(...fits.result.toolpaths.flatMap(f => f.moves.flatMap(m => m.points.map(q => q[0])))) < 63);
+  refused(await run(t, d, undefined, p => { p.workMm.x = 63; }), 'outside-work-area');
 });
 test('B4 recipe 9mm clearance and 12000rpm are honored or incompatibility named', async t => {
   const tool = h.bowlTool(x => { x.materials.maple.clearanceMm = 9; });
@@ -102,12 +106,14 @@ test('B3 shallow V radius is depth-resolved; work bounds also include sweep; 0.1
   const profile = JSON.parse(fs.readFileSync(path.join(h.fixtures, 'profile-test.json')));
   const tool = { ...flat, kind: 'v', angleDeg: 60, diameterMm: 12.7, tipDiameterMm: 0 };
   const nc = z => `G21\nG90 G94 G17 G54\nG0 Z3\nG0 X59 Y0\nG1 F100 Z${z}\nG1 X59 Y1\nG0 Z3\nM30`;
-  assert.equal(checkProgram(nc(-0.1), profile, { minZ: -10, tool }).ok, true);
-  assert.equal(checkProgram(nc(-5), profile, { minZ: -10, tool }).ok, false);
-  assert.equal(checkProgram(nc(-5), profile, { minZ: -10 }).ok, true);
-  profile.jig.xyWindowMm.maxX = 120;
-  profile.workMm.x = 160;
-  assert.equal(checkProgram(nc(-5), profile, { minZ: -10, tool }).ok, false);
+  const span = (z, cutter) => {
+    const footprint = {};
+    assert.equal(checkProgram(nc(z), profile, { minZ: -10, tool: cutter, footprint }).ok, true);
+    return footprint.maxX;
+  };
+  assert.ok(Math.abs(span(-0.1, tool) - (59 + 0.1 * Math.tan(Math.PI / 6))) < 1e-9);
+  assert.ok(Math.abs(span(-5, tool) - (59 + 5 * Math.tan(Math.PI / 6))) < 1e-9);
+  assert.equal(span(-5, undefined), 59);
 });
 test('B4 excessive recipe clearance is named; sender clearance is at least profile minimum', async t => {
   const tool = h.bowlTool(x => { x.materials.maple.clearanceMm = 16; });
