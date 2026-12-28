@@ -169,7 +169,7 @@ const park = gcode => p => { p.post.endGcode = `G0 Z10\n${gcode}\nM30`; };
 // widened cut in the written programs, with zero at `start`, is inside travel.
 const fixed = value => {
   const [, sign, whole, fraction = ''] = String(value).match(/^([+-]?)(\d*)(?:\.(\d+))?$/);
-  return (sign === '-' ? -1n : 1n) * BigInt(whole + fraction.padEnd(12, '0'));
+  return (sign === '-' ? -1n : 1n) * BigInt(whole + fraction.padEnd(30, '0'));
 };
 function moves({ result, dir }, diameterMm) {
   const found = [];
@@ -188,7 +188,7 @@ function moves({ result, dir }, diameterMm) {
   return found;
 }
 const inside = (found, axis, start, travel) => found.every(move =>
-  fixed(start) + move[axis] - move.radius >= 0n && fixed(start) + move[axis] + move.radius <= fixed(travel));
+  start + move[axis] - move.radius >= 0n && start + move[axis] + move.radius <= fixed(travel));
 
 function contained(job, diameterMm, work) {
   const placement = fits(job);
@@ -197,10 +197,10 @@ function contained(job, diameterMm, work) {
   for (const axis of ['x', 'y']) {
     const [low, high] = placement.startRangeMm[axis];
     assert.ok(low <= high, `${axis} range [${low}, ${high}]`);
-    for (const start of [low, high]) assert.ok(inside(found, axis, start, travel[axis]), `${axis} start ${start}`);
+    for (const start of [low, high]) assert.ok(inside(found, axis, fixed(start), travel[axis]), `${axis} start ${start}`);
     // Nor is the range needlessly short: 0.0001 further out leaves the travel.
-    assert.ok(!inside(found, axis, (low - 0.0001).toFixed(8), travel[axis]), `${axis} below ${low}`);
-    assert.ok(!inside(found, axis, (high + 0.0001).toFixed(8), travel[axis]), `${axis} above ${high}`);
+    assert.ok(!inside(found, axis, fixed(low) - fixed('0.0001'), travel[axis]), `${axis} below ${low}`);
+    assert.ok(!inside(found, axis, fixed(high) + fixed('0.0001'), travel[axis]), `${axis} above ${high}`);
   }
   const { minX, maxX, minY, maxY } = placement.footprintMm;
   assert.ok(found.every(m => m.x - m.radius >= fixed(minX) && m.x + m.radius <= fixed(maxX) &&
@@ -255,6 +255,46 @@ test('an exact fit that binary sums would miss by one ulp publishes', async t =>
   const work = { x: 82.3, y: 42.2 };
   const placement = contained(await run(t, { ...bit(2.2, [40.1, 20]), work }), 2.2, work);
   assert.deepEqual(placement.startRangeMm, { x: [41.1, 41.1], y: [21.1, 21.1] });
+});
+
+// Tails of 1e-15 mm: a sum turned back into a Number on the way loses them.
+test('a radius tail too wide for the travel is refused', async t => {
+  // Radius 1.0000000000000004: the cut is 82.0000000000000008 wide.
+  outside(await run(t, { ...bit(2.000000000000001), work: { x: 82 } }),
+    'The job is 0.0001 mm wider than the travel in X (footprint 82.0001 mm, travel 82 mm)');
+});
+
+test('a radius tail moves both published grid ends inward', async t => {
+  // Radius 1.0001000000000004: the true x range is [41.0001000000000004, 158.9998999999999996].
+  const placement = contained(await run(t, bit(2.000200000000001)), 2.000200000000001);
+  assert.deepEqual(placement.startRangeMm, { x: [41.0002, 158.9998], y: [21.0002, 128.9998] });
+  const at = fits(await run(t, { ...bit(2.000200000000001), change: p => { p.startSpotMm = [41.0001, 40]; } }));
+  assert.equal(at.startSpotFits, false);
+});
+
+test('a true fit narrower than the spacing of Numbers publishes, each end on its safe side', async t => {
+  // Radius 1.000000000000004 in 82.00000000000001: the true x range is
+  // [41.000000000000004, 41.000000000000006], and no Number lies inside it.
+  const work = { x: 82.00000000000001 };
+  const job = await run(t, { ...bit(2.000000000000008), work, change: p => { p.startSpotMm = [41, 40]; } });
+  const placement = fits(job);
+  const [low, high] = placement.startRangeMm.x;
+  assert.ok(fixed(low) >= fixed('41.000000000000004'), `low ${low}`);
+  assert.ok(fixed(high) <= fixed('41.000000000000006'), `high ${high}`);
+  assert.deepEqual(placement, {
+    footprintMm: { minX: -41.0001, maxX: 41.0001, minY: -21.0001, maxY: 21.0001 },
+    startRangeMm: { x: [41.00000000000001, 41], y: [21.0001, 128.9999] },
+    startSpotFits: false });
+});
+
+test('a range with no grid value is published as the nearest Numbers inside it', async t => {
+  // The true x range is [41.000000000000004, 41.000029999999996].
+  const work = { x: 82.00003 };
+  const job = await run(t, { ...bit(2.000000000000008), work });
+  const [low, high] = fits(job).startRangeMm.x;
+  assert.deepEqual([low, high], [41.00000000000001, 41.000029999999995]);
+  const found = moves(job, 2.000000000000008);
+  for (const start of [low, high]) assert.ok(inside(found, 'x', fixed(start), work.x), `x start ${start}`);
 });
 
 test('travel that 0.1 cuts no longer fit is refused: 82 mm in 81 mm', async t => {

@@ -109,7 +109,7 @@ test('B3 shallow V radius is depth-resolved; work bounds also include sweep; 0.1
   const span = (z, cutter) => {
     const footprint = {};
     assert.equal(checkProgram(nc(z), profile, { minZ: -10, tool: cutter, footprint }).ok, true);
-    return footprint.maxX;
+    return Number(footprint.maxX); // edges are exact decimal strings
   };
   assert.ok(Math.abs(span(-0.1, tool) - (59 + 0.1 * Math.tan(Math.PI / 6))) < 1e-9);
   assert.ok(Math.abs(span(-5, tool) - (59 + 5 * Math.tan(Math.PI / 6))) < 1e-9);

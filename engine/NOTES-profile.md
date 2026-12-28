@@ -80,14 +80,17 @@ A published `result.json` (and the CLI's printed line) has a top-level
 the same) and, when the profile has `startSpotMm`, `startSpotFits`. A refused
 job has no `placement`. Program bytes do not depend on any of this.
 
-The footprint is added up in decimal (each number's shortest written form), not
-in binary, and nothing has a tolerance. Refusal and `startSpotFits` use those
-unrounded bounds. Published numbers have 4 decimals, rounded so they never
-overstate the room: the footprint and a refusal's span and overshoot go out
-(an overshoot is never 0), and a start range goes in (low end up, high end
-down). When a job fits but no 4-decimal value lies inside an axis's range, that
-axis gets the exact ends instead, for example `[41.00006, 41.00006]`. So
-`startSpotFits` can be true for a spot less than 0.0001 mm outside the
+The footprint is added up in decimal (each number's shortest written form, which
+names that double exactly), not in binary, and nothing has a tolerance. The
+edges stay exact decimal strings (`footprint.minX` and so on) until the fit is
+decided; refusal and `startSpotFits` use them. Published numbers never overstate
+the room: the footprint and a refusal's span and overshoot are rounded out to 4
+decimals (an overshoot is never 0), and a start range is rounded in (low end up,
+high end down). When no 4-decimal value lies inside an axis's range, that axis
+gets the nearest doubles inside it. A range narrower than the spacing of doubles
+holds none: it is published with its low end above its high end, for example
+`[41.00000000000001, 41]`, so no published start is accepted although the job
+fits. `startSpotFits` can be true for a spot less than 0.0001 mm outside the
 published range: it is still inside the true one.
 
 ## Verification and provenance (CB-S1E)

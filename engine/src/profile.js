@@ -252,9 +252,10 @@ function programWords(line) {
   return words;
 }
 
-// Coordinates, radii and travel are decimals as written. Binary sums drift by an
-// ulp, which refuses an exact fit or lets a start leave the travel, so they are
-// added as decimals. A number stands for its shortest decimal form.
+// Coordinates, radii and travel are decimals as written. A finite Number stands
+// for its shortest decimal form, which names it exactly. Sums of those are kept
+// as BigInt decimals up to the fit decision: turned back into a Number they lose
+// their tail, which publishes a cut outside the travel or refuses an exact fit.
 function decimal(value) {
   if (typeof value === 'object') return value;
   const [mantissa, power = '0'] = String(value).split('e');
@@ -268,30 +269,48 @@ function minus(a, b) {
   return { units: units(x) - units(y), exp };
 }
 
-function toNumber({ units, exp }) {
-  return Number(`${units}e${exp}`);
+const text = ({ units, exp }) => `${units}e${exp}`;
+
+// The next Number above (up) or below a finite one.
+function neighbour(number, up) {
+  if (number === 0) return up ? Number.MIN_VALUE : -Number.MIN_VALUE;
+  const bits = new BigInt64Array(new Float64Array([number]).buffer);
+  bits[0] += number > 0 === up ? 1n : -1n;
+  return new Float64Array(bits.buffer)[0];
+}
+
+// The nearest Number at or above (up), or at or below, the exact value.
+function toNumber(value, up) {
+  const number = Number(text(value));
+  const excess = minus(number, value).units;
+  return (up ? excess < 0n : excess > 0n) ? neighbour(number, up) : number;
 }
 
 // The next 4-decimal value at or above (up), or at or below, the exact one.
 function toGrid(value, up) {
-  if (value.exp >= -4) return toNumber(value);
+  if (value.exp >= -4) return value;
   const step = 10n ** BigInt(-4 - value.exp);
   let units = value.units / step; // truncates toward zero
   const rest = value.units % step;
   if (up && rest > 0n) units += 1n;
   if (!up && rest < 0n) units -= 1n;
-  return toNumber({ units, exp: -4 });
+  return { units, exp: -4 };
 }
 
+const publish = (value, up) => toNumber(toGrid(value, up), up);
+
 // Grows one footprint edge to take in `at - radius` (min edges) or, with the
-// radius negated, `at + radius` (max edges).
+// radius negated, `at + radius` (max edges). Edges are exact decimal strings.
 function widen(footprint, edge, at, radius) {
   const lower = edge.startsWith('min');
-  const current = footprint[edge] ?? (lower ? Infinity : -Infinity);
-  const near = at - radius;
+  const current = footprint[edge];
   // Cheap skip: far inside the box, binary drift cannot matter.
-  if (lower ? near > current + 1e-6 : near < current - 1e-6) return;
-  footprint[edge] = (lower ? Math.min : Math.max)(current, toNumber(minus(at, radius)));
+  if (current !== undefined &&
+      (lower ? at - radius > Number(current) + 1e-6 : at - radius < Number(current) - 1e-6)) return;
+  const reach = minus(at, radius);
+  if (current === undefined || (lower ? minus(current, reach) : minus(reach, current)).units > 0n) {
+    footprint[edge] = text(reach);
+  }
 }
 
 function checkProgram(gcode, profile, bounds) {
@@ -446,8 +465,8 @@ function checkProgram(gcode, profile, bounds) {
 // Zero is the part's front-left, wherever the maker puts it on the bed. A job
 // fits when its footprint is no wider than the travel; the start range is every
 // place, measured from the front-left end of travel, where zero may then go.
-// Fit and startSpotFits are judged on the unrounded bounds. Published numbers
-// are on the 4-decimal grid: the footprint never shrinks, a range never grows.
+// Fit and startSpotFits are judged on the exact bounds. Published numbers are on
+// the 4-decimal grid: the footprint never shrinks, a range never grows.
 function placeFootprint(footprint, { workMm, startSpotMm }) {
   const footprintMm = {};
   const startRangeMm = {};
@@ -455,17 +474,18 @@ function placeFootprint(footprint, { workMm, startSpotMm }) {
   let startSpotFits = true;
   for (const [index, axis] of ['X', 'Y'].entries()) {
     const key = axis.toLowerCase();
-    const min = footprint[`min${axis}`], max = footprint[`max${axis}`], travel = workMm[key];
-    footprintMm[`min${axis}`] = toGrid(decimal(min), false);
-    footprintMm[`max${axis}`] = toGrid(decimal(max), true);
+    const min = decimal(footprint[`min${axis}`]), max = decimal(footprint[`max${axis}`]), travel = workMm[key];
+    footprintMm[`min${axis}`] = publish(min, false);
+    footprintMm[`max${axis}`] = publish(max, true);
     const low = minus(0, min), high = minus(travel, max);
     const span = minus(max, min), overshoot = minus(span, travel);
     if (overshoot.units > 0n) {
-      tooWide.push({ axis, span: toGrid(span, true), travel, overshoot: toGrid(overshoot, true) });
+      tooWide.push({ axis, span: publish(span, true), travel, overshoot: publish(overshoot, true) });
     }
-    startRangeMm[key] = [toGrid(low, true), toGrid(high, false)];
-    // A fit with no grid point inside its range gets the exact ends.
-    if (startRangeMm[key][0] > startRangeMm[key][1]) startRangeMm[key] = [toNumber(low), toNumber(high)];
+    startRangeMm[key] = [publish(low, true), publish(high, false)];
+    // A fit with no grid value inside its range gets the nearest Numbers inside
+    // it. A range narrower than their spacing holds none: low is then above high.
+    if (startRangeMm[key][0] > startRangeMm[key][1]) startRangeMm[key] = [toNumber(low, true), toNumber(high, false)];
     if (startSpotMm !== undefined) {
       startSpotFits &&= minus(startSpotMm[index], low).units >= 0n && minus(high, startSpotMm[index]).units >= 0n;
     }

@@ -4,7 +4,9 @@
 // node engine/test/tabs-legacy-parity.cjs --verify <capture-directory>
 // Low-level: <revision|tip> <capture-directory> [input-triplets] [baseline-directory]
 // Base source is read through git, never by changing the worktree or loading
-// the browser entrypoints. Compare complete file bytes, without normalisation.
+// the browser entrypoints. Compare complete file bytes, except result.json,
+// which is compared as parsed data without `placement` and
+// `inputs.profileSha256`.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
 // The profile's shape differs across the two runs, so its digest and the new
