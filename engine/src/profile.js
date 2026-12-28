@@ -171,10 +171,18 @@ function validateProfile(profile) {
 // One job's safe Z pair, both above the stock top (Z0). The ceiling is set over
 // the spoilboard, so the board's thickness comes off it.
 function jobClearance({ clearanceMm }, thicknessMm) {
-  // Rounding only removes float noise, so a board at the exact limit publishes.
-  const max = Math.round((clearanceMm.ceilingAboveSpoilboardMm - thicknessMm) * 1e6) / 1e6;
+  // Subtracted in decimal. The largest Number at or under that exact value
+  // accepts and refuses the same Numbers as the exact value would.
+  const max = toNumber(minus(clearanceMm.ceilingAboveSpoilboardMm, thicknessMm), false);
   return { min: clearanceMm.aboveStockMm, max };
 }
+
+// The thickest stock the profile allows, for a message: never stated high.
+const mostStockMm = ({ clearanceMm }) =>
+  publish(minus(clearanceMm.ceilingAboveSpoilboardMm, clearanceMm.aboveStockMm), false);
+
+// A minimum height for a writer that states 4 decimals: never written under it.
+const writtenAbove = heightMm => publish(decimal(heightMm), true);
 
 function loadTools(path, { allowIncomplete = false } = {}) {
   const tools = readJson(path);
@@ -524,4 +532,4 @@ function placeFootprint(footprint, { workMm, startSpotMm }) {
   return { placement, tooWide };
 }
 
-module.exports = { loadProfile, validateProfile, jobClearance, loadTools, matchTool, checkProgram, placeFootprint };
+module.exports = { loadProfile, validateProfile, jobClearance, mostStockMm, writtenAbove, loadTools, matchTool, checkProgram, placeFootprint };

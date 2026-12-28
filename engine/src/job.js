@@ -7,7 +7,7 @@ const { createHash } = require('node:crypto');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { readDesign, stockAllowanceUnits, depthFitsStock, MIN_V_DEPTH_MM } = require('./design');
 const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, stockCuttingRadius, cutterGeometry } = require('./cutters');
-const { validateProfile, jobClearance, loadTools, matchTool, checkProgram, placeFootprint } = require('./profile');
+const { validateProfile, jobClearance, mostStockMm, writtenAbove, loadTools, matchTool, checkProgram, placeFootprint } = require('./profile');
 const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
@@ -1148,9 +1148,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   const safeZ = profile && doc ? jobClearance(profile, doc.blank.thicknessMm) : undefined;
   const stockTooThick = safeZ !== undefined && safeZ.max < safeZ.min;
   if (stockTooThick) {
-    const { aboveStockMm, ceilingAboveSpoilboardMm } = profile.clearanceMm;
-    const most = Math.round((ceilingAboveSpoilboardMm - aboveStockMm) * 1e4) / 1e4;
-    report(result, 'stock-over-safe-z', `Stock ${doc.blank.thicknessMm} mm thick leaves no safe Z; this machine profile allows at most ${most} mm`);
+    report(result, 'stock-over-safe-z', `Stock ${doc.blank.thicknessMm} mm thick leaves no safe Z; this machine profile allows at most ${mostStockMm(profile)} mm`);
   }
   const execution = {};
   if (doc?.version === '0.2') {
@@ -1640,7 +1638,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             writtenIds.push(id);
-            let body = channel || release ? holdingBody(channel ?? release, recipe, safeZ.min) : roundover ? roundoverBody(roundover, recipe, Math.max(safeZ.min, recipe.clearanceMm)) : adaptBody(toolpathGcode(output, index, post), recipe,
+            let body = channel || release ? holdingBody(channel ?? release, recipe, writtenAbove(safeZ.min)) : roundover ? roundoverBody(roundover, recipe, Math.max(writtenAbove(safeZ.min), recipe.clearanceMm)) : adaptBody(toolpathGcode(output, index, post), recipe,
               vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined);
             if (startDepth > 0 && !vPaths && !flatPocket) {
               // Retain the checker's ban on subzero rapids. Feed through the

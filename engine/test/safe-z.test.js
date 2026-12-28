@@ -12,6 +12,7 @@ const { tmpdir } = require('node:os');
 const { runDesign } = require('../src/job');
 const { validateProfile, checkProgram } = require('../src/profile');
 const h = require('./support/bowl-data');
+const { holdingDesign, holdingProfile, holdingTools, runHolding } = require('./support/holding-data');
 
 const read = name => JSON.parse(fs.readFileSync(path.join(h.fixtures, name), 'utf8'));
 const safeZ = { aboveStockMm: 12.7, ceilingAboveSpoilboardMm: 63.5 };
@@ -109,6 +110,64 @@ test('a form tool on stock that is too thick names the stock, not its recipe', a
   const doc = bowl();
   doc.blank.thicknessMm = 53.34;
   refuses(await run(t, doc, { tools: [bowlTool(2)] }), 'stock-over-safe-z');
+});
+
+// Every height is judged as written in decimal: nothing is rounded first, and
+// an excess of less than a micrometre is still an excess.
+test('a board 0.0000004 mm too thick for the ceiling is refused', async t => {
+  const out = await run(t, engrave(50.8000004));
+  refuses(out, 'stock-over-safe-z');
+});
+
+test('a park 0.0000004 mm over the ceiling is refused', async t => {
+  const out = await run(t, engrave(19.0500004), { lift: 44.45 });
+  refuses(out, 'program-unsafe');
+  assert.ok(out.result.checks.some(c => /clearance ceiling/.test(c.message)), JSON.stringify(out.result.checks));
+});
+
+test('a park under a ceiling with more than six decimals publishes', async t => {
+  const out = await run(t, engrave(19.05),
+    { clearanceMm: { aboveStockMm: 12.7, ceilingAboveSpoilboardMm: 63.5000004 }, lift: 44.4500003 });
+  publishes(out);
+  assert.match(out.programs[0], /\nG0 Z44\.4500003\nM30/);
+});
+
+test('a board that with the minimum exactly meets the ceiling publishes', async t => {
+  const out = await run(t, engrave(38.0999999),
+    { clearanceMm: { aboveStockMm: 12.7000001, ceilingAboveSpoilboardMm: 50.8 } });
+  publishes(out);
+  assert.deepEqual(travel(out), [12.7000001]);
+});
+
+test('the most the profile allows is never stated higher than it is', async t => {
+  const out = await run(t, engrave(38.1),
+    { clearanceMm: { aboveStockMm: 12.70000001, ceilingAboveSpoilboardMm: 50.8 } });
+  refuses(out, 'stock-over-safe-z');
+  assert.match(out.result.checks.find(c => c.code === 'stock-over-safe-z').message, /at most 38\.0999 mm$/);
+});
+
+test('a form tool recipe clearance 0.0000004 mm over the ceiling is refused', async t => {
+  const doc = bowl();
+  doc.blank.thicknessMm = 19.0500004;
+  refuses(await run(t, doc, { tools: [bowlTool(44.45)] }), 'tool-recipe-incomplete');
+});
+
+test('a form tool recipe clearance exactly at a ceiling with more than six decimals publishes', async t => {
+  const out = await run(t, bowl(),
+    { tools: [bowlTool(44.4500003)], clearanceMm: { aboveStockMm: 12.7, ceilingAboveSpoilboardMm: 63.5000004 } });
+  publishes(out);
+  assert.deepEqual(travel(out), [44.4500003]);
+});
+
+// The channel, roundover and release writers state 4 decimals.
+test('a minimum with more than four decimals is written above it, not below', async t => {
+  const profile = { ...holdingProfile(), clearanceMm: { aboveStockMm: 12.70000004, ceilingAboveSpoilboardMm: 63.5 } };
+  const { result, programs } = await runHolding(t, holdingDesign(), holdingTools(), profile);
+  assert.equal(result.ok, true, JSON.stringify(result.checks));
+  for (const i of [2, 3, 4]) {
+    assert.match(programs[i], /^G0 Z12\.7001$/m, result.files[i].name);
+    assert.doesNotMatch(programs[i], /^G0 Z12\.7000$/m, result.files[i].name);
+  }
 });
 
 test('the old clearance shape is refused by name', async t => {

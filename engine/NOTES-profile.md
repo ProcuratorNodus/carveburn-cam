@@ -104,6 +104,13 @@ below `min` the job refuses `stock-over-safe-z`, naming the thickness and the
 thickest board the profile allows; `max = min` publishes. The ceiling assumes the
 board lies on the spoilboard: a spacer or fixture under it is not counted.
 
+Nothing is rounded before a decision (CB-ENGINE-SAFE-Z-FF). Like the work area,
+each number stands for its shortest decimal form and `ceilingAboveSpoilboardMm - t`
+is subtracted exactly; `max` is the largest double at or under it, which accepts
+and refuses the same heights. The refusal's "at most" figure is rounded down to
+4 decimals. The channel, roundover and release writers state 4 decimals, so they
+round the minimum up.
+
 The old `{ min, max }` shape is refused by name. `jobClearance(profile, t)`
 gives the pair, and `checkProgram` takes it as `clearance`: without it every
 program is refused.
