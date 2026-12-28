@@ -152,7 +152,7 @@ for (const id of ['sienci-longmill-mk2-30x30', 'foxalien-4040-xe']) {
     }
     assert.equal(Object.hasOwn(profile, 'jig'), false);
     assert.equal(Object.hasOwn(profile, 'startSpotMm'), false);
-    for (const value of [profile.clearanceMm, profile.breakthroughMm]) {
+    for (const value of [profile.clearanceMm.aboveStockMm, profile.clearanceMm.ceilingAboveSpoilboardMm, profile.breakthroughMm]) {
       assert.equal(value, 'TODO-from-gSender');
     }
   });
@@ -165,7 +165,7 @@ test('profile verification, settings and digest use the captured snapshot', asyn
   const captured = fs.readFileSync(profilePath);
   const alternate = read(sender);
   alternate.verified = false;
-  alternate.clearanceMm.min = 7;
+  alternate.clearanceMm.aboveStockMm = 7;
   const changed = Buffer.from(JSON.stringify(alternate));
   const original = fs.readFileSync;
   let reads = 0;
@@ -178,7 +178,7 @@ test('profile verification, settings and digest use the captured snapshot', asyn
   assert.equal(result.ok, true, JSON.stringify(result.checks));
   assert.equal(result.inputs.profileSha256, require('node:crypto').createHash('sha256').update(captured).digest('hex'));
   const firstRapid = result.toolpaths[0].moves.find(m => m.kind === 'rapid');
-  assert.equal(firstRapid.points[0][2], JSON.parse(captured).clearanceMm.min);
+  assert.equal(firstRapid.points[0][2], JSON.parse(captured).clearanceMm.aboveStockMm);
   assert.equal(reads, 1);
 });
 

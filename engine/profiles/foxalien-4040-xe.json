@@ -12,7 +12,7 @@
     "xy": "TODO-from-gSender",
     "z": "TODO-from-gSender"
   },
-  "clearanceMm": "TODO-from-gSender",
+  "clearanceMm": { "aboveStockMm": "TODO-from-gSender", "ceilingAboveSpoilboardMm": "TODO-from-gSender" },
   "spindle": {
     "mode": "TODO-from-gSender"
   },

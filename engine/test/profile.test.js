@@ -43,7 +43,7 @@ function refuses(t, loader, data, field) {
 test('loads the sender profile and preserves the synthetic limits and custom post', () => {
   assert.deepEqual(loadProfile(PROFILE_PATH), P);
   assert.deepEqual(P.workMm, { x: 200, y: 200, z: 80 });
-  assert.deepEqual(P.clearanceMm, { min: 3, max: 15 });
+  assert.deepEqual(P.clearanceMm, { aboveStockMm: 3, ceilingAboveSpoilboardMm: 65.8 });
   assert.deepEqual(P.maxFeed, { xy: 2500, z: 750 });
   assert.deepEqual(P.spindle, { mode: 'sender' });
   assert.deepEqual(P.post.extraWords, ['G4']);
@@ -94,7 +94,7 @@ test('refuses a profile with TODO-from-gSender markers and names their fields', 
 
 const requiredNumbers = [
   'workMm.x', 'workMm.y', 'workMm.z', 'maxFeed.xy', 'maxFeed.z',
-  'clearanceMm.min', 'clearanceMm.max', 'breakthroughMm'
+  'clearanceMm.aboveStockMm', 'clearanceMm.ceilingAboveSpoilboardMm', 'breakthroughMm'
 ];
 
 test('refuses missing required fields and names each field', (t) => {
@@ -186,7 +186,7 @@ test('matchTool honors every stated field, inclusive limits and material recipes
 });
 
 const PRE = 'G21\nG90 G94 G17 G54\n';
-const B = { minZ: -3 };
+const B = { minZ: -3, clearance: { min: 3, max: 15 } };
 
 // A program must end with M2 or M30, last. Add one unless the case has its own.
 function good(gcode, profile = P) {

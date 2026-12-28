@@ -66,7 +66,7 @@ measured from the front-left end of travel and inside it. To find it, jog to the
 front-left end of travel and zero X and Y, jog to the usual spot, and read the
 work position. It is not needed to verify a profile.
 
-`checkProgram(text, profile, { minZ, tool, footprint })` grows the caller's
+`checkProgram(text, profile, { minZ, clearance, tool, footprint })` grows the caller's
 `footprint` object (`minX`, `maxX`, `minY`, `maxY`, in program coordinates) by
 every move's two ends, rapids included; a move below stock top is widened by the
 cutter radius at its deepest end. It no longer refuses any X or Y by itself. A
@@ -88,10 +88,25 @@ the room: the footprint and a refusal's span and overshoot are rounded out to 4
 decimals (an overshoot is never 0), and a start range is rounded in (low end up,
 high end down). When no 4-decimal value lies inside an axis's range, that axis
 gets the nearest doubles inside it. A range narrower than the spacing of doubles
-holds none: it is published with its low end above its high end, for example
-`[41.00000000000001, 41]`, so no published start is accepted although the job
-fits. `startSpotFits` can be true for a spot less than 0.0001 mm outside the
+holds none: no start can be stated, so the job is refused `outside-work-area`
+with the exact range in its message (CB-ENGINE-WORK-AREA-FF run 3). `startSpotFits` can be true for a spot less than 0.0001 mm outside the
 published range: it is still inside the true one.
+
+## Safe Z per job (CB-ENGINE-SAFE-Z)
+
+`clearanceMm` is `{ aboveStockMm, ceilingAboveSpoilboardMm }`, both positive.
+Program Z0 is the stock top. Rapids move `aboveStockMm` above it (a form tool
+moves at its recipe clearance when that is higher), and no move goes higher than
+`ceilingAboveSpoilboardMm` over the spoilboard. For a board `t` mm thick
+(`blank.thicknessMm`), the job's pair above the stock top is
+`min = aboveStockMm` and `max = ceilingAboveSpoilboardMm - t`. When `max` is
+below `min` the job refuses `stock-over-safe-z`, naming the thickness and the
+thickest board the profile allows; `max = min` publishes. The ceiling assumes the
+board lies on the spoilboard: a spacer or fixture under it is not counted.
+
+The old `{ min, max }` shape is refused by name. `jobClearance(profile, t)`
+gives the pair, and `checkProgram` takes it as `clearance`: without it every
+program is refused.
 
 ## Verification and provenance (CB-S1E)
 

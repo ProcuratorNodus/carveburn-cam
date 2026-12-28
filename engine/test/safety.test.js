@@ -115,13 +115,13 @@ test('R-02: an assembled start snippet using a listed safe word passes the check
   const post = { ...P.post, startGcode: 'G90 G94 G17 G54\nM8\nG4 P1', endGcode: 'M9\nM30', extraWords: ['G4', 'M8', 'M9'] };
   const profile = { ...P, post };
   const text = assembleProgram(['G0 Z5\nG1 Z-1 F300\nG0 Z5\n'], post, '2026-12-18');
-  assert.deepEqual(checkProgram(text, profile, { minZ: -1 }), { ok: true, errors: [] });
+  assert.deepEqual(checkProgram(text, profile, { clearance: { min: 3, max: 15 }, minZ: -1 }), { ok: true, errors: [] });
 });
 
 test('R-02: the checker itself ignores an unsafe extra word placed in the profile object', () => {
   for (const word of ['G10', 'G93', 'M4']) {
     const profile = { ...P, post: { ...P.post, extraWords: ['G4', word] } };
-    const result = checkProgram('G21\nG90 G94 G17 G54\n' + word + '\nG0 Z5\nM30\n', profile, { minZ: -3 });
+    const result = checkProgram('G21\nG90 G94 G17 G54\n' + word + '\nG0 Z5\nM30\n', profile, { clearance: { min: 3, max: 15 }, minZ: -3 });
     assert.equal(result.ok, false, word);
   }
 });
@@ -138,12 +138,12 @@ test('R-03: M30 in the start snippet gives program-unsafe and result.json only',
 test('R-03: the checker refuses any block after M2 or M30, and a program that never ends', () => {
   const pre = 'G21\nG90 G94 G17 G54\n';
   for (const end of ['M2', 'M30']) {
-    const result = checkProgram(pre + 'G0 Z5\n' + end + '\nG0 Z6\n', P, { minZ: -3 });
+    const result = checkProgram(pre + 'G0 Z5\n' + end + '\nG0 Z6\n', P, { clearance: { min: 3, max: 15 }, minZ: -3 });
     assert.equal(result.ok, false);
     assert.ok(result.errors.some(error => /^Line 5:.*after program end/.test(error)), result.errors.join('|'));
-    assert.equal(checkProgram(pre + 'G0 Z5\n' + end + '\n; done\n(bye)\n\n', P, { minZ: -3 }).ok, true);
+    assert.equal(checkProgram(pre + 'G0 Z5\n' + end + '\n; done\n(bye)\n\n', P, { clearance: { min: 3, max: 15 }, minZ: -3 }).ok, true);
   }
-  const open = checkProgram(pre + 'G0 Z5\n', P, { minZ: -3 });
+  const open = checkProgram(pre + 'G0 Z5\n', P, { clearance: { min: 3, max: 15 }, minZ: -3 });
   assert.equal(open.ok, false);
   assert.ok(open.errors.some(error => /^Line \d+:.*M2 or M30/.test(error)));
 });

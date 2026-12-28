@@ -52,7 +52,7 @@ function run(t, layer, library = toolsWithTwo) {
     const machine = loadProfile(profilePath);
     const minZ = -(layer.through ? doc.blank.thicknessMm + machine.breakthroughMm : layer.depthMm);
     for (const { name } of result.files) {
-      const checked = checkProgram(fs.readFileSync(join(dir, name), 'utf8'), machine, { minZ });
+      const checked = checkProgram(fs.readFileSync(join(dir, name), 'utf8'), machine, { clearance: { min: 3, max: 15 }, minZ });
       assert.equal(checked.ok, true, JSON.stringify(checked.errors));
     }
   }

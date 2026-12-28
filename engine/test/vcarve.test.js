@@ -154,7 +154,7 @@ test('V-carve job emits checked flat, V, flat files, correct floor boundary and 
   assert.equal(result.layers[0].uses.length, 2);
   assert.deepEqual(result.layers[0].uses.map(u => u.role), ['floor', 'v']);
   for (const file of result.files) {
-    const checked = checkProgram(fs.readFileSync(path.join(dir, file.name), 'utf8'), profile, { minZ: -51.3 });
+    const checked = checkProgram(fs.readFileSync(path.join(dir, file.name), 'utf8'), profile, { clearance: { min: 3, max: 15 }, minZ: -51.3 });
     assert.equal(checked.ok, true, checked.errors.join('\n'));
   }
   const flatPoints = result.toolpaths[0].moves.filter(m => m.kind === 'cut').flatMap(m => m.points).filter(p => p[2] === -3);
@@ -195,7 +195,7 @@ test('V wedge keeps changing Z in the checked final program moves', async t => {
   });
   assert.equal(result.ok, true, JSON.stringify(result.checks));
   const program = fs.readFileSync(path.join(dir, result.files[0].name), 'utf8');
-  assert.equal(checkProgram(program, profile, { minZ: -6 }).ok, true);
+  assert.equal(checkProgram(program, profile, { clearance: { min: 3, max: 15 }, minZ: -6 }).ok, true);
   let position = [0, 0, 0], feed = 0;
   for (const rawBlock of program.split('\n')) {
     const block = rawBlock.trim();
@@ -475,7 +475,7 @@ for (const [name, geometry] of [['square bar', squareBar], ['square O', squareO]
     assert.equal(result.ok,true,JSON.stringify(result.checks));
     assert.deepEqual(result.files.map(f=>f.tool.kind),['flat','v','flat']);
     const text = fs.readFileSync(path.join(dir,result.files[1].name),'utf8');
-    assert.equal(checkProgram(text,profile,{minZ:-3}).ok,true);
+    assert.equal(checkProgram(text,profile,{clearance: { min: 3, max: 15 }, minZ:-3}).ok,true);
     let position=[0,0,0],feed=0;
     for(const block of text.split('\n')) {
       if(!/^G[01]\b/.test(block))continue;
@@ -588,7 +588,7 @@ test('CB-V4 published square floor avoids a separate plunge for every cleanup ro
   assert.equal(result.ok, true, JSON.stringify(result.checks));
   const file = result.files.find(f => f.tool.kind === 'v');
   const text = fs.readFileSync(path.join(dir,file.name), 'utf8');
-  assert.equal(checkProgram(text,profile,{minZ:-3}).ok,true);
+  assert.equal(checkProgram(text,profile,{clearance: { min: 3, max: 15 }, minZ:-3}).ok,true);
   const entries = (text.match(/Direct Plunge/g) ?? []).length;
   t.diagnostic(`V entries: ${entries}`);
   assert.ok(entries < 80, `excessive cleanup entries: ${entries}`);

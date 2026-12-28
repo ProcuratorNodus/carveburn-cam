@@ -1,8 +1,8 @@
 {
-  "revision": "CB-ENGINE-WORK-AREA-FF",
+  "revision": "CB-ENGINE-SAFE-Z",
   "sha256": {
-    "channel-skin-result.json": "f7500fc92140c7983d1d9de61b68bc8c4fafe7f8f8af8020a009d2de7c7c4a37",
-    "channel-skin-small-result.json": "6abd199138681b4bae31de6b9c011ad2ba94612ab8c3b5e61a919506ca4e7b15",
-    "legacy-refusal-result.json": "96226ac46dd6abccc61c40625750dc4cfb01787c643ea663e6f0964e664add9c"
+    "channel-skin-result.json": "7c644d0ca49e1a8efa72261fde15f86d8eb4172f3b67554153ae62cd63c04b03",
+    "channel-skin-small-result.json": "bab1ede1e93d3c95577b95ff5ad86bd0cd7ae456d47358cab0259168f60efd74",
+    "legacy-refusal-result.json": "e5f313948b1b537a1e91c51f8c5307cc1ef36ab2b14618537f3dc9b440d233bb"
   }
 }

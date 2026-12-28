@@ -9,7 +9,7 @@
   "controller": "grblHAL",
   "workMm": { "x": 200, "y": 200, "z": 80 },
   "maxFeed": { "xy": 2500, "z": 750 },
-  "clearanceMm": { "min": 3, "max": 15 },
+  "clearanceMm": { "aboveStockMm": 3, "ceilingAboveSpoilboardMm": 65.8 },
   "spindle": { "mode": "sender" },
   "breakthroughMm": 0.5,
   "post": {
