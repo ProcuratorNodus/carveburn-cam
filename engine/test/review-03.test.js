@@ -108,7 +108,7 @@ test('B3 shallow V radius is depth-resolved; work bounds also include sweep; 0.1
   const nc = z => `G21\nG90 G94 G17 G54\nG0 Z3\nG0 X59 Y0\nG1 F100 Z${z}\nG1 X59 Y1\nG0 Z3\nM30`;
   const span = (z, cutter) => {
     const footprint = {};
-    assert.equal(checkProgram(nc(z), profile, { minZ: -10, tool: cutter, footprint }).ok, true);
+    assert.equal(checkProgram(nc(z), profile, { clearance: { min: 3, max: 15 }, minZ: -10, tool: cutter, footprint }).ok, true);
     return footprint.maxX;
   };
   assert.ok(Math.abs(span(-0.1, tool) - (59 + 0.1 * Math.tan(Math.PI / 6))) < 1e-9);
@@ -117,9 +117,11 @@ test('B3 shallow V radius is depth-resolved; work bounds also include sweep; 0.1
 });
 test('B4 excessive recipe clearance is named; sender clearance is at least profile minimum', async t => {
   const tool = h.bowlTool(x => { x.materials.maple.clearanceMm = 16; });
-  refused(await run(t, h.designFor(h.circle(30)), [tool]), 'tool-recipe-incomplete');
+  // designFor's board is 25.4 mm, so this job's ceiling is 15 over the stock top.
+  const ceiling = p => { p.clearanceMm.ceilingAboveSpoilboardMm = 40.4; };
+  refused(await run(t, h.designFor(h.circle(30)), [tool], ceiling), 'tool-recipe-incomplete');
   tool.materials.maple.clearanceMm = 2;
-  const r = await run(t, h.designFor(h.circle(30)), [tool]);
+  const r = await run(t, h.designFor(h.circle(30)), [tool], ceiling);
   assert.equal(r.result.ok, true);
   assert.ok(r.nc.flatMap(segments).filter(s => s.mode === 0 && (s.p[0] !== s.q[0] || s.p[1] !== s.q[1]))
     .every(s => s.p[2] >= 3 && s.q[2] >= 3));

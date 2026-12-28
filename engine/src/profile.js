@@ -59,6 +59,10 @@ function validateProfile(profile) {
   requireObject(profile, 'profile');
   // Named before the TODO scan, so an old placeholder profile hears the real reason.
   if (Object.hasOwn(profile, 'jig')) throw new Error('jig was replaced by startSpotMm');
+  // Named before the TODO scan too: a ceiling over the stock top is not converted.
+  if (['min', 'max'].some(key => Object.hasOwn(profile.clearanceMm ?? {}, key))) {
+    throw new Error('clearanceMm is now {aboveStockMm, ceilingAboveSpoilboardMm}');
+  }
   refuseTodo(profile);
   if (profile.minWebMm !== undefined && !(Number.isFinite(profile.minWebMm) && profile.minWebMm > 0)) throw new Error('minWebMm must be positive mm');
   if (profile.fillPolicy !== undefined) {
@@ -118,8 +122,10 @@ function validateProfile(profile) {
     });
   }
   const clearance = requireObject(profile.clearanceMm, 'clearanceMm');
-  requireFinite(clearance.min, 'clearanceMm.min');
-  requireFinite(clearance.max, 'clearanceMm.max');
+  for (const field of ['aboveStockMm', 'ceilingAboveSpoilboardMm']) {
+    requireFinite(clearance[field], `clearanceMm.${field}`);
+    if (clearance[field] <= 0) throw new Error(`clearanceMm.${field} must be positive`);
+  }
   requireFinite(profile.breakthroughMm, 'breakthroughMm');
   if (profile.breakthroughMm < 0) throw new Error('breakthroughMm must not be negative');
 
@@ -160,6 +166,14 @@ function validateProfile(profile) {
   });
 
   return profile;
+}
+
+// One job's safe Z pair, both above the stock top (Z0). The ceiling is set over
+// the spoilboard, so the board's thickness comes off it.
+function jobClearance({ clearanceMm }, thicknessMm) {
+  // Rounding only removes float noise, so a board at the exact limit publishes.
+  const max = Math.round((clearanceMm.ceilingAboveSpoilboardMm - thicknessMm) * 1e6) / 1e6;
+  return { min: clearanceMm.aboveStockMm, max };
 }
 
 function loadTools(path, { allowIncomplete = false } = {}) {
@@ -276,7 +290,11 @@ function checkProgram(gcode, profile, bounds) {
       plannedRpm < profile.spindle.minRpm || plannedRpm > profile.spindle.maxRpm)) {
     errors.push('File planned rpm must be a positive finite number within spindle.minRpm/maxRpm');
   }
-  const clearance = profile.clearanceMm;
+  // The job's own pair, from jobClearance. Without it nothing would be bounded.
+  const clearance = bounds.clearance ?? {};
+  if (!Number.isFinite(clearance.min) || !Number.isFinite(clearance.max)) {
+    errors.push('File clearance requires a finite minimum and ceiling for this job');
+  }
   const footprint = bounds.footprint;
   let position = { X: 0, Y: 0, Z: 0 };
   let firstMotion = true;
@@ -424,4 +442,4 @@ function placeFootprint(footprint, { workMm, startSpotMm }) {
   return { placement, tooWide };
 }
 
-module.exports = { loadProfile, validateProfile, loadTools, matchTool, checkProgram, placeFootprint };
+module.exports = { loadProfile, validateProfile, jobClearance, loadTools, matchTool, checkProgram, placeFootprint };

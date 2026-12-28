@@ -11,17 +11,7 @@ const { tabs, shift, cut, design, notch, slots, bridge, circle } = require('./su
 const { segments, raster } = require('./support/emitted-flat-oracle');
 const run = (t,d,tools = holdingTools()) => runHolding(t,d,tools,holdingProfile());
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-// The golden hashes were recorded with a jig in the profile. Put that profile's
-// digest back and drop the new placement block: no other byte may differ.
-function beforeWorkArea(dir, profile = holdingProfile(), restore = () => {}) {
-  const result = JSON.parse(fs.readFileSync(path.join(dir,'result.json')));
-  restore(result);
-  delete result.placement;
-  const jig = {originMm:[100,100],xyWindowMm:{minX:-60,maxX:60,minY:-60,maxY:60}};
-  result.inputs.profileSha256 = sha256(JSON.stringify(Object.fromEntries(Object.entries(profile)
-    .flatMap(([key,value]) => key === 'maxFeed' ? [[key,value],['jig',jig]] : [[key,value]]))));
-  return JSON.stringify(result,null,2) + '\n';
-}
+const resultSha256 = dir => sha256(fs.readFileSync(path.join(dir,'result.json')));
 function refuses(o,code,layer) {
   assert.equal(o.result.ok,false,JSON.stringify(o.result.checks));
   assert.ok(o.result.checks.some(c => c.code === code && (!layer || c.layer === layer)),JSON.stringify(o.result.checks));
@@ -145,15 +135,7 @@ test('legacy no-through refusal result is byte-identical including diagnostic or
     {id:'tiny',operation:'profile',side:'inside',depthMm:1,tool:{kind:'flat',diameterMm:6.35},geometry:[shift(circle(1,96),25)]}];
   const profile = holdingProfile(); profile.post.startGcode += '\nG0 X1000 Z5';
   const o = await runHolding(t,d,holdingTools(),profile); refuses(o,'feature-narrower-than-tool');
-  // The one intended difference: the jig window's per-line refusals are gone,
-  // and one outside-work-area check, last, says the start snippet is too wide.
-  const windowRefusals = result => {
-    const wide = result.checks.pop();
-    assert.equal(wide.code,'outside-work-area');
-    result.checks.splice(2,0,...[4,10,11].map(line => ({code:'program-unsafe',severity:'error',
-      message:`File 1: Line ${line}: XY outside the jig window`})));
-  };
-  assert.equal(sha256(beforeWorkArea(o.dir,profile,windowRefusals)), channelResults.sha256['legacy-refusal-result.json']);
+  assert.equal(resultSha256(o.dir), channelResults.sha256['legacy-refusal-result.json']);
 });
 for (const small of [false,true]) test(`channel-skin result is byte-identical: ${small ? 'v02_channel_skin_small' : 'v02_channel_skin'}`,async t => {
   const d = holdingDesign();
@@ -165,5 +147,5 @@ for (const small of [false,true]) test(`channel-skin result is byte-identical: $
   const o = await run(t,d); publishes(o);
   assert.equal(Object.hasOwn(o.result,'freedRegions'),false);
   const name = small ? 'channel-skin-small-result.json' : 'channel-skin-result.json';
-  assert.equal(sha256(beforeWorkArea(o.dir)), channelResults.sha256[name],`complete result.json bytes must match ${channelResults.revision}`);
+  assert.equal(resultSha256(o.dir), channelResults.sha256[name],`complete result.json bytes must match ${channelResults.revision}`);
 });

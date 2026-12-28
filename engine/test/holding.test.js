@@ -174,7 +174,7 @@ test('channel roundover b=3.5 writes tip Z, clears rapids and preserves skin unt
         if (word) next[i]=Number(word[1]);
       }
       if (/^G0\b/.test(code) && (next[0]!==previous[0] || next[1]!==previous[1])) {
-        assert.ok(Math.min(previous[2],next[2])>=profile.clearanceMm.min);
+        assert.ok(Math.min(previous[2],next[2])>=profile.clearanceMm.aboveStockMm);
         laterals++;
       }
       previous=next;

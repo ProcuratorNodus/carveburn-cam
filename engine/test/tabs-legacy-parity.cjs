@@ -72,6 +72,9 @@ async function main([revision,out,inputs,baseline]) {
       const profile=JSON.parse(fs.readFileSync(args.profilePath));
       profile.jig={originMm:[profile.workMm.x/2,profile.workMm.y/2],xyWindowMm:{minX:-220,maxX:220,minY:-220,maxY:220}};
       delete profile.startSpotMm;
+      const {aboveStockMm,ceilingAboveSpoilboardMm}=profile.clearanceMm;
+      const {thicknessMm}=JSON.parse(fs.readFileSync(args.designPath)).blank;
+      profile.clearanceMm={min:aboveStockMm,max:Math.round((ceilingAboveSpoilboardMm-thicknessMm)*1e6)/1e6};
       args.profilePath=path.join(out,name+'.base-profile.json');
       fs.writeFileSync(args.profilePath,JSON.stringify(profile));
     }

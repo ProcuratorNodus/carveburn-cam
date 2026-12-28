@@ -1,8 +1,8 @@
 {
-  "revision": "dc41f16",
+  "revision": "CB-ENGINE-SAFE-Z",
   "sha256": {
-    "channel-skin-result.json": "447c4d26320bbfd19b6e51e652775a3ce596fe6645868f361acd4b2091188db9",
-    "channel-skin-small-result.json": "7080aeb9b5173ab1a319294f33c39604f3d4a2e1e0e47d603a7b2533312bd566",
-    "legacy-refusal-result.json": "5597329226fcc87029925d4ad0fcd2d9fb7c953573daecfb40aa49ac5abeb633"
+    "channel-skin-result.json": "7c644d0ca49e1a8efa72261fde15f86d8eb4172f3b67554153ae62cd63c04b03",
+    "channel-skin-small-result.json": "bab1ede1e93d3c95577b95ff5ad86bd0cd7ae456d47358cab0259168f60efd74",
+    "legacy-refusal-result.json": "e5f313948b1b537a1e91c51f8c5307cc1ef36ab2b14618537f3dc9b440d233bb"
   }
 }

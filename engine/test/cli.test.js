@@ -92,7 +92,7 @@ test('ACCEPT passes, with checked depths, rapid targets, input and file digests'
     const bytes = nc(dir, file.name);
     assert.equal(file.sha256, sha(bytes));
     assert.ok(file.estimateMin > 0);
-    assert.ok(checkProgram(bytes.toString(), loadProfile(sender), { minZ: minZ[i] }).ok);
+    assert.ok(checkProgram(bytes.toString(), loadProfile(sender), { clearance: { min: 3, max: 15 }, minZ: minZ[i] }).ok);
     const toolpath = result.toolpaths[i];
     assert.equal(toolpath.file, i + 1);
     for (const move of toolpath.moves) {
@@ -172,7 +172,7 @@ test('sender-mode programs use the profile snippets without spindle words or fix
     assert.deepEqual(lines.slice(0, 2), ['G21', 'G90 G94 G17 G54']);
     assert.equal(lines.at(-1), 'M30');
     assert.ok(lines.every(line => !/\b(?:S[\d.+-]|M[35]\b|G4\s+P8\b)/.test(line)));
-    assert.ok(checkProgram(text, loadProfile(sender), { minZ: minZ[i] }).ok);
+    assert.ok(checkProgram(text, loadProfile(sender), { clearance: { min: 3, max: 15 }, minZ: minZ[i] }).ok);
   }
 });
 
@@ -185,7 +185,7 @@ test('program-mode programs start the configured spindle once, dwell and stop be
     assert.deepEqual(lines.slice(-2), ['M5', 'M30']);
     assert.equal(lines.filter(line => /\b(?:M3\b|S\d)/.test(line)).length, 1);
     assert.equal(lines.filter(line => /^G4\b/.test(line)).length, 1);
-    assert.ok(checkProgram(text, loadProfile(program), { minZ: minZ[i] }).ok);
+    assert.ok(checkProgram(text, loadProfile(program), { clearance: { min: 3, max: 15 }, minZ: minZ[i] }).ok);
   }
 });
 
@@ -259,7 +259,7 @@ test('a custom post and rapid rate are included in the checked program and estim
   assert.deepEqual(lines.slice(0, 5), ['G21', 'G90 G94 G17 G54', 'M8', 'g0z3', 'M3 S18000']);
   assert.deepEqual(lines.slice(-3), ['M5', 'M9', 'M30']);
   assert.ok(!lines.some(line => /^G4\b/.test(line)));
-  assert.ok(checkProgram(text, loadProfile(profile), { minZ: -1 }).ok);
+  assert.ok(checkProgram(text, loadProfile(profile), { clearance: { min: 3, max: 15 }, minZ: -1 }).ok);
   const cut = result.toolpaths[0].moves.filter(move => move.kind === 'cut').flatMap(move => move.points);
   assert.deepEqual(cut, [[0, 0, -1], [3, 0, -1], [3, 4, -1]]);
   const expected = 10 / 600 + 1 / 250 + 7 / 900;
@@ -300,7 +300,7 @@ test('pocket, profile-on, drill, inside profile and through cut obey stages and 
   assert.ok(cutout.some(point => point[2] === -19.55) && cutout.some(point => point[2] === -17.05));
   for (const [i, file] of result.files.entries()) {
     assert.ok(checkProgram(nc(dir, file.name).toString(), loadProfile(sender),
-      { minZ: [-1.5, -2.5, -2, -19.55][i] }).ok);
+      { clearance: { min: 3, max: 15 }, minZ: [-1.5, -2.5, -2, -19.55][i] }).ok);
   }
 });
 
@@ -367,7 +367,7 @@ test('curved ACCEPT publishes checked programs with the name on the top arc', t 
   assert.equal(result.toolpaths.length, 2);
   for (const [i, file] of result.files.entries()) {
     const text = nc(dir, file.name).toString();
-    const checked = checkProgram(text, loadProfile(sender), { minZ: minZ[i] });
+    const checked = checkProgram(text, loadProfile(sender), { clearance: { min: 3, max: 15 }, minZ: minZ[i] });
     assert.ok(checked.ok, JSON.stringify(checked));
     assert.ok(body(text).every(line => !/\b(?:S[\d.+-]|M[35]\b)/.test(line)));
     const toolpath = result.toolpaths[i];
@@ -461,7 +461,7 @@ for (const [layout, libraryPath, toolId, diameterMm, refusalCode] of [
     assert.equal(result.toolpaths.length, 2);
     for (const [i, file] of result.files.entries()) {
       const text = nc(dir, file.name).toString();
-      const checked = checkProgram(text, profile, { minZ: depths[i] });
+      const checked = checkProgram(text, profile, { clearance: { min: 3, max: 15 }, minZ: depths[i] });
       assert.ok(checked.ok, JSON.stringify(checked));
       assert.ok(body(text).every(line => !/\b(?:S[\d.+-]|M[35]\b)/.test(line)));
       const toolpath = result.toolpaths[i];

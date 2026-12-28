@@ -84,7 +84,7 @@ test('two bits publish their own recipe RPM, dwell, final stop and result RPM', 
     assert.equal((text.match(/^G4 P/gm) ?? []).length, 1);
     assert.match(text, /M5\n\nM30$/);
     assert.ok(text.indexOf('M3 S') < text.search(/G1\b/));
-    const bounds = { minZ: i === 0 ? -1.5 : -19.55, rpm };
+    const bounds = { minZ: i === 0 ? -1.5 : -19.55, rpm, clearance: { min: 3, max: 15 } };
     assert.equal(checkProgram(text, recipeProfile(), bounds).ok, true);
     assert.equal(checkProgram(text, recipeProfile(), { ...bounds, rpm: value.result.files[1 - i].rpm }).ok, false);
   }
@@ -132,7 +132,7 @@ for (const rpm of [12000, 21001]) test(`form-tool recipe RPM ${rpm} uses the sam
 
 const good = 'G21\nG90 G94 G17 G54\nM3 S11000\nG4 P2\nG0 Z3\nG1 F200 Z-1\nX1\nG0 Z3\nM5\nM30';
 test('recipe checker accepts only the independently supplied file RPM', () => {
-  assert.deepEqual(checkProgram(good, recipeProfile(), { minZ: -1, rpm: 11000 }), { ok: true, errors: [] });
+  assert.deepEqual(checkProgram(good, recipeProfile(), { clearance: { min: 3, max: 15 }, minZ: -1, rpm: 11000 }), { ok: true, errors: [] });
 });
 for (const [label, mutate] of [
   ['another in-range speed', s => s.replace('S11000', 'S15000')],
@@ -143,18 +143,18 @@ for (const [label, mutate] of [
   ['M5 before a modal cut', s => s.replace('\nX1', '\nM5\nX1')],
   ['speed changed before a modal cut', s => s.replace('\nX1', '\nS15000\nX1')]
 ]) test(`recipe checker refuses ${label} with a line-numbered planned-RPM diagnostic`, () => {
-  const checked = checkProgram(mutate(good), recipeProfile(), { minZ: -1, rpm: 11000 });
+  const checked = checkProgram(mutate(good), recipeProfile(), { clearance: { min: 3, max: 15 }, minZ: -1, rpm: 11000 });
   assert.equal(checked.ok, false);
   assert.ok(checked.errors.some(e => /^Line \d+: Cut requires M3 at S11000$/.test(e)), checked.errors.join('\n'));
 });
 test('recipe checker refuses a file with no G4 dwell between M3 and the first cut', () => {
-  const checked = checkProgram(good.replace('G4 P2\n', ''), recipeProfile(), { minZ: -1, rpm: 11000 });
+  const checked = checkProgram(good.replace('G4 P2\n', ''), recipeProfile(), { clearance: { min: 3, max: 15 }, minZ: -1, rpm: 11000 });
   assert.equal(checked.ok, false);
   assert.ok(checked.errors.some(e => /^Line \d+: Cut requires G4 P2 after M3$/.test(e)), checked.errors.join('\n'));
 });
 for (const rpm of [undefined, null, '11000', NaN, Infinity, 0, 7999, 21001]) {
   test(`recipe checker refuses missing or invalid planned RPM ${String(rpm)}`, () => {
-    const checked = checkProgram(good, recipeProfile(), { minZ: -1, rpm });
+    const checked = checkProgram(good, recipeProfile(), { clearance: { min: 3, max: 15 }, minZ: -1, rpm });
     assert.equal(checked.ok, false);
     assert.ok(checked.errors.some(e => /planned rpm/i.test(e)), checked.errors.join('\n'));
   });

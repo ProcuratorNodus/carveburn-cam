@@ -7,7 +7,7 @@ const { createHash } = require('node:crypto');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { readDesign, stockAllowanceUnits, depthFitsStock, MIN_V_DEPTH_MM } = require('./design');
 const { validateToolModel, isFormTool, validateCutter, validateCutterRecipe, stockCuttingRadius, cutterGeometry } = require('./cutters');
-const { validateProfile, loadTools, matchTool, checkProgram, placeFootprint } = require('./profile');
+const { validateProfile, jobClearance, loadTools, matchTool, checkProgram, placeFootprint } = require('./profile');
 const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
@@ -38,7 +38,7 @@ const vCarveErrors = new Set(['vcarve-coverage-insufficient', 'field-invalid', '
   'floor-carve-outside-flat', 'floor-reference-invalid', 'operation-not-supported', 'sequence-invalid',
   'feature-narrower-than-tool', 'floor-coverage-insufficient', 'bowl-depth-below-radius', 'tool-reach-insufficient',
   'tool-envelope-collision', 'edge-inaccessible', 'edge-boundary-mismatch', 'tool-recipe-incomplete', 'tool-geometry-incomplete',
-  'holding-region-removed', 'geometry-outside-blank', 'part-unretained', 'tab-place-unsound', 'outside-work-area']);
+  'holding-region-removed', 'geometry-outside-blank', 'part-unretained', 'tab-place-unsound', 'outside-work-area', 'stock-over-safe-z']);
 const generationErrorCode = error => vCarveErrors.has(error.code) ? error.code : 'program-unsafe';
 
 function report(result, code, message, layer, severity = 'error', at) {
@@ -127,7 +127,7 @@ function drillSquare([x, y]) {
   return { closed: true, points: [[x - d, y - d], [x + d, y - d], [x + d, y + d], [x - d, y + d]] };
 }
 
-function camFor(layer, tool, recipe, profile, depth, tabTop) {
+function camFor(layer, tool, recipe, profile, safeZ, depth, tabTop) {
   return {
     camOperation: operationFor(layer),
     camToolDia: tool.diameterMm,
@@ -137,7 +137,7 @@ function camFor(layer, tool, recipe, profile, depth, tabTop) {
     camZDepth: depth, // The worker takes positive depth and emits negative Z.
     camFeedrate: recipe.feed,
     camPlungerate: recipe.plunge,
-    camZClearance: isFormTool(tool) ? Math.max(profile.clearanceMm.min, recipe.clearanceMm) : profile.clearanceMm.min,
+    camZClearance: isFormTool(tool) ? Math.max(safeZ.min, recipe.clearanceMm) : safeZ.min,
     camSpindleRpm: isFormTool(tool) || profile.spindle.mode === 'recipe' ? recipe.rpm : profile.spindle.rpm ?? 0,
     tRampPlunge: 'No',
     // The legacy worker measures tab depth upward from the final pass.
@@ -1145,6 +1145,13 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     return refuseDestination(result);
   }
   if (doc) result.layers = doc.layers.map(({ id }) => ({ id, uses: [] }));
+  const safeZ = profile && doc ? jobClearance(profile, doc.blank.thicknessMm) : undefined;
+  const stockTooThick = safeZ !== undefined && safeZ.max < safeZ.min;
+  if (stockTooThick) {
+    const { aboveStockMm, ceilingAboveSpoilboardMm } = profile.clearanceMm;
+    const most = Math.round((ceilingAboveSpoilboardMm - aboveStockMm) * 1e4) / 1e4;
+    report(result, 'stock-over-safe-z', `Stock ${doc.blank.thicknessMm} mm thick leaves no safe Z; this machine profile allows at most ${most} mm`);
+  }
   const execution = {};
   if (doc?.version === '0.2') {
     for (const layer of doc.layers) if (['bowl-pocket', 'edge-roundover', 'perimeter-channel'].includes(layer.operation)) {
@@ -1161,7 +1168,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           admitted = validateCutterRecipe(tool, doc.blank.material);
           // Fixed program mode still authorizes only its one machine RPM.
           // Recipe mode checks every planned tool against its range below.
-          if (profile && (admitted.clearanceMm > profile.clearanceMm.max ||
+          if (profile && ((!stockTooThick && admitted.clearanceMm > safeZ.max) ||
               (profile.spindle.mode === 'program' && admitted.rpm !== profile.spindle.rpm))) {
             throw Object.assign(new Error('Recipe clearance or RPM conflicts with the machine profile'), { code: 'tool-recipe-incomplete' });
           }
@@ -1442,7 +1449,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           parts.push('M5\n');
         }
         const text = assembleProgram(parts, post, stamp ?? doc.createdAt);
-        const checked = checkProgram(text, profile, { minZ, footprint, tool: jobs.get(file.layerIds[0]).tool, ...(recipeSpindle ? { rpm } : {}) });
+        const checked = checkProgram(text, profile, { minZ, clearance: safeZ, footprint, tool: jobs.get(file.layerIds[0]).tool, ...(recipeSpindle ? { rpm } : {}) });
         if (!checked.ok) {
           for (const message of checked.errors) report(result, 'program-unsafe', 'File ' + file.file + ': ' + message);
           return;
@@ -1492,7 +1499,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             const tabTop = layer.tabs ? tabTopFor(layer, doc.blank.thicknessMm) : 0;
             if (!validateTabs(result, layer, doc.blank.thicknessMm, depth, tabTop)) continue;
             const paths = layer.operation === 'drill' ? layer.geometry.map(drillSquare) : layer.geometry;
-            const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, relativeDepth, tabTop), legacy.THREE);
+            const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, safeZ, relativeDepth, tabTop), legacy.THREE);
             let output;
             if (roundover) {
               request.userData.inflated = roundoverGroup(roundover, legacy.THREE);
@@ -1633,7 +1640,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             writtenIds.push(id);
-            let body = channel || release ? holdingBody(channel ?? release, recipe, profile.clearanceMm.min) : roundover ? roundoverBody(roundover, recipe, Math.max(profile.clearanceMm.min, recipe.clearanceMm)) : adaptBody(toolpathGcode(output, index, post), recipe,
+            let body = channel || release ? holdingBody(channel ?? release, recipe, safeZ.min) : roundover ? roundoverBody(roundover, recipe, Math.max(safeZ.min, recipe.clearanceMm)) : adaptBody(toolpathGcode(output, index, post), recipe,
               vPaths ? Math.min(recipe.plunge, profile.maxFeed.z) : undefined);
             if (startDepth > 0 && !vPaths && !flatPocket) {
               // Retain the checker's ban on subzero rapids. Feed through the

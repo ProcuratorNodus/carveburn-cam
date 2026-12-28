@@ -31,7 +31,7 @@ for(const mode of ['precut-jig','channel-skin']) test('REVIEW-07 off-grid b '+mo
  assert.ok(programs.some(p=>p.includes('Z-3.9688')));
  const program=programs.find(p=>p.includes('Z-3.9688'));
  const {checkProgram}=require('../src/profile');
- assert.ok(checkProgram(program.replaceAll('Z-3.9688','Z-3.9689'),holdingProfile(),{minZ:-3.9688}).errors.some(e=>e.includes('Z outside')), 'a real writer quantum below the limit still refuses');
+ assert.ok(checkProgram(program.replaceAll('Z-3.9688','Z-3.9689'),holdingProfile(),{clearance: { min: 3, max: 15 }, minZ:-3.9688}).errors.some(e=>e.includes('Z outside')), 'a real writer quantum below the limit still refuses');
 });
 for(const kind of ['flat','roundover']) test('REVIEW-07 equal cutter and shank '+kind,async t=>{
  const doc=h.designFor(h.rounded(30,30,8));

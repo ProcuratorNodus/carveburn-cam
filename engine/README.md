@@ -112,3 +112,11 @@ result has `placement.footprintMm` and `placement.startRangeMm`, the places
 zero may go, measured from the front-left end of travel. A profile with
 `startSpotMm` also gets `placement.startSpotFits`. See
 [NOTES-profile.md](NOTES-profile.md).
+
+## Safe Z
+
+The profile's `clearanceMm` is `{aboveStockMm, ceilingAboveSpoilboardMm}`.
+Rapids clear the stock top (Z0) by `aboveStockMm`, and nothing goes higher than
+the ceiling over the spoilboard, so a job's ceiling over the stock top is
+`ceilingAboveSpoilboardMm` minus `blank.thicknessMm`. A board that leaves less
+than `aboveStockMm` refuses `stock-over-safe-z`.
