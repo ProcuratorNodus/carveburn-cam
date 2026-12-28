@@ -1748,8 +1748,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
   if (footprint.minX !== undefined) {
     const placed = placeFootprint(footprint, profile);
     placement = placed.placement;
-    for (const { axis, span, travel, overshoot } of placed.tooWide) {
-      report(result, 'outside-work-area', `The job is ${overshoot} mm wider than the travel in ${axis} (footprint ${span} mm, travel ${travel} mm)`);
+    for (const { axis, span, travel, overshoot, unstatable } of placed.tooWide) {
+      report(result, 'outside-work-area', unstatable
+        ? `The job fits in ${axis} only with its zero from ${unstatable[0]} to ${unstatable[1]} mm, closer than any position the engine can state`
+        : `The job is ${overshoot} mm wider than the travel in ${axis} (footprint ${span} mm, travel ${travel} mm)`);
     }
   }
   if (unverified) report(result, 'profile-unverified', 'Machine profile is unverified; confirm it on the machine before publishing a program');

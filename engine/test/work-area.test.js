@@ -272,19 +272,12 @@ test('a radius tail moves both published grid ends inward', async t => {
   assert.equal(at.startSpotFits, false);
 });
 
-test('a true fit narrower than the spacing of Numbers publishes, each end on its safe side', async t => {
+test('a true fit narrower than the spacing of Numbers is refused by name: no start can be stated', async t => {
   // Radius 1.000000000000004 in 82.00000000000001: the true x range is
-  // [41.000000000000004, 41.000000000000006], and no Number lies inside it.
+  // [41.000000000000004, 41.000000000000006], and no Number lies inside it (RULINGS 9).
   const work = { x: 82.00000000000001 };
-  const job = await run(t, { ...bit(2.000000000000008), work, change: p => { p.startSpotMm = [41, 40]; } });
-  const placement = fits(job);
-  const [low, high] = placement.startRangeMm.x;
-  assert.ok(fixed(low) >= fixed('41.000000000000004'), `low ${low}`);
-  assert.ok(fixed(high) <= fixed('41.000000000000006'), `high ${high}`);
-  assert.deepEqual(placement, {
-    footprintMm: { minX: -41.0001, maxX: 41.0001, minY: -21.0001, maxY: 21.0001 },
-    startRangeMm: { x: [41.00000000000001, 41], y: [21.0001, 128.9999] },
-    startSpotFits: false });
+  outside(await run(t, { ...bit(2.000000000000008), work, change: p => { p.startSpotMm = [41, 40]; } }),
+    'The job fits in X only with its zero from 41.000000000000004 to 41.000000000000006 mm, closer than any position the engine can state');
 });
 
 test('a range with no grid value is published as the nearest Numbers inside it', async t => {

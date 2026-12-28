@@ -271,6 +271,14 @@ function minus(a, b) {
 
 const text = ({ units, exp }) => `${units}e${exp}`;
 
+// The exact value written out in full, for a message.
+function plain({ units, exp }) {
+  if (exp >= 0) return String(units * 10n ** BigInt(exp));
+  const digits = (units < 0n ? -units : units).toString().padStart(1 - exp, '0'), cut = digits.length + exp;
+  const fraction = digits.slice(cut).replace(/0+$/, '');
+  return (units < 0n ? '-' : '') + digits.slice(0, cut) + (fraction ? '.' + fraction : '');
+}
+
 // The next Number above (up) or below a finite one.
 function neighbour(number, up) {
   if (number === 0) return up ? Number.MIN_VALUE : -Number.MIN_VALUE;
@@ -486,6 +494,9 @@ function placeFootprint(footprint, { workMm, startSpotMm }) {
     // A fit with no grid value inside its range gets the nearest Numbers inside
     // it. A range narrower than their spacing holds none: low is then above high.
     if (startRangeMm[key][0] > startRangeMm[key][1]) startRangeMm[key] = [toNumber(low, true), toNumber(high, false)];
+    // A range narrower still holds no Number at all: no start the shop can state
+    // lies inside it, so the job is refused (REVIEW-ENGINE-WORK-AREA RULINGS 9).
+    if (overshoot.units <= 0n && startRangeMm[key][0] > startRangeMm[key][1]) tooWide.push({ axis, unstatable: [plain(low), plain(high)] });
     if (startSpotMm !== undefined) {
       startSpotFits &&= minus(startSpotMm[index], low).units >= 0n && minus(high, startSpotMm[index]).units >= 0n;
     }
