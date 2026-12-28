@@ -1645,7 +1645,11 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               const minimum = roundover ? Math.max(safeZ.min, recipe.clearanceMm) : safeZ.min;
               const clearance = writtenAbove(minimum);
               if (clearance > safeZ.max) {
-                throw Object.assign(new Error(`Clearance minimum ${minimum} mm and ceiling ${safeZ.max} mm above stock top leave no height on the 4-decimal grid (0.0001 mm)`), { code: 'program-unsafe' });
+                const message = roundover && recipe.clearanceMm > safeZ.min
+                  ? `The bit's recipe clearance ${minimum} mm and ceiling ${safeZ.max} mm above stock top leave no height on the 4-decimal grid (0.0001 mm)`
+                  : `The profile's safe height window (minimum ${minimum} mm and ceiling ${safeZ.max} mm above stock top) leaves no height on the 4-decimal grid (0.0001 mm)`;
+                report(result, 'program-unsafe', message, parentId ?? id);
+                continue;
               }
               body = roundover ? roundoverBody(roundover, recipe, clearance) : holdingBody(channel ?? release, recipe, clearance);
             } else {

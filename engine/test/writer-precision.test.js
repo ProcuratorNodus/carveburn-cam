@@ -34,13 +34,16 @@ async function edge(t, minimum, ceiling, recipeClearance) {
   const dir = path.join(root, 'out', doc.id.slice(0, 8));
   return { result, dir, programs: result.files.map(f => fs.readFileSync(path.join(dir, f.name), 'utf8')) };
 }
-function namedRefusal(out, minimum, ceiling) {
+function namedRefusal(out, minimum, ceiling, cause = 'profile') {
   assert.equal(out.result.ok, false);
   assert.deepEqual(out.result.files, []);
   assert.deepEqual(fs.readdirSync(out.dir), ['result.json']);
-  assert.ok(out.result.checks.some(c => c.code === 'program-unsafe' &&
-    c.message.includes(`${minimum} mm`) && c.message.includes(`${ceiling} mm`) &&
-    /no.*4-decimal.*grid/i.test(c.message)), JSON.stringify(out.result.checks));
+  const expected = cause === 'recipe'
+    ? `The bit's recipe clearance ${minimum} mm and ceiling ${ceiling} mm above stock top leave no height on the 4-decimal grid (0.0001 mm)`
+    : `The profile's safe height window (minimum ${minimum} mm and ceiling ${ceiling} mm above stock top) leaves no height on the 4-decimal grid (0.0001 mm)`;
+  const checks = out.result.checks.filter(c => c.code === 'program-unsafe');
+  assert.ok(checks.length > 0, JSON.stringify(out.result.checks));
+  for (const check of checks) assert.equal(check.message, expected);
 }
 
 test('roundover recipe clearance 12.70004 is written as Z12.7001', async t => {
@@ -56,11 +59,15 @@ test('a roundover minimum and ceiling with no 4-decimal grid height is refused b
 });
 
 test('a roundover recipe and ceiling with no 4-decimal grid height is refused by name', async t => {
-  namedRefusal(await edge(t, 3, 37.70009, 12.70004), 12.70004, 12.70009);
+  namedRefusal(await edge(t, 3, 37.70009, 12.70004), 12.70004, 12.70009, 'recipe');
 });
 
 test('an exact non-grid roundover recipe at the ceiling is refused by name', async t => {
-  namedRefusal(await edge(t, 3, 37.70004, 12.70004), 12.70004, 12.70004);
+  namedRefusal(await edge(t, 3, 37.70004, 12.70004), 12.70004, 12.70004, 'recipe');
+});
+
+test('a recipe equal to the profile minimum names the profile safe height window', async t => {
+  namedRefusal(await edge(t, 12.70004, 37.70009, 12.70004), 12.70004, 12.70009);
 });
 
 test('a roundover recipe above the exact ceiling keeps its recipe refusal', async t => {
