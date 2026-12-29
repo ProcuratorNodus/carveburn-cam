@@ -2036,6 +2036,10 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  },
+                  "restOf": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [

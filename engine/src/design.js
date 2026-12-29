@@ -542,6 +542,7 @@ function checkLayer(layer, index, ids, withinStock, region, tolerance, addCheck,
   const label = `layers[${index}]`;
   const required = { id: nonempty, operation: oneOf('pocket', 'engrave', 'profile', 'drill', 'v-carve', ...(v02 ? ['bowl-pocket', 'edge-roundover', 'perimeter-channel'] : [])), geometry: Array.isArray, tool: object };
   const optional = v02 ? { after: value => Array.isArray(value) && value.every(nonempty) } : {};
+  if (v02 && layer?.operation === 'pocket') optional.restOf = nonempty;
   if (layer?.operation === 'profile' || layer?.operation === 'drill') {
     if (object(layer) && Object.hasOwn(layer, 'through')) {
       required.through = value => value === true;
@@ -613,6 +614,16 @@ function checkV02(doc, report) {
   const dependencies = new Map();
   for (const layer of doc.layers) {
     const fail = code => report(code, code + ': ' + layer.id, layer.id);
+    if (layer.restOf !== undefined) {
+      const parent = layers.get(layer.restOf);
+      if (!parent || parent.operation !== 'pocket' || layer.operation !== 'pocket' ||
+          parent.tool.kind !== 'flat' || layer.tool.kind !== 'flat' ||
+          parent.depthMm !== layer.depthMm || (parent.startDepthMm ?? 0) !== (layer.startDepthMm ?? 0) ||
+          parent.floorLayerId !== layer.floorLayerId || require('./schedule').stageV02(parent) !== require('./schedule').stageV02(layer) ||
+          JSON.stringify(parent.geometry.map(p => [p.closed, p.points])) !== JSON.stringify(layer.geometry.map(p => [p.closed, p.points])) ||
+          doc.layers.filter(l => l.restOf === layer.restOf).length > 1) fail('field-invalid');
+      if (parent && doc.layers.indexOf(parent) >= doc.layers.indexOf(layer)) fail('sequence-invalid');
+    }
     if (layer.operation === 'bowl-pocket' && layer.depthMm < layer.tool.cornerRadiusMm) fail('bowl-depth-below-radius');
     if (['v-carve', 'pocket', 'engrave'].includes(layer.operation)) {
       const start = layer.startDepthMm ?? 0, parent = layers.get(layer.floorLayerId);
@@ -625,7 +636,7 @@ function checkV02(doc, report) {
     if (layer.operation === 'edge-roundover' && depthUnits(layer.tool.radiusMm, true) > stockAllowanceUnits(doc.blank.thicknessMm, doc.limits?.minFloorMm ?? 3)) {
       report('depth-beyond-stock', 'Roundover radius exceeds stock thickness minus minimum floor', layer.id);
     }
-    const deps = [...(layer.after ?? []), ...(layer.floorLayerId ? [layer.floorLayerId] : []), ...(releaseDeps.get(layer.id) ?? [])];
+    const deps = [...(layer.after ?? []), ...(layer.restOf ? [layer.restOf] : []), ...(layer.floorLayerId ? [layer.floorLayerId] : []), ...(releaseDeps.get(layer.id) ?? [])];
     dependencies.set(layer.id, deps);
     if (new Set(layer.after).size !== (layer.after?.length ?? 0)) fail('sequence-invalid');
     for (const id of deps) {

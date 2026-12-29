@@ -13,3 +13,9 @@ The four `accept-{ring,side,monogram,arched}-0.1.json` fixtures are byte copies 
 - Arched Elizabeth (arch, bend 0.25): narrow / unsafe / publishes / publishes / unmeasured.
 - Ring The Hendersons (12 mm): narrow / narrow / narrow / unsafe / publishes.
 - Side Ava (14 mm, stacked west): narrow / narrow / unsafe / unsafe / publishes.
+
+CB-ENGINE-REST-POCKET adds optional nonempty `restOf` to 0.2 pockets only.
+The engine schema hash pin records this additive change; all frozen shop
+fixtures retain their hashes. The shop phase must synchronize this field.
+Order, identical geometry/depth/stage, chain shape and resolved cutter sizes
+are checked by the reader/job runner beyond JSON Schema's structural checks.

@@ -14,6 +14,21 @@ surviving stock; a holder resting exactly on the stock top counts as contact
 and refuses `tool-envelope-collision`. Design 0.1 does not run this check:
 there the maker must confirm that the holder clears the stock.
 
+In design 0.2, a flat `pocket` may set `restOf: "earlier-pocket-id"`.
+The reference must name an earlier pocket with identical geometry, depth and
+starting floor in the same stage, using a strictly larger installed flat.
+Chains such as 1/4, 1/8, 1/16 inch name the immediately preceding tier;
+branching references refuse. The rest region uses the earlier chain's emitted
+floor sweeps: subtract them from the pocket opened by the new tool, grow the
+remainder by the new diameter, and clip back to that opened pocket.
+An already covered floor within the existing 0.01 mm sweep tolerance emits
+no moves. Each rest result layer reports `toolId` and `restAreaMm2` (zero for
+an empty rest). Final coverage is checked against the smallest tool's opened
+pocket; missing reachable material refuses `floor-not-cleared` on the root.
+A `floorLayerId` naming any member uses the complete chain's emitted floor.
+Programs retain consecutive tool use within each stage, without regrouping.
+Design 0.1 refuses `restOf`; documents without it retain their existing output.
+
 In design 0.2, `pocket` and `engrave` layers can use `floorLayerId` and
 `startDepthMm`, as V-carves do, to start on a pocket's cleared floor. The
 reference must name a `pocket` or a `bowl-pocket` with a flat floor under the

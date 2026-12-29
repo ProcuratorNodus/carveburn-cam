@@ -1403,10 +1403,34 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         }
       }
     }
+    for (const job of jobs.values()) if (job.layer.restOf) {
+      const parent = jobs.get(job.layer.restOf);
+      if (!parent || job.tool.kind !== 'flat' || parent.tool.kind !== 'flat' ||
+          job.tool.diameterMm >= parent.tool.diameterMm) {
+        report(result, 'field-invalid', 'Rest pocket requires a strictly smaller flat than its parent', job.layer.id);
+      }
+    }
     if (!hasErrors(result) && jobs.size) {
       // Published SVGs and proofs use emitted moves, not browser stroke meshes.
       const legacy = loadLegacy({ preview: false });
       const clearedPockets = new Map();
+      const chainIds = id => {
+        const ids = [];
+        for (let at = id; at; at = jobs.get(at)?.layer.restOf) ids.unshift(at);
+        return ids;
+      };
+      const chainSweep = ids => clipRegions(ids.flatMap(id => {
+        const j = jobs.get(id);
+        return cutSweep(j, j.depth, { strict: false, reserve: -2 });
+      }), [], Clipper.ClipType.ctUnion);
+      const openedPocket = job => {
+        const r = job.tool.diameterMm / 2 * clipScale;
+        return offsetPaths(offsetPaths(regionGrid(job.layer.geometry), -r, Clipper.EndType.etClosedPolygon), r, Clipper.EndType.etClosedPolygon);
+      };
+      const chainMembers = id => {
+        const root = chainIds(id)[0];
+        return [...jobs.keys()].filter(k => chainIds(k)[0] === root);
+      };
       const supportingPockets = new Set([...jobs.values()].flatMap(job => job.supportingPocketIds ?? []));
       const post = { rapidSpeed, hasSpindle: true, startGcode: profile.post.startGcode, endGcode: profile.post.endGcode };
       let scheduled, plan = [];
@@ -1417,7 +1441,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           const parent = flatPocket ? jobs.get(parentId).layer : layer;
           const floor = [...jobs.values()].find(j => j.flatPocket && j.parentId === layer.id);
           return { ...layer, toolId: tool.id, internalVFloor: !!flatPocket,
-            after: [...(parent.after ?? []), ...(floor ? [floor.layer.id] : [])],
+            after: [...(parent.after ?? []), ...(parent.restOf ? [parent.restOf] : []), ...(floor ? [floor.layer.id] : [])],
             ...(parent.floorLayerId ? { floorLayerId: parent.floorLayerId } : {}) };
         });
         const releaseDeps = doc.version === '0.2' ? releaseDependencies(plan) : new Map();
@@ -1484,7 +1508,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             if (supportingPocketIds?.length && layer.operation !== 'engrave') {
               const region = regionGrid(jobs.get(parentId ?? id).layer.geometry);
               const covered = supportingPocketIds.some(pocketId => {
-                const sweep = clearedPockets.get(pocketId);
+                const sweep = chainMembers(pocketId).length > 1 ? chainSweep(chainMembers(pocketId)) : clearedPockets.get(pocketId);
                 return sweep && clipRegions(region, sweep, Clipper.ClipType.ctDifference).length === 0;
               });
               if (!covered) {
@@ -1496,7 +1520,27 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             const relativeDepth = flatPocket ? flatPocket.depthMm : !vPaths && startDepth > 0 ? round4(depth - startDepth) : depth;
             const tabTop = layer.tabs ? tabTopFor(layer, doc.blank.thicknessMm) : 0;
             if (!validateTabs(result, layer, doc.blank.thicknessMm, depth, tabTop)) continue;
-            const paths = layer.operation === 'drill' ? layer.geometry.map(drillSquare) : layer.geometry;
+            let paths = layer.operation === 'drill' ? layer.geometry.map(drillSquare) : layer.geometry;
+            if (layer.restOf) {
+              const opened = openedPocket(jobs.get(id));
+              // Match the existing floor sweep's explicit 0.01 mm tolerance;
+              // writer/chord slivers must not grow into entire extra passes.
+              const cleared = offsetPaths(chainSweep(chainIds(layer.restOf)), 0.01 * clipScale, Clipper.EndType.etClosedPolygon);
+              const residual = clipRegions(opened, cleared, Clipper.ClipType.ctDifference);
+              const remaining = residual.length ? clipRegions(opened, chainSweep(chainIds(layer.restOf)), Clipper.ClipType.ctDifference) : [];
+              // FreeCAD's shape in words: grow remaining by the NEW diameter,
+              // then clip to the new tool's opened pocket. No design sweep.
+              const rest = clipRegions(opened, offsetPaths(remaining, tool.diameterMm * clipScale,
+                Clipper.EndType.etClosedPolygon), Clipper.ClipType.ctIntersection);
+              const restAreaMm2 = Math.abs(rest.reduce((a,p) => a + Clipper.Clipper.Area(p), 0)) / clipScale ** 2;
+              Object.assign(result.layers.find(l => l.id === id), { toolId: tool.id, restAreaMm2 });
+              paths = rest.map(r => ({ closed: true, points: r.map(p => [p.X / clipScale, p.Y / clipScale]) }));
+              if (!paths.length) {
+                jobs.get(id).cuts = [];
+                bodies.set(id, '');
+                continue;
+              }
+            }
             const request = pathsToToolpathObject(paths, camFor(layer, tool, recipe, profile, safeZ, relativeDepth, tabTop), legacy.THREE);
             let output;
             if (roundover) {
@@ -1574,7 +1618,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               report(result, 'feature-narrower-than-tool', 'Layer produced no toolpath', parentId ?? id);
               continue;
             }
-            if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
+            if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer.restOf ? { ...layer, geometry: paths } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
             else if (!vPaths && !flatPocket && !bowl && !roundover && !channel && !release)
               contourChecks(result, layer.tabs?.placement ? { ...layer, tabs:undefined } : layer, group, tabTop, tool);
             // Pocket and engrave passes are generated relative to the floor.
@@ -1587,7 +1631,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               const runs = cuttingLines(group).map(line => line.geometry.vertices.map(vertex => line.localToWorld(vertex.clone())));
               let failure = 'floor';
               const proved = supportingPocketIds.some(pocketId => {
-                const sweep = clearedPockets.get(pocketId), support = jobs.get(pocketId);
+                const sweep = chainMembers(pocketId).length > 1 ? chainSweep(chainMembers(pocketId)) : clearedPockets.get(pocketId), support = jobs.get(pocketId);
                 if (!sweep) return false;
                 // A bowl floor is checked against the cutter's real radius at
                 // each height; a flat pocket keeps the complete cutter disc.
@@ -1692,6 +1736,15 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         // before. Only through work needs assembly deferred for cell ordering.
         if (needsCellOrder) generatedFiles.push({...file,layerIds:writtenIds});
         else assembleFile(file,writtenIds);
+      }
+      // Prove a completed chain against what its smallest cutter can reach.
+      for (const job of jobs.values()) if (job.layer.restOf &&
+          ![...jobs.values()].some(j => j.layer.restOf === job.layer.id)) {
+        const ids = chainIds(job.layer.id);
+        const sweep = offsetPaths(chainSweep(ids), 0.01 * clipScale, Clipper.EndType.etClosedPolygon);
+        if (clipRegions(openedPocket(job), sweep, Clipper.ClipType.ctDifference).length) {
+          report(result, 'floor-not-cleared', 'Emitted rest chain leaves reachable floor material', ids[0]);
+        }
       }
       // New placement sees every complete cutter cell and every other cut
       // below its top. Plan all layers before applying any lift, so neither
