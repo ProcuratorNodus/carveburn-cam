@@ -1427,10 +1427,16 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
         const r = job.tool.diameterMm / 2 * clipScale;
         return offsetPaths(offsetPaths(regionGrid(job.layer.geometry), -r, Clipper.EndType.etClosedPolygon), r, Clipper.EndType.etClosedPolygon);
       };
-      const chainMembers = id => {
-        const root = chainIds(id)[0];
-        return [...jobs.keys()].filter(k => chainIds(k)[0] === root);
-      };
+      // Index only rest chains: ordinary floor checks retain constant-time
+      // support lookup without scanning unrelated jobs for every carve.
+      const restChains = new Map();
+      for (const job of jobs.values()) if (job.layer.restOf) {
+        const root = chainIds(job.layer.id)[0];
+        if (!restChains.has(root)) restChains.set(root, [root]);
+        restChains.get(root).push(job.layer.id);
+      }
+      const memberChains = new Map([...restChains.values()].flatMap(ids => ids.map(id => [id, ids])));
+      const chainMembers = id => memberChains.get(id) ?? [id];
       const supportingPockets = new Set([...jobs.values()].flatMap(job => job.supportingPocketIds ?? []));
       const post = { rapidSpeed, hasSpindle: true, startGcode: profile.post.startGcode, endGcode: profile.post.endGcode };
       let scheduled, plan = [];
