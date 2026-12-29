@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { readDesign } = require('../src/design');
 const { runHolding } = require('./support/holding-data');
+const { assertSameBytes, assertSameData } = require('./support/same-output');
 const { rounded } = require('./support/bowl-data');
 const { circle, rect, cut, design } = require('./support/through-review-data');
 const { segments, raster } = require('./support/emitted-flat-oracle');
@@ -214,8 +215,8 @@ for (const at of [[[0,31.5],[0,-30]],[[0,30],[5,30]],[[0,30],[10,30]]])
   });
 test('two placement runs are byte-identical including complete result and NC',async t => {
   const d=docFor(),a=await run(t,d),b=await run(t,d); publishes(a); publishes(b);
-  assert.deepEqual(fs.readFileSync(path.join(a.dir,'result.json')),fs.readFileSync(path.join(b.dir,'result.json')));
-  assert.deepEqual(a.programs,b.programs);
+  assertSameBytes(fs.readFileSync(path.join(a.dir,'result.json')),fs.readFileSync(path.join(b.dir,'result.json')),'result.json');
+  assertSameData(a.programs,b.programs,'programs');
 });
 
 test('R2 checks the waste side as well as the product',async t => {

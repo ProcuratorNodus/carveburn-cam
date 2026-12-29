@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const { assertSameBytes } = require('./support/same-output');
 async function main([revision, out, baseline]) {
   assert.ok(revision && path.isAbsolute(out), 'revision and absolute output directory required');
   const repo = path.resolve(__dirname,'../..');
@@ -36,7 +37,7 @@ async function main([revision, out, baseline]) {
       const base = path.join(baseline,name,'out',design.id.slice(0,8));
       assert.deepEqual(fs.readdirSync(dir).sort(),fs.readdirSync(base).sort(),name);
       for (const file of fs.readdirSync(dir).sort()) {
-        assert.deepEqual(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(base,file)),name+'/'+file);
+        assertSameBytes(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(base,file)),name+'/'+file);
         files++; if (file.endsWith('.nc')) programs++;
       }
     }

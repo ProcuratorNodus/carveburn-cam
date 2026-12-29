@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const Module = require('node:module');
+const { assertSameBytes } = require('./support/same-output');
 const {setImmediate: yieldTurn} = require('node:timers/promises');
 const current = require('../src/vcarve');
 const base = require('./support/vcarve-base.cjs');
@@ -149,7 +150,7 @@ async function compareFiles(root,doc,tools,label,run=runCurrent,runExpected=runB
   const oldDir=path.join(dir,'base',doc.id.slice(0,8)),newDir=path.join(dir,'current',doc.id.slice(0,8));
   const names=fs.readdirSync(oldDir).sort();
   assert.deepEqual(fs.readdirSync(newDir).sort(),names,label);
-  for(const name of names) assert.deepEqual(fs.readFileSync(path.join(newDir,name)),fs.readFileSync(path.join(oldDir,name)),`${label}: ${name}`);
+  for(const name of names) assertSameBytes(fs.readFileSync(path.join(newDir,name)),fs.readFileSync(path.join(oldDir,name)),`${label}: ${name}`);
   assert.equal(actual.ok,expected.ok,label);
   return {ok:expected.ok,names};
 }

@@ -9,6 +9,7 @@
 // `inputs.profileSha256`.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
+const {assertSameOutput}=require('./support/same-output');
 // The profile's shape differs across the two runs, so its digest and the new
 // placement block are the only result differences.
 function comparable(file) {
@@ -89,7 +90,7 @@ async function main([revision,out,inputs,baseline]) {
       const base=path.join(baseline,name,'out',doc.id.slice(0,8));
       assert.deepEqual(fs.readdirSync(dir).sort(),fs.readdirSync(base).sort(),name);
       for(const file of fs.readdirSync(dir)) {
-        assert.deepEqual(comparable(path.join(dir,file)),comparable(path.join(base,file)),name+'/'+file);
+        assertSameOutput(comparable(path.join(dir,file)),comparable(path.join(base,file)),name+'/'+file);
         files++; if(file.endsWith('.nc'))programs++;
       }
     }

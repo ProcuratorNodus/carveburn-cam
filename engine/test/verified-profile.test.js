@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
+const { assertSameBytes } = require('./support/same-output');
 const { loadProfile } = require('../src/profile');
 const { runDesign } = require('../src/job');
 
@@ -192,5 +193,5 @@ test('retry retains profile-unverified and preserves the existing refusal bytes'
   const retry = await run(root, profile);
   assertRefused(root, retry);
   assert.ok(retry.checks.some(c => c.code === 'destination-exists'));
-  assert.deepEqual(fs.readFileSync(file), before);
+  assertSameBytes(fs.readFileSync(file), before, 'result.json');
 });
