@@ -34,14 +34,16 @@ for (const fixture of fixtures()) test(fixture.name+' climbs on the kept wall',a
     const counts={cw:laps.filter(a=>a<0).length,ccw:laps.filter(a=>a>0).length};
     t.diagnostic(kind+': '+JSON.stringify(counts));
     const base = baseline[kind];
-    assert.equal(hash(signature(program).join('\n')),base.segmentsSha256,kind+' base XYZ segment multiset');
-    assert.ok(Math.abs(output.result.files[i].estimateMin-base.estimate)<1e-10,kind+' base estimate');
-    if (!['perimeter channel','edge roundover','release'].includes(kind))
-      assert.equal(hash(program),base.programSha256,kind+' base bytes');
+    assert.equal(laps.length,base.laps,kind+' base lap count');
     if (fixture.signs[i]) {
       assert.ok(laps.length,kind+' has closed laps');
       assert.ok(laps.every(a=>Math.sign(a)===fixture.signs[i]),kind+' climb');
     }
+    assert.equal(hash(signature(program).join('\n')),base.segmentsSha256,kind+' base XYZ segment multiset');
+    assert.ok(Math.abs(output.result.files[i].estimateMin-base.estimate)<1e-10,kind+' base estimate');
+    if (!['perimeter channel','edge roundover','release'].includes(kind))
+      assert.equal(hash(program),base.programSha256,kind+' base bytes');
+
   }
 
 });

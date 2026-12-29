@@ -4,52 +4,62 @@
     "bowl rings": {
       "segmentsSha256": "311274b89004174e623231ab08d73d19d16113ecc60ac0b412bbab50146411b0",
       "estimate": 2.371591198374609,
-      "programSha256": "f217f09a548e7d79f2a5c035387bab9989e2721c44fc63a3d7a8b12788237154"
+      "programSha256": "f217f09a548e7d79f2a5c035387bab9989e2721c44fc63a3d7a8b12788237154",
+      "laps": 21
     },
     "V-carve": {
       "segmentsSha256": "c909296382e3eea583d7e406bdd33ca14de842096fb7cf8793d7e74e79803f13",
       "estimate": 0.3632613158237743,
-      "programSha256": "5cf3446f405c2f4775194ccfa74efa63719f57d4d106395c69b7cc8e6fd9ceff"
+      "programSha256": "5cf3446f405c2f4775194ccfa74efa63719f57d4d106395c69b7cc8e6fd9ceff",
+      "laps": 0
     },
     "perimeter channel": {
       "segmentsSha256": "c0475b9cf0b8d6957cb88a58f4148cc7b6664bfc17b9536d4191c37444be741c",
       "estimate": 10.259049192405548,
-      "programSha256": "ee54aa450877cd2f9608d664faab2fe1b3a01c9825e3e54678dd631b5aedbd73"
+      "programSha256": "ee54aa450877cd2f9608d664faab2fe1b3a01c9825e3e54678dd631b5aedbd73",
+      "laps": 12
     },
     "edge roundover": {
       "segmentsSha256": "b8db4f93448e2aa33c7a99b78e0a88391357d77d5287127e7e216e68b0137d90",
       "estimate": 2.7908544912562663,
-      "programSha256": "eae001ff63f895f668e1d433879914ad73a7756c63bab68b620ba0b85e16d315"
+      "programSha256": "eae001ff63f895f668e1d433879914ad73a7756c63bab68b620ba0b85e16d315",
+      "laps": 4
     },
     "release": {
       "segmentsSha256": "902c01745ab9e46f3d759ad6e9bc0e0b1ad099501cd9750eda7ed9dca2646c9c",
       "estimate": 6.06359175108332,
-      "programSha256": "fb193db40a810035e62dc9130df4ff88d5bb2751547f01c915093d087c70d1dc"
+      "programSha256": "fb193db40a810035e62dc9130df4ff88d5bb2751547f01c915093d087c70d1dc",
+      "laps": 7
     },
     "outside profile": {
       "segmentsSha256": "3f1bce8a502254fd820aa4daf1bc03ad07187766d7f2c864af8b8a724426f723",
       "estimate": 0.41314873502782673,
-      "programSha256": "2983001c6e88eee10417108f10844ae5c7701f36345914f9d3fbed092c5573c3"
+      "programSha256": "2983001c6e88eee10417108f10844ae5c7701f36345914f9d3fbed092c5573c3",
+      "laps": 1
     },
     "inside profile": {
       "segmentsSha256": "c16b46264b8b27d0bab23c4caf30b7a6949099c239a9f83f9b63dd6874b5c457",
       "estimate": 0.32701395296927843,
-      "programSha256": "a2fdc61d8f35afd28500f04e3a54dcbdde22984dd35dea982069dc850ffbc9d4"
+      "programSha256": "a2fdc61d8f35afd28500f04e3a54dcbdde22984dd35dea982069dc850ffbc9d4",
+      "laps": 1
     },
     "tabbed through": {
       "segmentsSha256": "c114cbb3d92005ba69f1e911aa99664de19af188e2aaf2acc7ccc262d954a9ea",
       "estimate": 1.6425992227571868,
-      "programSha256": "3c66c15a94b3a1ac16fe76bef4b6f6b26197a6c96431c51b32f32b6a3b921c11"
+      "programSha256": "3c66c15a94b3a1ac16fe76bef4b6f6b26197a6c96431c51b32f32b6a3b921c11",
+      "laps": 3
     },
     "pocket walls and rings": {
       "segmentsSha256": "ba7073e45786d2024d7a2a2ae5e957ae1bc25facef303cdc9e9dec5173302dca",
       "estimate": 0.48599765588675975,
-      "programSha256": "b2c76107391411e67ecd49568c5bec1db15f7b95803981a180a25fff7515ea5a"
+      "programSha256": "b2c76107391411e67ecd49568c5bec1db15f7b95803981a180a25fff7515ea5a",
+      "laps": 4
     },
     "rest-tier rings": {
       "segmentsSha256": "7a1c29af51ca0b242344c4ad5321d54a547092952c403af5bdcd852d8a6603cb",
       "estimate": 1.0908228239360693,
-      "programSha256": "ab1be28d405c0d50ebc8f8af88738bdfc6d35643da00d7a9278524581a8cfeb6"
+      "programSha256": "ab1be28d405c0d50ebc8f8af88738bdfc6d35643da00d7a9278524581a8cfeb6",
+      "laps": 3
     }
   }
 }
