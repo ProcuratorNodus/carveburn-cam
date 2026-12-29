@@ -34,14 +34,8 @@ function record({ result, dir }) {
 test('channel-skin result hashes the resolved fixture and effective web minimum', async t => {
   const value = await run(t, holdingDesign());
   assert.deepEqual(record(value), { fixture: holdingProfile().fixtures[0], minWebMm: 3 });
-  // Captured at 41678e9 in RED, before adding execution publication.
-  assert.deepEqual(value.programs.map(sha), [
-    'f217f09a548e7d79f2a5c035387bab9989e2721c44fc63a3d7a8b12788237154',
-    '5cf3446f405c2f4775194ccfa74efa63719f57d4d106395c69b7cc8e6fd9ceff',
-    'ee54aa450877cd2f9608d664faab2fe1b3a01c9825e3e54678dd631b5aedbd73',
-    'eae001ff63f895f668e1d433879914ad73a7756c63bab68b620ba0b85e16d315',
-    'fb193db40a810035e62dc9130df4ff88d5bb2751547f01c915093d087c70d1dc'
-  ]);
+  // Bowl and V-carve preserved; wall bytes record the climb reversal.
+  require('./support/holding-pins').holdingPins(value.programs, 'standard');
 });
 test('fill result hashes the fill policy', async t => {
   const value = await run(t, design(1, true));

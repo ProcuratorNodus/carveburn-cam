@@ -94,22 +94,17 @@ test('holding writers refuse a window with no 4-decimal grid height before publi
   }
 });
 
-// SHA-256 of the complete programs recorded at 895e1b5 by safe-z.test.js's
-// non-grid minimum case. Preserve bytes for each writer and adapted body.
-test('published Ava holding programs retain their 895e1b5 golden bytes', async t => {
+// Bowl and V-carve bytes since 895e1b5; wall bytes since CB-ENGINE-CUT-DIRECTION-FF.
+test('published Ava holding programs match the shared reversal recording', async t => {
   const profile = holdingProfile();
   profile.clearanceMm = { aboveStockMm: 12.70000004, ceilingAboveSpoilboardMm: 63.5 };
   const out = await runHolding(t, holdingDesign(), holdingTools(), profile);
   assert.equal(out.result.ok, true, JSON.stringify(out.result.checks));
-  const goldens = [
-    ['adapted bowl', '1b710707e60571d00cf68677731902e01feb82b23027ca791a1d18d823e42d46'],
-    ['adapted V-carve', '6bbcdc10b3b5cf81d62be49000c1a6a748fbbe6ca7ba0d6bddb1cfaa5dcdb9c8'],
-    ['holding channel', 'b2e9a3beb09a477b96d3d344d7e6f9a71139607a634dd847033613795dafafe9'],
-    ['roundover', '89439a794ad0f37b6f3f0154a5b41d8535429155a69613b6c6a3bfb8f6974041'],
-    ['holding release', 'f2b03f2234403f5aec42267781b6f0e5697691659d0f62c1fd0c197064ab8d08']
-  ];
-  assert.equal(out.programs.length, goldens.length);
-  for (const [i, [name, hash]] of goldens.entries()) await t.test(name, () => {
-    assert.equal(require('node:crypto').createHash('sha256').update(out.programs[i]).digest('hex'), hash);
+  const { record, prove } = require('./support/holding-pins');
+  const rows = record.variants.precision;
+  assert.equal(out.programs.length, rows.length);
+  for (const [i, row] of rows.entries()) await t.test(row.name, () => {
+    prove(out.programs[i], row.base, row.name);
+    assert.equal(require('node:crypto').createHash('sha256').update(out.programs[i]).digest('hex'), row.sha256);
   });
 });

@@ -29,7 +29,7 @@ const tools=holdingTools(); tools.push({...structuredClone(tools[2]),id:'ava-sma
 for (const fixture of fixtures()) test(fixture.name+' climbs on the kept wall',async t=>{
   const output=await runHolding(t,fixture.doc,tools);
   assert.equal(output.result.ok,true,JSON.stringify(output.result.checks));
-  for (const [i,program] of output.programs.entries()) {
+  for (const [i,program] of output.programs.entries()) await t.test(fixture.kinds[i], () => {
     const kind=fixture.kinds[i], laps=readProgram(program).laps;
     const counts={cw:laps.filter(a=>a<0).length,ccw:laps.filter(a=>a>0).length};
     t.diagnostic(kind+': '+JSON.stringify(counts));
@@ -40,11 +40,12 @@ for (const fixture of fixtures()) test(fixture.name+' climbs on the kept wall',a
       assert.ok(laps.every(a=>Math.sign(a)===fixture.signs[i]),kind+' climb');
     }
     assert.equal(hash(signature(program).join('\n')),base.segmentsSha256,kind+' base XYZ segment multiset');
+    assert.deepEqual(readProgram(program).plunges,base.plunges,kind+' ordered base plunge XY');
     assert.ok(Math.abs(output.result.files[i].estimateMin-base.estimate)<1e-10,kind+' base estimate');
     if (!['perimeter channel','edge roundover','release'].includes(kind))
       assert.equal(hash(program),base.programSha256,kind+' base bytes');
 
-  }
+  });
 
 });
 test('probe tessellates both arc directions and splits repeated laps',()=>{
