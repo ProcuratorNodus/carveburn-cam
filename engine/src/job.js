@@ -442,7 +442,7 @@ function cutSweep(job, plane, { strict = true, reserve = 2, inner = false } = {}
 
 // Each selected outer owns only its immediate holes; nested islands are
 // independent carve components. Only this layer's chain supplies its depth.
-function checkFillDepths(doc, profile, jobs, result, chainMembers) {
+function checkFillDepths(doc, profile, jobs, result, chainMembers = id => [id]) {
   const removedByLayer = new Map();
   for (const fill of doc.fills ?? []) {
     if (fill.kind === 'none') continue;
