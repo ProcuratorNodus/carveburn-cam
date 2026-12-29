@@ -15,10 +15,14 @@ const mutations = {
   'no-half': ['contact(cell) > halfEdge','contact(cell) > 0'],
   'own-outline': ['contact(cell) > halfEdge','contact(cell) > length(cell.paths.map(p => [...p,p[0]]))/2']
 };
-assert.ok(mutations[mutant],'set STOCK_EDGE_MUTANT to a named stock mutant');
-Module._extensions['.js'] = (mod,file) => {
-  if (file !== target) return original(mod,file);
-  const source = fs.readFileSync(file,'utf8'), [before,after] = mutations[mutant];
-  assert.ok(source.includes(before),'mutation target must exist');
-  mod._compile(source.replace(before,after),file);
-};
+// Only as a --require preload with STOCK_EDGE_MUTANT set; the engine gate's
+// test discovery also loads this file, which must then do nothing.
+if (mutant !== undefined) {
+  assert.ok(mutations[mutant],'set STOCK_EDGE_MUTANT to a named stock mutant');
+  Module._extensions['.js'] = (mod,file) => {
+    if (file !== target) return original(mod,file);
+    const source = fs.readFileSync(file,'utf8'), [before,after] = mutations[mutant];
+    assert.ok(source.includes(before),'mutation target must exist');
+    mod._compile(source.replace(before,after),file);
+  };
+}
