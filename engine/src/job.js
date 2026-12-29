@@ -441,8 +441,8 @@ function cutSweep(job, plane, { strict = true, reserve = 2, inner = false } = {}
 }
 
 // Each selected outer owns only its immediate holes; nested islands are
-// independent carve components. Other layers cannot supply this fill's depth.
-function checkFillDepths(doc, profile, jobs, result) {
+// independent carve components. Only this layer's chain supplies its depth.
+function checkFillDepths(doc, profile, jobs, result, chainMembers) {
   const removedByLayer = new Map();
   for (const fill of doc.fills ?? []) {
     if (fill.kind === 'none') continue;
@@ -463,7 +463,8 @@ function checkFillDepths(doc, profile, jobs, result) {
     if (!removedByLayer.has(layer.id)) removedByLayer.set(layer.id,new Map());
     const planes=removedByLayer.get(layer.id);
     if (!planes.has(plane)) {
-      const sweeps = [...jobs.values()].filter(j => j.layer.id === layer.id || j.parentId === layer.id)
+      const members = new Set(chainMembers(layer.id));
+      const sweeps = [...jobs.values()].filter(j => members.has(j.parentId ?? j.layer.id))
         .flatMap(j => cutSweep(j, plane, { strict: false, inner: true }));
       planes.set(plane,clipRegions(sweeps, [], Clipper.ClipType.ctUnion));
     }
@@ -596,7 +597,7 @@ function checkClearanceWebs(doc, profile, jobs) {
   if (doc.version !== '0.2' || !jobs) return [];
   const checks=checkReleaseNeighbours(doc,profile,jobs);
   const add=(code,message,layer)=>checks.push({code,severity:'error',message,layer});
-  if (doc.layers.length > 1 && !(profile?.minWebMm > 0)) {
+  if (doc.layers.filter(l => !l.restOf).length > 1 && !(profile?.minWebMm > 0)) {
     add('clearance-policy-missing','Multiple removal layers require the maker minWebMm');
     return checks;
   }
@@ -1190,7 +1191,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       }
     }
     layerConflicts(doc, result);
-    if (profile && doc.layers.length>1 && !(profile.minWebMm>0) && !result.checks.some(c=>c.code==='clearance-policy-missing')) report(result,'clearance-policy-missing','Multiple removal layers require the maker minWebMm');
+    if (profile && doc.layers.filter(l=>!l.restOf).length>1 && !(profile.minWebMm>0) && !result.checks.some(c=>c.code==='clearance-policy-missing')) report(result,'clearance-policy-missing','Multiple removal layers require the maker minWebMm');
     if (doc.holding?.mode === 'fixture') {
       const fixture = profile?.fixtures?.find(f => f.id === doc.holding.fixtureId && f.verified && f.retainsAfterRelease === true);
       if (!fixture) fixtureUnverified = true;
@@ -1819,7 +1820,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               report(result,'part-unretained','Through cut frees a region without surviving tabs to stock or a verified retaining fixture',region.layer,'error',region.at);
           } catch (error) { report(result,generationErrorCode(error),error.message); }
         }
-        checkFillDepths(doc,profile,jobs,result);
+        checkFillDepths(doc,profile,jobs,result,chainMembers);
         result.checks.push(...checkClearanceWebs(doc,profile,jobs));
         for (const { layer, other } of floorConflicts(doc, jobs)) {
           report(result, 'layer-conflict', 'Layer ' + other + ' removes material the floor label depends on', layer);

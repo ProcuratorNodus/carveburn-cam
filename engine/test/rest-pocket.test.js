@@ -184,3 +184,45 @@ for (const rest of [false,true]) test('Ava tabs require stock outside the sign, 
   assert.equal(r.ok,false);
   assert.ok(r.checks.some(c=>c.code==='part-unretained'&&c.layer==='ava-outline'),JSON.stringify(r.checks));
 });
+
+for (const diameters of [[6.35], [6.35, 1.5875], [6.35, 3.175, 1.5875]])
+test('Ava one pocket chain needs no clearance policy '+diameters, async t => {
+  const r = await run(t, design(diameters), runDesign, {minWebMm: undefined});
+  assert.equal(r.ok, true, JSON.stringify(r.checks));
+});
+test('Ava independent pockets still require a clearance policy', async t => {
+  const d = design();
+  d.layers.push({...structuredClone(d.layers[0]), id:'ava-other',
+    geometry:[{closed:true,points:[[-10,25],[10,25],[10,35],[-10,35]]}]});
+  const r = await run(t, d, runDesign, {minWebMm: undefined});
+  assert.equal(r.ok, false);
+  assert.ok(r.checks.some(c => c.code === 'clearance-policy-missing'), JSON.stringify(r.checks));
+});
+function filledChain(diameters) {
+  const d = design(diameters, {closed:true,points:[[-15,-10],[15,-10],[15,10],[-15,10]]});
+  d.layers.forEach(l => l.geometry.push({closed:true,points:[[-1,18],[1,18],[1,38],[-1,38]]}));
+  d.fills = [0,1].map(i => ({id:'ava-fill-'+i,layerId:'ava-0',outerPathIndex:i,
+    kind:'paint',colour:'#abcdef',minCarveDepthMm:0.3}));
+  return d;
+}
+for (const diameters of [[1.5875], [6.35, 1.5875], [6.35, 3.175, 1.5875]])
+test('Ava filled rest-only contour uses the whole chain '+diameters, async t => {
+  const r = await run(t, filledChain(diameters));
+  assert.equal(r.ok, true, JSON.stringify(r.checks));
+});
+test('Ava fill cannot borrow an unrelated pocket recess', () => {
+  const Module = require('node:module'), filename = require.resolve('../src/job');
+  const loaded = new Module(filename, module);
+  loaded.filename = filename; loaded.paths = module.paths;
+  loaded._compile(fs.readFileSync(filename, 'utf8') + '\nmodule.exports.fills=checkFillDepths;', filename);
+  const d = filledChain([6.35, 1.5875]);
+  d.fills = [d.fills[1]];
+  const jobs = new Map(d.layers.map(layer => [layer.id, {layer, startDepth:0,
+    tool:{kind:'flat',diameterMm:layer.tool.diameterMm}, cuts:[]}]));
+  jobs.set('ava-other', {layer:{id:'ava-other'}, tool:{kind:'flat',diameterMm:1.5875},
+    cuts:[[[0,20,-2],[0,36,-2]]]});
+  const r = {checks:[]};
+  loaded.exports.fills(d, {fillPolicy:{paintMinDepthMm:0.3}}, jobs, r,
+    () => ['ava-0','ava-1']);
+  assert.ok(r.checks.some(c => c.code === 'fill-depth-insufficient' && c.layer === 'ava-0'), JSON.stringify(r.checks));
+});

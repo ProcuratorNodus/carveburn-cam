@@ -29,7 +29,11 @@ Floor-support checks for a `floorLayerId` naming any member use the chain's
 already emitted floor cuts; future tiers never cache an empty sweep.
 A contour may be entered by any chain member; a contour no member enters
 refuses on the root. Members of one rest chain are excluded from neighbour
-web comparisons. Empty rest layers publish no program on either assembly path.
+web comparisons. The clearance-policy requirement counts chain roots, so one
+pocket with rest tiers needs no `minWebMm` policy by itself. A fill bound to
+any member measures depth using emitted cuts from the whole chain, including
+contours entered only by a rest tool; unrelated layers cannot supply depth.
+Empty rest layers publish no program on either assembly path.
 Programs retain consecutive tool use within each stage, without regrouping.
 Design 0.1 refuses `restOf`; documents without it retain their existing output.
 
