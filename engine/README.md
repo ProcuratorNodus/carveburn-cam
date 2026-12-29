@@ -144,3 +144,8 @@ Rapids clear the stock top (Z0) by `aboveStockMm`, and nothing goes higher than
 the ceiling over the spoilboard, so a job's ceiling over the stock top is
 `ceilingAboveSpoilboardMm` minus `blank.thicknessMm`. A board that leaves less
 than `aboveStockMm` refuses `stock-over-safe-z`.
+
+Closed wall passes cut **climb on the wall the part keeps**: clockwise outside
+the part, counter-clockwise inside a hole or pocket (clockwise around islands).
+Perimeter channel tracks all follow the kept part wall. This assumes a clockwise
+(M3) spindle; sender-mode programs carry no spindle word.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
+const { traverseClosed } = require('./direction');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { depthLevels } = require('./bowl');
 const { blankContour } = require('./roundover');
@@ -37,7 +38,7 @@ function planChannel({ layer, tool, recipe, doc }) {
     const paths = offset(product, first + (last-first)*i/count);
     if (paths.length !== 1) fail('edge-inaccessible', 'Channel offset is not a single accessible contour');
     const points = paths[0].map(p => [p.X/scale, p.Y/scale]);
-    rings.push([...points, points[0]]);
+    rings.push(traverseClosed([...points, points[0]], layer, true));
   }
   // Round toward retained stock: the written channel can never thin the skin.
   const depth = channelDepth(doc);
@@ -55,7 +56,7 @@ function planRelease({ layer, tool, recipe, depth }) {
   const paths = offset([grid(layer.geometry[0].points)], tool.diameterMm/2+0.0005);
   if (paths.length !== 1) fail('edge-inaccessible', 'Release compensation is not a single outside contour');
   const points = paths[0].map(p => [p.X/scale,p.Y/scale]);
-  return { rings: [[...points,points[0]]], levels: depthLevels(depth,recipe.stepdownMm),
+  return { rings: [traverseClosed([...points,points[0]], layer, true)], levels: depthLevels(depth,recipe.stepdownMm),
     toolDiameterMm: tool.diameterMm, release: true };
 }
 

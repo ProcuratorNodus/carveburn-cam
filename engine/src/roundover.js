@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
+const { traverseClosed } = require('./direction');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { depthLevels, bowlGroup } = require('./bowl');
 const { cutterGeometry } = require('./cutters');
@@ -80,7 +81,7 @@ function planRoundover({ layer, tool, recipe, toleranceMm, blank, channelDepthMm
   const air = [channelDepthMm === undefined ? ring[0][0] + g.maxRadiusMm + recipe.clearanceMm :
     Math.max(...points.map(p => p[0])) + g.maxRadiusMm + Math.max(toleranceMm, 0.001), ring[0][1]];
   // All plan depths, generated vertices and emitted Z words use the tip.
-  return { rings: [[air, ...ring, ring[0], air]],
+  return { rings: [[air, ...traverseClosed([...ring, ring[0]], layer, true), air]],
     levels: depthLevels(R, step).map(level => level + tool.datum.tipBelowDatumMm),
     toolDiameterMm: 2*g.maxRadiusMm };
 }

@@ -12,6 +12,7 @@
 // what the tool flattens) follows the OpenBuilds pocket worker and
 // Kiri:Moto's tool-radius offsetting. No code is copied.
 
+const { traverseClosed } = require('./direction');
 const Clipper = require('../../lib/clipperjs/clipper_unminified');
 const { cutterGeometry } = require('./cutters');
 
@@ -167,7 +168,7 @@ function planBowl({ layer, tool, recipe, toleranceMm }) {
   const levels = depthLevels(depth, recipe.stepdownMm);
   envelopeChecks(tool, geometry, levels);
   const flat = offset(centre, Math.max(0, Math.round(a * scale) - 2 * reserve));
-  return { rings, levels, pitchMm: pitch, flatFloor: areaPaths(flat), centre: centre.map(toMm), toolDiameterMm: D };
+  return { rings: rings.map(ring => traverseClosed(ring, layer)), levels, pitchMm: pitch, flatFloor: areaPaths(flat), centre: centre.map(toMm), toolDiameterMm: D };
 }
 
 // One THREE line per track and depth. Inner tracks first, so the wall contour

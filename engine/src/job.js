@@ -12,6 +12,7 @@ const { loadLegacy } = require('./legacy');
 const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
 const { schedule, stageV02 } = require('./schedule');
+const { traverseGroup } = require('./direction');
 const { planBowl, bowlGroup } = require('./bowl');
 const { contactMargin, cutterRadiusAtU } = require('./floorClearance');
 const { planRoundover, roundoverGroup, roundoverBody } = require('./roundover');
@@ -1607,6 +1608,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             const group = output.userData.inflated;
+            if (!bowl && !roundover && !channel && !release && !vPaths) traverseGroup(group, layer);
             if (group.userData.profileOffsetFailed) {
               report(result, 'feature-narrower-than-tool', 'Profile boundaries interfere at the tool radius', id);
               continue;
