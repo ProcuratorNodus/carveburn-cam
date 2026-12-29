@@ -225,18 +225,40 @@ function releaseCells(doc, jobs, cutSweep) {
       boundaryJobs:through.filter(j => intersection(boundary,complete.get(j.layer.id)).length),
       outerJobs:through.filter(j => intersection(outerBoundary,complete.get(j.layer.id)).length) };
   });
-  // The bulk material is the stock candidate. It must still meet the original
-  // blank edge: an enclosed product cannot anchor itself, nor can a smaller
-  // severed scrap be promoted to stock just because it touches a blank corner.
-  // Equal largest pieces give no unique stock anchor; use a retaining fixture.
-  const ranked = [...cells].sort((a,b) => b.areaMm2-a.areaMm2);
-  const edge = difference(blank,offset(blank,-0.001));
+  // Measure contact on the original blank perimeter, not on a cell's own
+  // outline (which includes cut edges and counters). More than half belongs
+  // to at most one cell; small corner scraps can never become stock anchors.
+  const perimeter = [...blank[0],blank[0][0]];
+  const length = paths => paths.reduce((sum,path) => sum+path.slice(1).reduce((n,p,i) =>
+    n+Math.hypot(p.X-path[i].X,p.Y-path[i].Y),0),0);
+  const halfEdge = length([perimeter])/2;
+  const contact = cell => perimeter.slice(1).reduce((sum,b,i) => {
+    const a = perimeter[i], dx = b.X-a.X, dy = b.Y-a.Y;
+    const size = Math.hypot(dx,dy);
+    if (!size) return sum;
+    const spans = [];
+    for (const path of cell.paths) for (let j=0; j<path.length; j++) {
+      const p = path[j], q = path[(j+1)%path.length];
+      // Clipped intersections round to the integer grid. Allow one grid unit
+      // perpendicular to the blank segment; never extend contact along it.
+      const distance = v => Math.abs(dx*(v.Y-a.Y)-dy*(v.X-a.X))/size;
+      if (distance(p) > 1 || distance(q) > 1) continue;
+      const along = v => ((v.X-a.X)*dx+(v.Y-a.Y)*dy)/size;
+      const lo = Math.max(0,Math.min(along(p),along(q)));
+      const hi = Math.min(size,Math.max(along(p),along(q)));
+      if (hi > lo) spans.push([lo,hi]);
+    }
+    spans.sort((a,b) => a[0]-b[0]);
+    let end = 0;
+    for (const [lo,hi] of spans) { sum += Math.max(0,hi-Math.max(end,lo)); end = Math.max(end,hi); }
+    return sum;
+  },0);
   const bounds = Clipper.Clipper.GetBounds([...blank,...removal]), pad = 10*scale;
   const box = [{X:bounds.left-pad,Y:bounds.top-pad},{X:bounds.right+pad,Y:bounds.top-pad},
     {X:bounds.right+pad,Y:bounds.bottom+pad},{X:bounds.left-pad,Y:bounds.bottom+pad}];
   const exterior = components([box],removal).find(c => c[0].some(p => p.X === box[0].X));
-  const stock = ranked[0] && (!ranked[1] || ranked[0].areaMm2-ranked[1].areaMm2 > 0.0001) &&
-    intersection(ranked[0].paths,edge).length && intersection(ranked[0].paths,exterior ?? []).length ? ranked[0] : null;
+  const stock = cells.find(cell => contact(cell) > halfEdge &&
+    intersection(cell.paths,exterior ?? []).length) ?? null;
   return { through, complete, blank, cells, stock };
 }
 

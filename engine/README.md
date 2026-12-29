@@ -65,10 +65,11 @@ the selected make-time fixture from the requirements used by the existing
 `precut-jig` and `channel-skin` modes, which keep their rules. Omitting holding
 is allowed for tabbed profiles; an available but undeclared fixture does not
 count. Fixture retention is the maker's declaration covering every freed
-region. Stock is the unique largest material component after the compensated
-through kerfs (with tab gaps closed); it must meet the original blank edge
-and the unbounded exterior. This bulk-stock rule prevents smaller severed
-scraps from becoming anchors. If the largest component is enclosed, or tied,
+region. Stock is the piece whose contact with the original blank's outer edge is
+more than half that edge's length after compensated through kerfs (with tab
+gaps closed), and which meets the unbounded exterior. At most one piece can
+meet this rule. A smaller frame can therefore anchor a larger product, while
+severed corner scraps cannot become anchors. If no piece meets this rule,
 a retaining fixture is needed. Every other component, including offcuts,
 must retain a tab connection to that stock. Each profile proves its own tab
 width and height against every emitted cut, then held-by-held connections
