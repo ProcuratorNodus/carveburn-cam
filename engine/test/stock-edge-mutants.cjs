@@ -10,6 +10,10 @@ const target = path.resolve(__dirname,'../src/holding.js');
 const original = Module._extensions['.js'];
 const mutant = process.env.STOCK_EDGE_MUTANT;
 const mutations = {
+  'strict-tolerance': ['distance(p) > 1 || distance(q) > 1',
+    'distance(p) > 0 || distance(q) > 0'],
+  'open-perimeter': ['const perimeter = [...blank[0],blank[0][0]];',
+    'const perimeter = [...blank[0]];'],
   'largest-touching': ['cells.find(cell => contact(cell) > halfEdge',
     '[...cells].sort((a,b) => b.areaMm2-a.areaMm2).find(cell => contact(cell) > 0'],
   'no-half': ['contact(cell) > halfEdge','contact(cell) > 0'],

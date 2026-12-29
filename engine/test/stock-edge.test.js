@@ -34,6 +34,19 @@ test('a residual frame just over one kerf wide anchors sound tabs', async t => {
   assert.equal(result.freedRegions.length,1);
   assert.equal(result.freedRegions[0].heldBy.mode,'tabs');
 });
+test('fixture mode frees only the large product, not its smaller stock frame', async t => {
+  const doc = sign();
+  delete doc.layers[0].tabs;
+  doc.holding = {mode:'fixture',fixtureId:'synthetic-ava'};
+  const {result,programs} = await run(t,doc);
+  assert.equal(result.ok,true,JSON.stringify(result.checks));
+  assert.equal(result.freedRegions.length,1);
+  const [part] = result.freedRegions;
+  assert.equal(part.layer,'sign');
+  assert.ok(part.areaMm2 > 49000);
+  assert.deepEqual(part.heldBy,{mode:'fixture',fixtureRecordId:'synthetic-ava'});
+  assert.ok(programs.length > 0);
+});
 test('an almost consumed frame is stock but does not bypass the tab width proof', async t => {
   const doc = sign();
   Object.assign(doc.blank,{widthMm:292.2,heightMm:190.6}); // 0.05 mm residual frame
@@ -44,6 +57,18 @@ test('an almost consumed frame is stock but does not bypass the tab width proof'
   assert.ok(result.checks.some(c => c.code === 'part-unretained'));
 });
 const { rect, circle } = require('./support/through-review-data');
+test('two full-height tabbed bars refuse when the largest edge piece has less than half', async t => {
+  const doc = design([cut('left',rect(-100,-49.5,20,99),'outside',tabs(6,2,30)),
+    cut('right',rect(80,-49.5,20,99),'outside',tabs(6,2,30))]);
+  Object.assign(doc.blank,{widthMm:300,heightMm:100});
+  // Kerfs run off both ends: the middle piece contacts only 294.6 of 800 mm.
+  const {result,programs} = await run(t,doc);
+  assert.equal(result.ok,false);
+  assert.ok(result.checks.some(c => c.code === 'part-unretained'));
+  assert.equal(result.freedRegions.length,5);
+  assert.ok(result.freedRegions.every(r => r.heldBy === null));
+  assert.deepEqual(programs,[]);
+});
 test('kerfs running off two sides leave no piece with half the blank edge', async t => {
   const doc = design([cut('part',rect(-49.5,-40,99,80),'outside',tabs(6,2,30))]);
   doc.blank.widthMm = doc.blank.heightMm = 100;
@@ -89,6 +114,33 @@ test('exactly half the blank edge is not stock; one grid unit beyond half is', (
   assert.equal(splitAt(-1).stock,null);
 });
 
+test('exactly half the blank edge is not stock after rotating the split 90 degrees', () => {
+  const doc = design([]);
+  doc.blank.widthMm = doc.blank.heightMm = 100;
+  const sweep = rect(0,-51,2,102).points.map(([x,y]) => ({X:x*10000,Y:y*10000}));
+  const job = {layer:cut('split',rect(0,-51,2,102)),cuts:[]};
+  const topology = releaseCells(doc,new Map([['split',job]]),() => [sweep]);
+  assert.equal(topology.cells.length,2);
+  assert.equal(topology.stock,null);
+});
+
+test('an off-grid circular split just past half keeps the larger edge piece as stock', () => {
+  const doc = design([]);
+  doc.blank = {shape:'circle',diameterMm:100,thicknessMm:8,origin:'center',material:'maple'};
+  // Clipper rounds the intersections with the polygonal circular perimeter.
+  // Contact must allow that perpendicular rounding without extending an edge.
+  const angle = Math.PI/6;
+  const strip = {...rect(-51,0.01,102,2),points:rect(-51,0.01,102,2).points.map(([x,y]) =>
+    [x*Math.cos(angle)-y*Math.sin(angle),x*Math.sin(angle)+y*Math.cos(angle)])};
+  const sweep = strip.points.map(([x,y]) => ({X:Math.round(x*10000),Y:Math.round(y*10000)}));
+  const job = {layer:cut('split',strip),cuts:[]};
+  const topology = releaseCells(doc,new Map([['split',job]]),() => [sweep]);
+  assert.equal(topology.cells.length,2);
+  assert.ok(topology.stock);
+  assert.equal(topology.stock,topology.cells.reduce((a,b) => a.areaMm2 > b.areaMm2 ? a : b));
+  assert.ok(topology.stock.at[1]*Math.cos(angle)-topology.stock.at[0]*Math.sin(angle) < 0.01);
+});
+
 test('MEASURE ONLY: 0.1 admits a near-edge outline with tabs reaching no frame', async t => {
   const doc = design([cut('part',rect(-49.5,-49.5,99,99),'outside',tabs(6,2,30))]);
   doc.version = '0.1';
@@ -99,7 +151,7 @@ test('MEASURE ONLY: 0.1 admits a near-edge outline with tabs reaching no frame',
   assert.ok(programs.length);
 });
 
-test('a one-grid-unit kerf at the blank edge leaves no contact', () => {
+test('the exterior check excludes an enclosed piece within one grid unit of the blank edge', () => {
   const doc = design([]);
   doc.blank.widthMm = doc.blank.heightMm = 100;
   const outer = rect(-51,-51,102,102).points;
