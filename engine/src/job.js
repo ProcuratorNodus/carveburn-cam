@@ -171,7 +171,7 @@ function area(points) {
   }, 0);
 }
 
-function pocketChecks(result, layer, group, radius, tolerance) {
+function pocketChecks(result, layer, group, radius, tolerance, deferEntry = false) {
   // Each CCW contour is a separate area to clear. A clockwise hole is
   // material to leave in place, and must not be mistaken for a lost pocket.
   group.updateMatrixWorld(true);
@@ -180,7 +180,7 @@ function pocketChecks(result, layer, group, radius, tolerance) {
   const holes = layer.geometry.filter(path => area(path.points) < 0);
   for (const { points } of layer.geometry.filter(path => area(path.points) > 0)) {
     const innerHoles = holes.filter(hole => contains(points, { x: hole.points[0][0], y: hole.points[0][1] }));
-    if (!vertices.some(vertex => contains(points, vertex) &&
+    if (!deferEntry && !vertices.some(vertex => contains(points, vertex) &&
         !innerHoles.some(hole => contains(hole.points, vertex)))) {
       report(result, 'feature-narrower-than-tool', 'Pocket contour produced no toolpath', layer.id, 'error', points[0]);
     }
@@ -352,6 +352,8 @@ function radiallyDominated(tool, section, a, b, plane) {
 // Variable-radius pieces reserve at most 0.001 mm radial excess plus the
 // Clipper grid reserve. Constant-depth runs retain their exact tool radius.
 function cutSweep(job, plane, { strict = true, reserve = 2, inner = false } = {}) {
+  // A floor consumer may ask before this layer has been generated.
+  if (!job.cuts?.length) return [];
   let cacheKey = `${plane}:${strict}:${reserve}:${inner}`;
   job.sweeps ??= new Map();
   if (job.sweeps.has(cacheKey)) return job.sweeps.get(cacheKey);
@@ -630,9 +632,13 @@ function checkClearanceWebs(doc, profile, jobs) {
       thin(l.id,parent.id,boundaryGap(r,regionGrid(parent.geometry)));
     }
   }
+  const rootOf = layer => {
+    while (layer.restOf) layer = doc.layers.find(l => l.id === layer.restOf);
+    return layer.id;
+  };
   for(let i=0;i<actors.length;i++) for(let j=i+1;j<actors.length;j++) {
     const a=actors[i], b=actors[j];
-    if(a.floorLayerId===b.id || b.floorLayerId===a.id) continue;
+    if(rootOf(a)===rootOf(b) || a.floorLayerId===b.id || b.floorLayerId===a.id) continue;
     const ra=regions.get(a.id), rb=regions.get(b.id);
     if (!ra.length || !rb.length) continue;
     const aj = actorJobs.get(a.id), bj = actorJobs.get(b.id);
@@ -1421,7 +1427,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       };
       const chainSweep = ids => clipRegions(ids.flatMap(id => {
         const j = jobs.get(id);
-        return cutSweep(j, j.depth, { strict: false, reserve: -2 });
+        return j.cuts?.length ? cutSweep(j, j.depth, { strict: false, reserve: -2 }) : [];
       }), [], Clipper.ClipType.ctUnion);
       const openedPocket = job => {
         const r = job.tool.diameterMm / 2 * clipScale;
@@ -1543,7 +1549,6 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               paths = rest.map(r => ({ closed: true, points: r.map(p => [p.X / clipScale, p.Y / clipScale]) }));
               if (!paths.length) {
                 jobs.get(id).cuts = [];
-                bodies.set(id, '');
                 continue;
               }
             }
@@ -1624,7 +1629,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               report(result, 'feature-narrower-than-tool', 'Layer produced no toolpath', parentId ?? id);
               continue;
             }
-            if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer.restOf ? { ...layer, geometry: paths } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm);
+            if (layer.operation === 'pocket' && !flatPocket) pocketChecks(result, parentId ? { ...layer, id: parentId } : layer.restOf ? { ...layer, geometry: paths } : layer, group, tool.diameterMm / 2, doc.geometryToleranceMm, chainMembers(id).length > 1);
             else if (!vPaths && !flatPocket && !bowl && !roundover && !channel && !release)
               contourChecks(result, layer.tabs?.placement ? { ...layer, tabs:undefined } : layer, group, tabTop, tool);
             // Pocket and engrave passes are generated relative to the floor.
@@ -1687,7 +1692,6 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
                 for (const p of line.geometry.vertices) p.z = round4(p.z - startDepth);
               }
             }
-            writtenIds.push(id);
             let body;
             if (channel || release || roundover) {
               // These writers state four decimals. Round the entire required
@@ -1713,6 +1717,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
             }
             const emitted = jobs.get(id);
             emitted.cuts = emittedCuts(body);
+            emitted.sweeps = new Map();
             if (layer.tabs?.placement) emitted.tabOutput = {output,index,tabTop};
             if (supportingPocketIds?.length && layer.operation !== 'engrave') {
               // Bound the emitted below-floor footprint, including one writer
@@ -1732,11 +1737,12 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               const sweep = cutSweep(emitted, depth, { strict: false, reserve: -2 });
               clearedPockets.set(id, bowl ? clipRegions(sweep, regionGrid(bowl.flatFloor), Clipper.ClipType.ctIntersection) : sweep);
             }
-            bodies.set(id,body);
+            if (body) bodies.set(id,body);
           } catch (error) {
             report(result, generationErrorCode(error), 'Toolpath generation failed: ' + error.message, parentId ?? id);
           }
         }
+        writtenIds.push(...file.layerIds.filter(id => bodies.has(id)));
         if (fileHasErrors() || !writtenIds.length) continue;
         // Keep legacy generation/program diagnostics interleaved exactly as
         // before. Only through work needs assembly deferred for cell ordering.
@@ -1747,6 +1753,14 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
       for (const job of jobs.values()) if (job.layer.restOf &&
           ![...jobs.values()].some(j => j.layer.restOf === job.layer.id)) {
         const ids = chainIds(job.layer.id);
+        const root = jobs.get(ids[0]).layer;
+        const vertices = ids.flatMap(id => (jobs.get(id).cuts ?? []).flatMap(([a,b]) => [a,b])).map(p=>({x:p[0],y:p[1]}));
+        const holes = root.geometry.filter(p=>area(p.points)<0);
+        for (const {points} of root.geometry.filter(p=>area(p.points)>0)) {
+          const innerHoles = holes.filter(h=>contains(points,{x:h.points[0][0],y:h.points[0][1]}));
+          if (!vertices.some(v=>contains(points,v)&&!innerHoles.some(h=>contains(h.points,v))))
+            report(result,'feature-narrower-than-tool','Pocket contour produced no toolpath',root.id,'error',points[0]);
+        }
         const sweep = offsetPaths(chainSweep(ids), 0.01 * clipScale, Clipper.EndType.etClosedPolygon);
         if (clipRegions(openedPocket(job), sweep, Clipper.ClipType.ctDifference).length) {
           report(result, 'floor-not-cleared', 'Emitted rest chain leaves reachable floor material', ids[0]);
@@ -1785,7 +1799,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           topology = releaseCells(doc,jobs,cutSweep);
           const deps = cellDependencies(plan,topology,jobs,cutSweep);
           for (const layer of plan) layer.after = [...new Set([...layer.after,...(deps.get(layer.id) ?? [])])];
-          scheduled = schedule(plan,doc.version);
+          scheduled = schedule(plan,doc.version).map(file => ({...file,layerIds:file.layerIds.filter(id=>bodies.has(id))})).filter(file=>file.layerIds.length);
         } catch (error) {
           report(result,generationErrorCode(error),error.message);
           scheduled = [];

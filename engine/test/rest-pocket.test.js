@@ -43,6 +43,8 @@ test('Ava three-tier chain',async t=>{
   const r=await run(t,design([6.35,3.175,1.5875]));
   assert.equal(r.ok,true,JSON.stringify(r.checks));
   assert.equal(r.files.length,3);
+  t.diagnostic('third-tier rest mm2: '+r.layers[2].restAreaMm2);
+  assert.ok(r.layers[2].restAreaMm2 < 200, String(r.layers[2].restAreaMm2));
 });
 test('Ava empty rest publishes without moves',async t=>{
   const r=await run(t,design([6.35,1.5875],h.circle(15,360)));
@@ -75,12 +77,12 @@ for (const [name, change, code] of [
 ]) test('Ava validation '+name,()=>{
   const d=design();change(d);
   const r=readDesign(JSON.stringify(d));
-  assert.ok(r.checks.some(c=>c.code===code&&c.layer==='ava-1'),JSON.stringify(r.checks));
+  assert.ok(r.checks.some(c=>c.code===code&&c.layer==='ava-1' && (['legacy','empty reference'].includes(name) ? /restOf/.test(c.message) : c.message===code+': ava-1')),JSON.stringify(r.checks));
 });
 for(const diameters of [[6.35,6.35],[3.175,6.35]]) test('Ava rejects non-smaller resolved flat '+diameters,async t=>{
   const r=await run(t,design(diameters));
   assert.equal(r.ok,false);
-  assert.ok(r.checks.some(c=>c.code==='field-invalid'&&c.layer==='ava-1'));
+  assert.ok(r.checks.some(c=>c.code==='field-invalid'&&c.layer==='ava-1'&&c.message==='Rest pocket requires a strictly smaller flat than its parent'));
 });
 
 // Writer fault seam: use the real runner and remove one body's emitted cuts.
@@ -115,4 +117,70 @@ for (const floorLayerId of ['ava-0', 'ava-1']) test('Ava V-carve uses the comple
   d.limits = {...d.limits, minWebMm:0.1};
   const r = await run(t,d,runDesign,{minWebMm:0.1});
   assert.equal(r.ok,true,JSON.stringify(r.checks));
+});
+
+test('Ava floor pocket between the clearing and rest tiers publishes', async t => {
+  const d=design();
+  d.layers.splice(1,0,{id:'ava-floor',operation:'pocket',tool:{kind:'flat',diameterMm:1.5875},
+    startDepthMm:2,depthMm:3,floorLayerId:'ava-0',geometry:[{closed:true,points:[[-15,-3],[-9,-3],[-9,3],[-15,3]]}]});
+  const r=await run(t,d);
+  assert.equal(r.ok,true,JSON.stringify(r.checks));
+  assert.equal(Math.min(...r.files.map((f,i)=>h.probe({toolpaths:r.toolpaths.filter(tp=>tp.file===i+1)},h.flatProfile(f.tool.diameterMm/2),[[0,0]])[0])), -2);
+});
+function tabbed(d) {
+  d.blank.thicknessMm=8;
+  d.layers.push({id:'ava-outline',operation:'profile',side:'outside',through:true,
+    tool:{kind:'flat',diameterMm:6.35},geometry:[h.circle(35,96)],tabs:{spacingMm:35,widthMm:8,heightMm:2}});
+  return d;
+}
+test('Ava empty rest on a tabbed cut-out sign publishes no rest program', async t => {
+  const r=await run(t,tabbed(design([6.35,1.5875],h.circle(15,360))));
+  assert.equal(r.ok,true,JSON.stringify(r.checks));
+  assert.deepEqual(r.layers[1].uses,[]);
+  assert.ok(r.files.every(f=>f.tool.diameterMm!==1.5875));
+});
+for (const width of [2, 0.5]) test('Ava chain contour entry width '+width, async t => {
+  const d=design();
+  const narrow={closed:true,points:[[-2,18],[2,18],[2,18+width],[-2,18+width]]};
+  d.layers.forEach(l=>l.geometry.push(structuredClone(narrow)));
+  const r=await run(t,d);
+  if(width===2) assert.equal(r.ok,true,JSON.stringify(r.checks));
+  else {
+    assert.equal(r.ok,false);
+    assert.ok(r.checks.some(c=>c.code==='feature-narrower-than-tool'&&c.layer==='ava-0'&&c.message==='Pocket contour produced no toolpath'));
+  }
+});
+test('Ava own rest tier preserves chain webs', async t => {
+  const d=design([6.35,1.5875],{closed:true,points:[[-15,-10],[15,-10],[15,10],[-15,10]]});
+  const r=await run(t,d);
+  assert.equal(r.ok,true,JSON.stringify(r.checks));
+  assert.ok(!r.checks.some(c=>c.code==='edge-web-too-thin'));
+});
+test('Ava own rest tier preserves tab retention', async t => {
+  const d=tabbed(design([6.35,1.5875],{closed:true,points:[[-15,-10],[15,-10],[15,10],[-15,10]]})); d.layers.filter(l=>l.operation==='pocket').forEach(l=>l.depthMm=6.5); d.limits={minFloorMm:0.5};
+  const r=await run(t,d);
+  assert.equal(r.ok,true,JSON.stringify(r.checks));
+  assert.ok(r.freedRegions.every(r=>r.heldBy));
+});
+
+// Deliberately separated emitted sections: a chain is one removal even where
+// its local cutter footprints do not overlap at a particular section height.
+test('Ava chain members are excluded from neighbour web pairs', () => {
+  const Module=require('node:module'), filename=require.resolve('../src/job');
+  const loaded=new Module(filename,module);loaded.filename=filename;loaded.paths=module.paths;
+  loaded._compile(fs.readFileSync(filename,'utf8')+'\nmodule.exports.webs=checkClearanceWebs;',filename);
+  const d=design();
+  const jobs=new Map(d.layers.map((layer,i)=>[layer.id,{layer,depth:2,tool:{kind:'flat',diameterMm:layer.tool.diameterMm},
+    cuts:[[[ -10,i*4,-2 ],[ 10,i*4,-2 ]]]}]));
+  const checks=loaded.exports.webs(d,{minWebMm:3},jobs);
+  assert.ok(!checks.some(c=>c.code==='edge-web-too-thin'&&c.message.includes('ava-0 and ava-1')),JSON.stringify(checks));
+});
+
+for (const rest of [false,true]) test('Ava tabs require stock outside the sign, rest='+rest, async t => {
+  const d=tabbed(design());
+  if(!rest) d.layers=d.layers.filter(l=>!l.restOf);
+  d.blank={shape:'circle',diameterMm:70,thicknessMm:8,origin:'center',material:'maple'};
+  const r=await run(t,d);
+  assert.equal(r.ok,false);
+  assert.ok(r.checks.some(c=>c.code==='part-unretained'&&c.layer==='ava-outline'),JSON.stringify(r.checks));
 });

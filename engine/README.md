@@ -25,7 +25,11 @@ An already covered floor within the existing 0.01 mm sweep tolerance emits
 no moves. Each rest result layer reports `toolId` and `restAreaMm2` (zero for
 an empty rest). Final coverage is checked against the smallest tool's opened
 pocket; missing reachable material refuses `floor-not-cleared` on the root.
-A `floorLayerId` naming any member uses the complete chain's emitted floor.
+Floor-support checks for a `floorLayerId` naming any member use the chain's
+already emitted floor cuts; future tiers never cache an empty sweep.
+A contour may be entered by any chain member; a contour no member enters
+refuses on the root. Members of one rest chain are excluded from neighbour
+web comparisons. Empty rest layers publish no program on either assembly path.
 Programs retain consecutive tool use within each stage, without regrouping.
 Design 0.1 refuses `restOf`; documents without it retain their existing output.
 
