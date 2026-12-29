@@ -189,6 +189,7 @@ for (const diameters of [[6.35], [6.35, 1.5875], [6.35, 3.175, 1.5875]])
 test('Ava one pocket chain needs no clearance policy '+diameters, async t => {
   const r = await run(t, design(diameters), runDesign, {minWebMm: undefined});
   assert.equal(r.ok, true, JSON.stringify(r.checks));
+  assert.equal(r.inputs.executionSha256, undefined);
 });
 test('Ava independent pockets still require a clearance policy', async t => {
   const d = design();
@@ -225,4 +226,11 @@ test('Ava fill cannot borrow an unrelated pocket recess', () => {
   loaded.exports.fills(d, {fillPolicy:{paintMinDepthMm:0.3}}, jobs, r,
     () => ['ava-0','ava-1']);
   assert.ok(r.checks.some(c => c.code === 'fill-depth-insufficient' && c.layer === 'ava-0'), JSON.stringify(r.checks));
+});
+
+test('Ava fill bound to a middle rest tier uses the whole chain', async t => {
+  const d = filledChain([6.35, 3.175, 1.5875]);
+  d.fills.forEach(fill => { fill.layerId = 'ava-1'; });
+  const r = await run(t, d);
+  assert.equal(r.ok, true, JSON.stringify(r.checks));
 });

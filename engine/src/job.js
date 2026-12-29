@@ -1857,7 +1857,7 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
     result.estimateMin = result.files.reduce((sum, file) => sum + file.estimateMin, 0);
     if (doc.version === '0.2') {
       if (doc.fills?.some(fill => fill.kind !== 'none')) execution.fillPolicy = profile.fillPolicy;
-      if (doc.layers.length > 1) execution.minWebMm = Math.max(doc.limits?.minWebMm ?? 3, profile.minWebMm);
+      if (doc.layers.filter(l => !l.restOf).length > 1) execution.minWebMm = Math.max(doc.limits?.minWebMm ?? 3, profile.minWebMm);
       if (Object.keys(execution).length) {
         executionBytes = executionJson(execution);
         result.inputs.executionSha256 = sha256(executionBytes);
