@@ -26,7 +26,7 @@ if (mutant !== undefined) {
   Module._extensions['.js'] = (mod,file) => {
     if (file !== target) return original(mod,file);
     const source = fs.readFileSync(file,'utf8'), [before,after] = mutations[mutant];
-    assert.ok(source.includes(before),'mutation target must exist');
+    assert.equal(source.split(before).length,2,'mutation target must exist exactly once');
     mod._compile(source.replace(before,after),file);
   };
 }
