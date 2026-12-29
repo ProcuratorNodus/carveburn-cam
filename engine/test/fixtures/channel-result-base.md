@@ -14,3 +14,9 @@ reversed wall program digests, estimate changes within 1e-12 relative, and
 exact reversal of 23 moves' point arrays. It compares every remaining key.
 The result byte hashes in `test/golden/channel-skin-results.json` record the
 reversed passes; these fixtures preserve the earlier results as evidence.
+
+SHA-256 of the recorded fixture bytes:
+
+- `standard`: `7c644d0ca49e1a8efa72261fde15f86d8eb4172f3b67554153ae62cd63c04b03`
+- `small`: `bab1ede1e93d3c95577b95ff5ad86bd0cd7ae456d47358cab0259168f60efd74`
+- `precision`: `7158f8027e9f677c606cbdbd7a666bca3ec9028943a4dcfbb6e7c623b5d87f11`
