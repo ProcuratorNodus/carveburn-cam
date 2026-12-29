@@ -11,7 +11,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const {execFileSync}=require('node:child_process');
 const {assertSameOutput}=require('./support/same-output');
 // The profile's shape differs across the two runs, so its digest and the new
-// placement block are the only result differences.
+// placement block are normalized; wall reversal differences are reported below.
 function comparable(file) {
   if(path.basename(file)!=='result.json') return fs.readFileSync(file);
   const result=JSON.parse(fs.readFileSync(file));
@@ -69,6 +69,7 @@ async function main([revision,out,inputs,baseline]) {
   }
   assert.ok(cases.length>=25,'provide at least 25 legacy input triplets');
   const designs=new Set();let files=0,programs=0;
+  const differences=[];
   for(const {name,...args} of cases) {
     // The base loader requires a jig, which the tip refuses: give the base run a wide one.
     if(revision!=='tip') {
@@ -90,14 +91,20 @@ async function main([revision,out,inputs,baseline]) {
       const base=path.join(baseline,name,'out',doc.id.slice(0,8));
       assert.deepEqual(fs.readdirSync(dir).sort(),fs.readdirSync(base).sort(),name);
       for(const file of fs.readdirSync(dir)) {
-        assertSameOutput(comparable(path.join(dir,file)),comparable(path.join(base,file)),name+'/'+file);
+        try {
+          assertSameOutput(comparable(path.join(dir,file)),comparable(path.join(base,file)),name+'/'+file);
+        } catch (error) {
+          differences.push(name+'/'+file);
+          console.error('DIFFERENCE '+error.message);
+        }
         files++; if(file.endsWith('.nc'))programs++;
       }
     }
-    console.log((baseline?'BYTE_IDENTICAL':'CAPTURE')+' '+name+' ok='+result.ok);
+    console.log((baseline?(differences.some(f=>f.startsWith(name+'/'))?'DIFFERENT':'BYTE_IDENTICAL'):'CAPTURE')+' '+name+' ok='+result.ok);
   }
   assert.ok(designs.size>=25,'need 25 distinct legacy designs');
   const sha=execFileSync('/usr/bin/git',['-C',repo,'rev-parse',revision==='tip'?'HEAD':revision],{encoding:'utf8'}).trim();
-  console.log(JSON.stringify({revision,sha,designs:designs.size,files,programs,tabsKey:false}));
+  console.log(JSON.stringify({revision,sha,designs:designs.size,files,programs,tabsKey:false,differences}));
+  assert.equal(differences.length,0,'legacy parity differences (all files compared)');
 }
 if(require.main===module && process.argv[2])main(process.argv.slice(2)).catch(e=>{console.error(e);process.exitCode=1;});

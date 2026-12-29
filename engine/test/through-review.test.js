@@ -148,6 +148,7 @@ for (const small of [false,true]) test(`channel-skin result matches its golden: 
   const o = await run(t,d); publishes(o);
   assert.equal(Object.hasOwn(o.result,'freedRegions'),false);
   require('./support/holding-pins').holdingPins(o.programs, small ? 'small' : 'standard');
+  require('./support/channel-result-pins').resultPins(o.result, small ? 'small' : 'standard');
   const name = small ? 'channel-skin-small-result.json' : 'channel-skin-result.json';
   assert.equal(resultSha(o.dir), channelResults.sha256[name],`complete result.json bytes must match the ${channelResults.revision} recording`);
 });

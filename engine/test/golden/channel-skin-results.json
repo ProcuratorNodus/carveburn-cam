@@ -1,8 +1,9 @@
 {
-  "revision": "CB-ENGINE-SAFE-Z",
+  "revision": "CB-ENGINE-CUT-DIRECTION-FF run 2",
   "sha256": {
-    "channel-skin-result.json": "7c644d0ca49e1a8efa72261fde15f86d8eb4172f3b67554153ae62cd63c04b03",
-    "channel-skin-small-result.json": "bab1ede1e93d3c95577b95ff5ad86bd0cd7ae456d47358cab0259168f60efd74",
+    "channel-skin-result.json": "8a9692e7057a577e38b74ed5e0de339ac81508624c2b8be71642a2b51d494020",
+    "channel-skin-small-result.json": "ecfd2c12043fc4d15ef37536a640fbe51297b3b6c163275333439203b54398e1",
     "legacy-refusal-result.json": "e5f313948b1b537a1e91c51f8c5307cc1ef36ab2b14618537f3dc9b440d233bb"
-  }
+  },
+  "comment": "Complete results now record reversed channel, roundover and release points and program digests, with estimate summation rounding; bowl, V-carve and legacy refusal unchanged. Backed by channel-result-base fixtures from 5597e77."
 }
