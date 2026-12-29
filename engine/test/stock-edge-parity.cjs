@@ -9,11 +9,13 @@ const { execFileSync } = require('node:child_process');
 async function main([revision, out, baseline]) {
   assert.ok(revision && path.isAbsolute(out), 'revision and absolute output directory required');
   const repo = path.resolve(__dirname,'../..');
+  const loaded = new Set();
   if (revision !== 'tip') {
     const Module = require('node:module'), original = Module._extensions['.js'];
     Module._extensions['.js'] = (mod,file) => {
       if (!file.startsWith(path.join(repo,'engine/src/'))) return original(mod,file);
       const source = execFileSync('/usr/bin/git',['-C',repo,'show',revision+':'+path.relative(repo,file)],{encoding:'utf8'});
+      loaded.add(path.relative(repo,file));
       mod._compile(source,file);
     };
   }
@@ -40,6 +42,10 @@ async function main([revision, out, baseline]) {
     }
     console.log((baseline ? 'BYTE_IDENTICAL ' : 'CAPTURE ')+name);
   }
-  console.log(JSON.stringify({revision,files,programs}));
+  if (revision !== 'tip') {
+    assert.ok(loaded.has('engine/src/job.js'), 'base job source must be loaded');
+    assert.ok(loaded.has('engine/src/holding.js'), 'base holding source must be loaded');
+  }
+  console.log(JSON.stringify({revision,files,programs,baseSources:loaded.size}));
 }
 if (require.main === module) main(process.argv.slice(2)).catch(error => { console.error(error); process.exitCode = 1; });
