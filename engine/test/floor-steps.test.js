@@ -271,6 +271,7 @@ for (const target of ['parent', 'Ava']) test('floor pocket '+target+' owns its c
   for (const [i, file] of conventional.result.files.entries()) {
     const actual = fs.readFileSync(path.join(conventional.dir, file.name));
     const before = fs.readFileSync(path.join(climb.dir, climb.result.files[i].name));
+    assert.ok(readProgram(before.toString()).laps.length > 0, 'floor ownership probe has closed laps');
     if (conventional.result.layers.find(l => l.id === target).uses.some(u => u.file === i+1)) {
       assert.deepEqual(readProgram(actual.toString()).laps.map(Math.sign), readProgram(before.toString()).laps.map(a => -Math.sign(a)));
       assert.deepEqual(signature(actual.toString()), signature(before.toString()));
