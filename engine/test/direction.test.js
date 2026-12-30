@@ -283,6 +283,7 @@ for (const placement of ['auto','fixed'])
     assert.equal(output.programs.length,climb.programs.length,'same program count');
     assertSameData(output.result.tabs,climb.result.tabs,'same physical outline and counter tabs');
     assertSameData(output.result.freedRegions,climb.result.freedRegions,'same freed regions');
+    // The 25 mm radius threshold lies between the compensated counter and outline.
     const classify = laps => ({outline:laps.filter(a => Math.abs(a) > Math.PI*25*25),
       counter:laps.filter(a => Math.abs(a) <= Math.PI*25*25)});
     const beforeAll = classify(climb.programs.flatMap(p => readProgram(p).laps));
