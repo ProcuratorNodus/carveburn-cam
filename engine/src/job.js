@@ -13,6 +13,7 @@ const { pathsToToolpathObject } = require('./shapes');
 const { toolpathGcode, assembleProgram } = require('./gcode');
 const { schedule, stageV02 } = require('./schedule');
 const { traverseGroup } = require('./direction');
+const direction = require('./direction');
 const { planBowl, bowlGroup } = require('./bowl');
 const { contactMargin, cutterRadiusAtU } = require('./floorClearance');
 const { planRoundover, roundoverGroup, roundoverBody } = require('./roundover');
@@ -1608,7 +1609,9 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
               }
             }
             const group = output.userData.inflated;
-            if (!bowl && !roundover && !channel && !release && !vPaths) traverseGroup(group, layer);
+            // Placement chooses an entry before conventional reverses the lifted XYZ walk.
+            const deferDirection = layer.tabs?.placement && direction.directionFor(layer) === 'conventional';
+            if (!bowl && !roundover && !channel && !release && !vPaths && !deferDirection) traverseGroup(group, layer);
             if (group.userData.profileOffsetFailed) {
               report(result, 'feature-narrower-than-tool', 'Profile boundaries interfere at the tool radius', id);
               continue;
@@ -1782,7 +1785,10 @@ async function runDesign({ designPath, profilePath, toolsPath, outDir, stamp }) 
           if (!hasErrors(result)) for (const [id,footprints] of placement.plans) {
             const job = jobs.get(id), { output,index,tabTop } = job.tabOutput;
             const group = output.userData.inflated;
-            try { liftTabs(group,footprints,tabTop); }
+            try {
+              liftTabs(group,footprints,tabTop);
+              if (direction.directionFor(job.layer) === 'conventional') traverseGroup(group,job.layer);
+            }
             catch (error) { report(result,generationErrorCode(error),error.message,id); continue; }
             // Auto may leave whole contours untabbed when the verified fixture
             // retains them. The final freed-region proof records that holding.

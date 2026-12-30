@@ -3,7 +3,7 @@
 // Independent emitted-program probe. Modal XYZ and IJ arcs, including full circles.
 function readProgram(program) {
   let p = [0,0,0], motion = 0;
-  const segments = [], laps = [], pending = [], plunges = [];
+  const segments = [], laps = [], pending = [], plunges = [], entries = [];
   const key = p => p.slice(0,2).map(n => n.toFixed(6)).join(',');
   for (const line of program.split('\n')) {
     const code = line.replace(/;.*/, '').replace(/\([^)]*\)/g, '');
@@ -13,6 +13,9 @@ function readProgram(program) {
     const q = ['X','Y','Z'].map((a,i) => words[a] ?? p[i]);
     if (motion === 1 && q[2] < p[2] && q[0] === p[0] && q[1] === p[1])
       plunges.push(q.slice(0,2).map(n => (+n.toFixed(3)) || 0));
+    // Entry from stock top/clearance, excluding descents off a raised tab.
+    if (motion === 1 && p[2] >= 0 && q[2] < 0 && q[0] === p[0] && q[1] === p[1])
+      entries.push(q.slice(0,2).map(n => (+n.toFixed(3)) || 0));
     if (motion === 0 || Math.max(p[2],q[2]) > 0) pending.length = 0;
     else {
       const points = [];
@@ -46,7 +49,7 @@ function readProgram(program) {
     }
     p = q;
   }
-  return { laps, segments, plunges };
+  return { laps, segments, plunges, entries };
 }
 function signature(program) {
   const { segments } = readProgram(program);

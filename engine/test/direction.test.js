@@ -73,3 +73,86 @@ for (const fixture of fixtures()) test(fixture.name+' conventional reverses the 
     } else assert.equal(program,climb.programs[i]);
   }
 });
+
+// These documents enter through readDesign in runHolding; no worker result is injected.
+const { readDesign } = require('../src/design');
+const { rect, cut, design } = require('./support/through-review-data');
+const { assertSameData } = require('./support/same-output');
+function keptWallFixtures() {
+  const rows = [];
+  for (const operation of ['pocket', 'bowl-pocket']) {
+    const island = circle(operation === 'pocket' ? 25 : 15,96); island.points.reverse();
+    const doc = designFor([circle(35,96), island], {depthMm:operation === 'pocket' ? 2 : 8});
+    Object.assign(doc.layers[0], {operation, ...(operation === 'pocket' ? {tool:{kind:'flat',diameterMm:6.35}} : {})});
+    rows.push({name:operation+' island', doc, mixed:true});
+  }
+  const counter = circle(12,96); counter.points.reverse();
+  rows.push({name:'clockwise counter through profile', doc:design([cut('Ava',[circle(35,96),counter])]), mixed:true});
+  const collapsed = designFor(rect(0,0,12,8), {depthMm:1.5});
+  collapsed.layers = [{id:'Ava',operation:'pocket',depthMm:1.5,tool:{kind:'flat',diameterMm:4},
+    geometry:[{closed:true,points:[[0,0],[8,0],[8,4],[12,4],[12,8],[0,8]]}]}];
+  rows.push({name:'collapsedPocket',doc:collapsed,sign:1,collapsed:true});
+  const floor = designFor(rect(-12,-12,24,24));
+  floor.layers = [{id:'Ava',operation:'v-carve',tool:{kind:'v',angleDeg:90},depthLimitMm:2,
+    floorTool:{kind:'flat',diameterMm:6.35},geometry:[rect(-12,-12,24,24)]}];
+  rows.push({name:'V floor pocket',doc:floor,sign:1,floor:true});
+  rows.push({name:'inside tabbed through',doc:design([cut('Ava',circle(25,96),'inside')]),sign:1});
+  return rows;
+}
+for (const row of keptWallFixtures()) test(row.name+' measures kept-wall climb', async t => {
+  assert.deepEqual(readDesign(JSON.stringify(row.doc)).checks, []);
+  let calls = 0;
+  if (row.collapsed) {
+    const pocket = require('../src/pocket'), original = pocket.collapsedPocket;
+    t.mock.method(pocket,'collapsedPocket',(...args) => { calls++; return original(...args); });
+  }
+  const rowTools = [...tools, {...structuredClone(tools[2]),id:'ava-four',diameterMm:4}];
+  const output = await runHolding(t,row.doc,rowTools);
+  assert.equal(output.result.ok,true,JSON.stringify(output.result.checks));
+  if (row.collapsed) assert.ok(calls > 0,'supported document reached collapsedPocket');
+  const index = row.floor ? output.result.files.findIndex(f => f.tool.kind === 'flat') : 0;
+  assert.ok(index >= 0,'wall program published');
+  if (row.floor) assert.ok(output.result.layers[0].uses.some(u => u.role === 'floor'),'internal V floor reached');
+  const program = output.programs[index], laps = readProgram(program).laps;
+  assert.ok(signature(program).length,'emitted XYZ segments');
+  const cw = laps.filter(a => a < 0).length, ccw = laps.filter(a => a > 0).length;
+  t.diagnostic(JSON.stringify({cw,ccw}));
+  assert.ok(laps.length,'closed kept-wall laps');
+  if (row.mixed) {
+    // Island/counter loops enclose less area than the outer wall loops.
+    // Islands: CW; pocket outer holes: CCW. Through: counter CCW, outline CW.
+    const through = row.doc.layers[0].operation === 'profile';
+    assert.ok(cw > 0 && ccw > 0,'both retained walls measured');
+    const small = through ? laps.filter(a => a > 0) : laps.filter(a => a < 0);
+    const large = through ? laps.filter(a => a < 0) : laps.filter(a => a > 0);
+    assert.ok(Math.max(...small.map(Math.abs)) < Math.min(...large.map(Math.abs)), 'inner wall winding distinguished by enclosed area');
+  } else assert.ok(laps.every(a => Math.sign(a) === row.sign),'kept wall climb');
+});
+for (const placement of ['auto','fixed']) for (const side of ['outside','inside'])
+  test(placement+' placement tabs '+side+' conventional keeps bridges and plunges', async t => {
+    const tabs = {placement,widthMm:6,heightMm:2,minPartWidthMm:12.7,
+      ...(placement === 'fixed' ? {at:[[0,25],[0,-25]]} : {})};
+    const doc = design([cut('Ava',circle(25,96),side,tabs)]);
+    const climb = await runHolding(t,doc,tools);
+    assert.equal(climb.result.ok,true,JSON.stringify(climb.result.checks));
+    t.mock.method(require('../src/direction'),'directionFor',() => 'conventional');
+    const conventional = await runHolding(t,doc,tools);
+    assert.equal(conventional.result.ok,true,JSON.stringify(conventional.result.checks));
+    assertSameData(conventional.result.tabs,climb.result.tabs,'same physical tab placements');
+    for (const [i,program] of conventional.programs.entries()) {
+      const actual = readProgram(program), before = readProgram(climb.programs[i]);
+      assert.ok(before.entries.length > 0,'entry plunges measured separately from tab descents');
+      assert.deepEqual(actual.entries,before.entries,'same ordered entry plunge XY');
+      assert.deepEqual(signature(program),signature(climb.programs[i]),'same XYZ segments including raised bridges');
+      assert.ok(actual.laps.length > 0);
+      assert.ok(actual.laps.every(a => Math.sign(a) === (side === 'outside' ? 1 : -1)),'conventional winding');
+      assert.ok(Math.abs(conventional.result.files[i].estimateMin-climb.result.files[i].estimateMin)<1e-10,'same estimate');
+    }
+  });
+
+test('entry probe distinguishes the stock plunge from a tab descent', () => {
+  const program = 'G0 X1 Y0 Z5\nG1 Z0\nG1 Z-8\nG1 X2\nG1 Z-6\nG1 X3\nG1 Z-8\n';
+  const measured = readProgram(program);
+  assert.deepEqual(measured.entries, [[1,0]]);
+  assert.deepEqual(measured.plunges, [[1,0],[1,0],[3,0]]);
+});
