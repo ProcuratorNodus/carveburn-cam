@@ -59,10 +59,10 @@ test('probe tessellates both arc directions and splits repeated laps',()=>{
 
 for (const fixture of fixtures()) test(fixture.name+' conventional reverses the same walks',async t=>{
   const climb=await runHolding(t,fixture.doc,tools);
-  const direction=require('../src/direction');
-  t.mock.method(direction,'directionFor',()=> 'conventional');
+  fixture.doc.layers.forEach(layer => { if (layer.operation !== 'v-carve') layer.direction = 'conventional'; });
   const conventional=await runHolding(t,fixture.doc,tools);
   assert.equal(conventional.result.ok,true,JSON.stringify(conventional.result.checks));
+  assert.equal(conventional.programs.length,climb.programs.length,'same program count');
   for(const [i,program] of conventional.programs.entries()) {
     const kind=fixture.kinds[i], laps=readProgram(program).laps;
     if(fixture.signs[i]) {
@@ -135,9 +135,11 @@ for (const placement of ['auto','fixed']) for (const side of ['outside','inside'
     const doc = design([cut('Ava',circle(25,96),side,tabs)]);
     const climb = await runHolding(t,doc,tools);
     assert.equal(climb.result.ok,true,JSON.stringify(climb.result.checks));
-    t.mock.method(require('../src/direction'),'directionFor',() => 'conventional');
+    doc.layers[0].direction = 'conventional';
     const conventional = await runHolding(t,doc,tools);
     assert.equal(conventional.result.ok,true,JSON.stringify(conventional.result.checks));
+    assert.equal(conventional.programs.length,climb.programs.length,'same program count');
+    assertSameData(conventional.result.freedRegions,climb.result.freedRegions,'same freed regions');
     assertSameData(conventional.result.tabs,climb.result.tabs,'same physical tab placements');
     for (const [i,program] of conventional.programs.entries()) {
       const actual = readProgram(program), before = readProgram(climb.programs[i]);
@@ -155,4 +157,70 @@ test('entry probe distinguishes the stock plunge from a tab descent', () => {
   const measured = readProgram(program);
   assert.deepEqual(measured.entries, [[1,0]]);
   assert.deepEqual(measured.plunges, [[1,0],[1,0],[3,0]]);
+});
+
+const directional = layer => ['pocket','bowl-pocket','perimeter-channel','edge-roundover'].includes(layer.operation) || layer.operation === 'profile' && layer.side !== 'on';
+for (const fixture of fixtures()) for (const direction of ['climb','conventional'])
+  test(fixture.name+' reader accepts '+direction, () => {
+    fixture.doc.layers.filter(directional).forEach(layer => { layer.direction = direction; });
+    assert.deepEqual(readDesign(JSON.stringify(fixture.doc)).checks, []);
+  });
+for (const value of ['CLIMB','',null,0,true,{},[]]) test('reader refuses direction '+JSON.stringify(value), () => {
+  const doc = fixtures()[1].doc; doc.layers[0].direction = value;
+  assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'field-invalid'));
+});
+for (const operation of ['v-carve','drill','engrave','profile-on','0.1']) test('reader refuses direction on '+operation, () => {
+  const doc = fixtures()[1].doc, layer = doc.layers[0];
+  if (operation === '0.1') doc.version = '0.1';
+  else if (operation === 'profile-on') layer.side = 'on';
+  else {
+    layer.operation = operation; delete layer.side;
+    if (operation === 'drill') layer.geometry = [[0,0]];
+    if (operation === 'v-carve') { layer.tool = {kind:'v',angleDeg:90}; delete layer.depthMm; }
+  }
+  layer.direction = 'conventional';
+  assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'field-invalid'));
+});
+test('direction switch uses the layer field and defaults to climb', () => {
+  const { directionFor } = require('../src/direction');
+  assert.equal(directionFor({}), 'climb');
+  assert.equal(directionFor({direction:'conventional'}), 'conventional');
+  assert.equal(directionFor({direction:'climb'}), 'climb');
+});
+for (const row of keptWallFixtures().filter(r => !r.floor)) test(row.name+' document conventional reverses kept walls', async t => {
+  const rowTools = [...tools, {...structuredClone(tools[2]),id:'ava-four',diameterMm:4}];
+  const climb = await runHolding(t,row.doc,rowTools);
+  row.doc.layers.filter(directional).forEach(l => { l.direction = 'conventional'; });
+  const conventional = await runHolding(t,row.doc,rowTools);
+  assert.equal(conventional.result.ok,true,JSON.stringify(conventional.result.checks));
+  assert.equal(conventional.programs.length,climb.programs.length);
+  for (let i=0;i<climb.programs.length;i++) {
+    assert.deepEqual(readProgram(conventional.programs[i]).laps.map(Math.sign), readProgram(climb.programs[i]).laps.map(a => -Math.sign(a)));
+    assert.deepEqual(signature(conventional.programs[i]),signature(climb.programs[i]));
+  }
+});
+for (const target of ['bowl','channel','edge','release']) test('holding '+target+' alone owns its direction', async t => {
+  const doc = holdingDesign();
+  const climb = await runHolding(t,doc,tools);
+  doc.layers.find(l => l.id === target).direction = 'conventional';
+  const output = await runHolding(t,doc,tools);
+  assert.equal(output.result.ok,true,JSON.stringify(output.result.checks));
+  assert.equal(output.programs.length,climb.programs.length);
+  for (const [i,program] of output.programs.entries()) {
+    if (output.result.layers.find(l => l.id === target).uses.some(u => u.file === i+1))
+      assert.deepEqual(readProgram(program).laps.map(Math.sign),readProgram(climb.programs[i]).laps.map(a => -Math.sign(a)));
+    else assertSameData(program,climb.programs[i],'unrelated layer stays climb');
+  }
+});
+for (const index of [0,1]) test('rest tier '+index+' owns its direction', async t => {
+  const doc = fixtures().find(f => f.name === 'pocket').doc;
+  const climb = await runHolding(t,doc,tools);
+  doc.layers[index].direction = 'conventional';
+  const output = await runHolding(t,doc,tools);
+  assert.equal(output.result.ok,true,JSON.stringify(output.result.checks));
+  assert.equal(output.programs.length,climb.programs.length);
+  for (const [i,program] of output.programs.entries()) {
+    if (i === index) assert.deepEqual(readProgram(program).laps.map(Math.sign),readProgram(climb.programs[i]).laps.map(a => -Math.sign(a)));
+    else assertSameData(program,climb.programs[i],'other rest tier stays climb');
+  }
 });

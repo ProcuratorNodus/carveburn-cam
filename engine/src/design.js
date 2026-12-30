@@ -543,6 +543,9 @@ function checkLayer(layer, index, ids, withinStock, region, tolerance, addCheck,
   const required = { id: nonempty, operation: oneOf('pocket', 'engrave', 'profile', 'drill', 'v-carve', ...(v02 ? ['bowl-pocket', 'edge-roundover', 'perimeter-channel'] : [])), geometry: Array.isArray, tool: object };
   const optional = v02 ? { after: value => Array.isArray(value) && value.every(nonempty) } : {};
   if (v02 && layer?.operation === 'pocket') optional.restOf = nonempty;
+  if (v02 && (['pocket', 'bowl-pocket', 'perimeter-channel', 'edge-roundover'].includes(layer?.operation) ||
+      layer?.operation === 'profile' && ['inside', 'outside'].includes(layer.side)))
+    optional.direction = oneOf('climb', 'conventional');
   if (layer?.operation === 'profile' || layer?.operation === 'drill') {
     if (object(layer) && Object.hasOwn(layer, 'through')) {
       required.through = value => value === true;

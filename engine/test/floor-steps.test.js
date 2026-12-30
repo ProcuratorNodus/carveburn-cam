@@ -260,3 +260,20 @@ test('a step on a step cuts each level between its own floor and depth', async t
     layerOf('mid', 'pocket', 6.35, 9, [h.circle(15, 48)], 'parent', 6), layerOf('Ava', 'pocket', 2, 11, [h.circle(5, 48)], 'mid', 9)]);
   floorProgram(r, 11, 9);
 });
+
+for (const target of ['parent', 'Ava']) test('floor pocket '+target+' owns its cut direction', async t => {
+  const { readProgram, signature } = require('./support/winding');
+  const { assertSameBytes } = require('./support/same-output');
+  const climb = await run(t, 'pocket');
+  const conventional = await run(t, 'pocket', d => { d.layers.find(l => l.id === target).direction = 'conventional'; });
+  assert.equal(conventional.result.ok, true, JSON.stringify(conventional.result.checks));
+  assert.equal(conventional.result.files.length, climb.result.files.length);
+  for (const [i, file] of conventional.result.files.entries()) {
+    const actual = fs.readFileSync(path.join(conventional.dir, file.name));
+    const before = fs.readFileSync(path.join(climb.dir, climb.result.files[i].name));
+    if (conventional.result.layers.find(l => l.id === target).uses.some(u => u.file === i+1)) {
+      assert.deepEqual(readProgram(actual.toString()).laps.map(Math.sign), readProgram(before.toString()).laps.map(a => -Math.sign(a)));
+      assert.deepEqual(signature(actual.toString()), signature(before.toString()));
+    } else assertSameBytes(actual, before, 'unrelated floor layer stays climb');
+  }
+});

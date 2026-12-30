@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // based on OpenBuilds CAM
 
-// Future per-layer policy belongs here; the document format has no setting yet.
-function directionFor(layer) { return 'climb'; }
+// The reader limits this optional policy to 0.2 layers with a kept wall.
+function directionFor(layer) { return layer.direction ?? 'climb'; }
 
 // Reverse a closed walk without moving its entry, exit, or any XYZ vertex.
 // Existing pocket rings (including clockwise islands) already cut climb.

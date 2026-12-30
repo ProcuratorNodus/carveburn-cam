@@ -24,3 +24,13 @@ The schema copy at shop `7a8d04a` adds spacing-or-placement tabs on five
 profile shapes, fixture holding, and `floorLayerId` / `startDepthMm` on
 pocket and engrave layers. `restOf` already matches. The frozen fixtures
 retain their existing bytes and hashes; the schema pin records this copy.
+
+Design document 0.2 adds optional `direction: "climb" | "conventional"` to
+pockets (including rest tiers), inside/outside profiles (including holding
+releases), bowl pockets, perimeter channels and edge roundovers. It defaults
+to `climb`; `conventional` reverses the walk on the same compensated kept
+wall. Each layer controls its own passes, including a pocket starting on
+another layer's floor; rest tiers and release profiles use their own field.
+Profiles with `side: "on"`, V-carve, drill, engrave and all 0.1 layers refuse
+this field. Internal V-carve floor pockets remain climb. This is additive in
+0.2; the shop schema will adopt the engine field in its own unit.

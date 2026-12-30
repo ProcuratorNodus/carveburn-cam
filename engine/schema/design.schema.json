@@ -2048,6 +2048,13 @@
                   "restOf": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "climb",
+                      "conventional"
+                    ]
                   }
                 },
                 "required": [
@@ -2289,6 +2296,13 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "climb",
+                      "conventional"
+                    ]
                   }
                 },
                 "required": [
@@ -2531,6 +2545,13 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "climb",
+                      "conventional"
+                    ]
                   }
                 },
                 "required": [
@@ -3720,6 +3741,13 @@
                   "depthMm": {
                     "type": "number",
                     "exclusiveMinimum": 0
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "climb",
+                      "conventional"
+                    ]
                   }
                 },
                 "required": [
@@ -3833,6 +3861,13 @@
                   "retainedSide": {
                     "type": "string",
                     "const": "inside"
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "climb",
+                      "conventional"
+                    ]
                   }
                 },
                 "required": [
@@ -3929,6 +3964,13 @@
                   "widthMm": {
                     "type": "number",
                     "exclusiveMinimum": 0
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "climb",
+                      "conventional"
+                    ]
                   }
                 },
                 "required": [
