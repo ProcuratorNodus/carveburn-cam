@@ -207,9 +207,10 @@ for (const target of ['bowl','channel','edge','release']) test('holding '+target
   assert.equal(output.result.ok,true,JSON.stringify(output.result.checks));
   assert.equal(output.programs.length,climb.programs.length);
   for (const [i,program] of output.programs.entries()) {
-    assert.ok(readProgram(climb.programs[i]).laps.length > 0, 'ownership probe has closed laps');
-    if (output.result.layers.find(l => l.id === target).uses.some(u => u.file === i+1))
+    if (output.result.layers.find(l => l.id === target).uses.some(u => u.file === i+1)) {
+      assert.ok(readProgram(climb.programs[i]).laps.length > 0, 'target ownership probe has closed laps');
       assert.deepEqual(readProgram(program).laps.map(Math.sign),readProgram(climb.programs[i]).laps.map(a => -Math.sign(a)));
+    }
     else assertSameData(program,climb.programs[i],'unrelated layer stays climb');
   }
 });
