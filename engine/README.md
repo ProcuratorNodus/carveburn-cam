@@ -126,6 +126,22 @@ every published file byte for byte and confirms that legacy results have no
 compared without `placement` and `inputs.profileSha256`. Captures go into a fresh
 directory on each invocation.
 
+Both `tabs-legacy-parity.cjs` and `stock-edge-parity.cjs` use
+`test/golden/legacy-expected-differences.json`: each entry names a corpus file
+and the unit that intentionally changed it. The ten channel-skin differences
+(three wall programs, preview and result for each size) belong to
+`CB-ENGINE-CUT-DIRECTION`. A comparison succeeds only when its differing files
+match this list exactly: an unlisted difference or a listed file that now
+matches fails. Add an entry only for an intentional, reviewed output change
+with evidence identifying that file and the responsible unit; never add one
+merely to make a failing comparison pass. Remove an entry when its intentional
+difference is removed, with corresponding evidence.
+
+The stock-edge comparator compares complete bytes with no result normalization;
+use `5597e77` (the pre-reversal source with the current profile format) as its
+baseline, capture it first, then run `tip` with that capture as the third argument.
+The tabs comparator retains its `a6095fb` baseline and normalization above.
+
 ## Where a job goes on the bed
 
 Program zero is the part's front-left, and the maker sets it wherever the part

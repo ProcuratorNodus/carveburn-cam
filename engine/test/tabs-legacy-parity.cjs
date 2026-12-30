@@ -10,6 +10,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
 const {assertSameOutput}=require('./support/same-output');
+const {assertExpectedDifferences}=require('./support/legacy-differences');
 // The profile's shape differs across the two runs, so its digest and the new
 // placement block are normalized; wall reversal differences are reported below.
 function comparable(file) {
@@ -105,6 +106,6 @@ async function main([revision,out,inputs,baseline]) {
   assert.ok(designs.size>=25,'need 25 distinct legacy designs');
   const sha=execFileSync('/usr/bin/git',['-C',repo,'rev-parse',revision==='tip'?'HEAD':revision],{encoding:'utf8'}).trim();
   console.log(JSON.stringify({revision,sha,designs:designs.size,files,programs,tabsKey:false,differences}));
-  assert.equal(differences.length,0,'legacy parity differences (all files compared)');
+  if(baseline) assertExpectedDifferences(differences);
 }
 if(require.main===module && process.argv[2])main(process.argv.slice(2)).catch(e=>{console.error(e);process.exitCode=1;});

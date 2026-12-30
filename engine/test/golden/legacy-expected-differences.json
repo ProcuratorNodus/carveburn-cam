@@ -1,0 +1,42 @@
+[
+  {
+    "file": "v02_channel_skin/3-ava-flat.nc",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  },
+  {
+    "file": "v02_channel_skin/4-ava-roundover.nc",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  },
+  {
+    "file": "v02_channel_skin/5-ava-flat.nc",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  },
+  {
+    "file": "v02_channel_skin/preview.svg",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  },
+  {
+    "file": "v02_channel_skin/result.json",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  },
+  {
+    "file": "v02_channel_skin_small/2-ava-flat.nc",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  },
+  {
+    "file": "v02_channel_skin_small/3-ava-roundover.nc",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  },
+  {
+    "file": "v02_channel_skin_small/4-ava-flat.nc",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  },
+  {
+    "file": "v02_channel_skin_small/preview.svg",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  },
+  {
+    "file": "v02_channel_skin_small/result.json",
+    "unit": "CB-ENGINE-CUT-DIRECTION"
+  }
+]
