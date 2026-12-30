@@ -166,8 +166,11 @@ for (const fixture of fixtures()) for (const direction of ['climb','conventional
     assert.deepEqual(readDesign(JSON.stringify(fixture.doc)).checks, []);
   });
 for (const value of ['CLIMB','',null,0,true,{},[]]) test('reader refuses direction '+JSON.stringify(value), () => {
-  const doc = fixtures()[1].doc; doc.layers[0].direction = value;
-  assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'field-invalid'));
+  const doc = fixtures()[1].doc;
+  assert.deepEqual(readDesign(JSON.stringify(doc)).checks, [], 'valid without direction');
+  doc.layers[0].direction = value;
+  assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'field-invalid' &&
+    c.message === 'layers[0].direction is invalid for this format'));
 });
 for (const operation of ['v-carve','drill','engrave','profile-on','0.1']) test('reader refuses direction on '+operation, () => {
   const doc = fixtures()[1].doc, layer = doc.layers[0];
@@ -178,8 +181,10 @@ for (const operation of ['v-carve','drill','engrave','profile-on','0.1']) test('
     if (operation === 'drill') layer.geometry = [[0,0]];
     if (operation === 'v-carve') { layer.tool = {kind:'v',angleDeg:90}; delete layer.depthMm; }
   }
+  assert.deepEqual(readDesign(JSON.stringify(doc)).checks, [], 'valid without direction');
   layer.direction = 'conventional';
-  assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'field-invalid'));
+  assert.ok(readDesign(JSON.stringify(doc)).checks.some(c => c.code === 'field-invalid' &&
+    c.message === 'layers[0].direction is invalid for this format'));
 });
 test('direction switch uses the layer field and defaults to climb', () => {
   const { directionFor } = require('../src/direction');
@@ -226,3 +231,73 @@ for (const index of [0,1]) test('rest tier '+index+' owns its direction', async 
     else assertSameData(program,climb.programs[i],'other rest tier stays climb');
   }
 });
+
+test('a V floor pocket under a conventional pocket stays climb', async t => {
+  const doc = designFor(rect(-30,-30,60,60));
+  doc.layers = [
+    {id:'parent',operation:'pocket',depthMm:4,tool:{kind:'flat',diameterMm:6.35},geometry:[rect(-30,-30,60,60)]},
+    {id:'Ava',operation:'v-carve',tool:{kind:'v',angleDeg:90},startDepthMm:4,floorLayerId:'parent',
+      depthLimitMm:2,floorTool:{kind:'flat',diameterMm:6.35},geometry:[rect(-12,-12,24,24)]}
+  ];
+  assert.deepEqual(readDesign(JSON.stringify(doc)).checks, []);
+  const climb = await runHolding(t,doc,tools);
+  assert.equal(climb.result.ok,true,JSON.stringify(climb.result.checks));
+  doc.layers[0].direction = 'conventional';
+  const output = await runHolding(t,doc,tools);
+  assert.equal(output.result.ok,true,JSON.stringify(output.result.checks));
+  assert.equal(output.programs.length,climb.programs.length,'same program count');
+  const child = output.result.layers.find(l => l.id === 'Ava');
+  assert.equal(child.startDepthMm,4,'V-carve starts on the supporting floor');
+  const floorUse = child.uses.find(u => u.role === 'floor');
+  assert.ok(floorUse,'internal V floor published');
+  const floorIndex = floorUse.file - 1;
+  const floorLaps = readProgram(output.programs[floorIndex]).laps;
+  assert.ok(floorLaps.length > 0,'internal floor has closed laps');
+  assert.ok(floorLaps.every(a => a > 0),'internal V floor stays climb');
+  const parentIndex = output.result.layers.find(l => l.id === 'parent').uses[0].file - 1;
+  assert.notEqual(floorIndex,parentIndex,'supporting pocket and V floor measured separately');
+  for (const [i,program] of output.programs.entries()) {
+    if (i === parentIndex) {
+      const before = readProgram(climb.programs[i]).laps;
+      assert.ok(before.length > 0 && before.every(a => a > 0),'parent control climbs');
+      assert.deepEqual(readProgram(program).laps.map(Math.sign),before.map(() => -1),'parent is conventional');
+      assert.deepEqual(signature(program),signature(climb.programs[i]),'parent keeps its segments');
+    } else assert.equal(program,climb.programs[i],'V strokes and internal floor remain byte-identical');
+  }
+});
+
+for (const placement of ['auto','fixed'])
+  test(placement+' conventional placement tabs with a counter keep the same cuts', async t => {
+    const counter = circle(14,180); counter.points.reverse();
+    const tabs = {placement,widthMm:6,heightMm:2,minPartWidthMm:12.7,
+      ...(placement === 'fixed' ? {at:[[0,35],[0,-35],[0,14],[0,-14]]} : {})};
+    const doc = design([cut('Ava',[circle(35,180),counter],'outside',tabs)]);
+    const climb = await runHolding(t,doc,tools);
+    assert.equal(climb.result.ok,true,JSON.stringify(climb.result.checks));
+    assert.ok(climb.result.tabs.some(p => p.sound && Math.hypot(...p.at) > 34),'outline has sound tabs');
+    assert.ok(climb.result.tabs.some(p => p.sound && Math.hypot(...p.at) < 15),'counter has sound tabs');
+    assert.ok(climb.result.freedRegions.length > 0,'freed-region comparison is nonempty');
+    doc.layers[0].direction = 'conventional';
+    const output = await runHolding(t,doc,tools);
+    assert.equal(output.result.ok,true,JSON.stringify(output.result.checks));
+    assert.equal(output.programs.length,climb.programs.length,'same program count');
+    assertSameData(output.result.tabs,climb.result.tabs,'same physical outline and counter tabs');
+    assertSameData(output.result.freedRegions,climb.result.freedRegions,'same freed regions');
+    const classify = laps => ({outline:laps.filter(a => Math.abs(a) > Math.PI*25*25),
+      counter:laps.filter(a => Math.abs(a) <= Math.PI*25*25)});
+    const beforeAll = classify(climb.programs.flatMap(p => readProgram(p).laps));
+    const afterAll = classify(output.programs.flatMap(p => readProgram(p).laps));
+    for (const [wall,sign] of [['outline',-1],['counter',1]]) {
+      assert.ok(beforeAll[wall].length > 0,wall+' closed laps measured');
+      assert.ok(beforeAll[wall].every(a => Math.sign(a) === sign),wall+' control climbs');
+      assert.equal(afterAll[wall].length,beforeAll[wall].length,wall+' same lap count');
+      assert.ok(afterAll[wall].every(a => Math.sign(a) === -sign),wall+' conventional winding');
+    }
+    for (const [i,program] of output.programs.entries()) {
+      const before = readProgram(climb.programs[i]), actual = readProgram(program);
+      assert.ok(before.entries.length > 0,'entry plunges measured');
+      assert.deepEqual(actual.entries,before.entries,'same ordered entry plunge XY');
+      assert.deepEqual(signature(program),signature(climb.programs[i]),'same XYZ segments including raised bridges');
+      assert.ok(Math.abs(output.result.files[i].estimateMin-climb.result.files[i].estimateMin)<1e-10,'same estimate');
+    }
+  });
