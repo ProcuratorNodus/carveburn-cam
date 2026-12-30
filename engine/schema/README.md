@@ -1,6 +1,6 @@
 # Design document 0.1 schema
 
-The four fixtures in `../test/fixtures/` are byte-for-byte copies of carveburn-shop commit `7f00ec7`, from `src/lib/design/fixtures/{accept-0.1,accept-curved-0.1,refuse-0.2,refuse-long-point-0.1}.json`. The schema copy now follows shop `7a8d04a` as recorded below.
+The four fixtures in `../test/fixtures/` are byte-for-byte copies of carveburn-shop commit `7f00ec7`, from `src/lib/design/fixtures/{accept-0.1,accept-curved-0.1,refuse-0.2,refuse-long-point-0.1}.json`. The schema copy now follows shop `fbf35ec` as recorded below.
 
 The canonical schema is maintained on the layout side. Both copies must change together whenever the design document format changes, with a version bump and shared fixture updates. The hashes in `../test/design.test.js` pin the copied bytes to the frozen source commit. The JSON Schema is reference data for the contract. The engine reader implements the checks directly in JavaScript.
 
@@ -33,4 +33,9 @@ wall. Each layer controls its own passes, including a pocket starting on
 another layer's floor; rest tiers and release profiles use their own field.
 Profiles with `side: "on"`, V-carve, drill, engrave and all 0.1 layers refuse
 this field. Internal V-carve floor pockets remain climb. This is additive in
-0.2; the shop schema will adopt the engine field in its own unit.
+0.2; the shop schema adopts it at `fbf35ec` (below).
+
+The schema copy at shop `fbf35ec` adds the optional `direction` on the six
+0.2 kept-wall layer shapes, as the engine reader already accepts, and narrows
+blind (depth) profile tabs to the legacy spacing form: the reader admits
+`placement` tabs only on a through profile.

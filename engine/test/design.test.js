@@ -73,9 +73,9 @@ test('the long-point fixture is refused with field-invalid', () => {
     check.message === 'A point must be a pair of finite numbers'));
 });
 
-test('schema pins additive engine direction; fixtures match frozen bytes from shop d7870b3', () => {
+test('schema matches shop fbf35ec; fixtures match frozen bytes from shop d7870b3', () => {
   const hashes = {
-    "../schema/design.schema.json": "2be44ded2722f5bf729c9d7b6e501ef49a3b0f74b8f9328aa6e0fa5a3f26481b",
+    "../schema/design.schema.json": "b70be863b56f455315b2ebfd669111fbe763b16da47fed8e85161b6eec0d160f",
     "fixtures/accept-0.1.json": "b594f0a0fd00fe56d79e5422331a0fc7610147aab252623cb10ca46f891b432d",
     "fixtures/accept-curved-0.1.json": "1747500527dc96b1731cb5dc71cb93be3055eac432d61f4d298fa33cb4178cb1",
     "fixtures/accept-island-0.2.json": "9cfc1eadb9cd8120f1d7c5338c0f713db006ec655a3581f73c977c0803310141",
@@ -217,6 +217,21 @@ test('corner origins, circle tolerance and drill points obey the blank boundary'
     const result = readDesign(edit(doc => { doc.layers = [{ ...drill(2), geometry: [[x, 0]] }]; }));
     assert.equal(codes(result).includes('geometry-outside-blank'), !ok);
   }
+});
+
+test('schema admits placement tabs only where the reader does: 0.2 through profiles', () => {
+  const schema = JSON.parse(readFileSync(join(__dirname, '../schema/design.schema.json')));
+  let placement = 0, legacy = 0;
+  for (const version of schema.oneOf) for (const shape of version.properties.layers.items.anyOf) {
+    const p = shape.properties;
+    if (p.operation.const !== 'profile' || !p.tabs) continue;
+    const kinds = (p.tabs.anyOf ?? [p.tabs]).map(t => t.properties.placement?.const ?? 'legacy');
+    const through = Object.hasOwn(p, 'through');
+    const expected = version.properties.version.const === '0.2' && through ? ['legacy', 'auto', 'fixed'] : ['legacy'];
+    assert.deepEqual(kinds, expected, version.properties.version.const + ' ' + JSON.stringify(p.side) + (through ? ' through' : ' blind'));
+    if (expected.length > 1) placement++; else legacy++;
+  }
+  assert.deepEqual([placement, legacy], [2, 6]);
 });
 
 test('schema exposes direction only on 0.2 kept-wall operations', () => {
