@@ -73,9 +73,9 @@ test('the long-point fixture is refused with field-invalid', () => {
     check.message === 'A point must be a pair of finite numbers'));
 });
 
-test('schema adds engine restOf; fixtures match frozen bytes from shop d7870b3', () => {
+test('schema matches shop 7a8d04a; fixtures match frozen bytes from shop d7870b3', () => {
   const hashes = {
-    "../schema/design.schema.json": "4537932d17f57dd93a4dabee6fc21c96668c0db8aec72c0ac978da443a922b40",
+    "../schema/design.schema.json": "c559dbbb34d0a238f932c98655446f394287b3d110463d7f17f53fd5130a14e3",
     "fixtures/accept-0.1.json": "b594f0a0fd00fe56d79e5422331a0fc7610147aab252623cb10ca46f891b432d",
     "fixtures/accept-curved-0.1.json": "1747500527dc96b1731cb5dc71cb93be3055eac432d61f4d298fa33cb4178cb1",
     "fixtures/accept-island-0.2.json": "9cfc1eadb9cd8120f1d7c5338c0f713db006ec655a3581f73c977c0803310141",

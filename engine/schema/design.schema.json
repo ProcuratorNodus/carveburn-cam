@@ -2037,6 +2037,14 @@
                       "minLength": 1
                     }
                   },
+                  "startDepthMm": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "floorLayerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
                   "restOf": {
                     "type": "string",
                     "minLength": 1
@@ -2127,27 +2135,105 @@
                     "const": "profile"
                   },
                   "tabs": {
-                    "type": "object",
-                    "properties": {
-                      "spacingMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "spacingMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "spacingMm",
+                          "widthMm",
+                          "heightMm"
+                        ],
+                        "additionalProperties": false
                       },
-                      "widthMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                      {
+                        "type": "object",
+                        "properties": {
+                          "placement": {
+                            "type": "string",
+                            "const": "auto"
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minPartWidthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "placement",
+                          "widthMm",
+                          "heightMm",
+                          "minPartWidthMm"
+                        ],
+                        "additionalProperties": false
                       },
-                      "heightMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                      {
+                        "type": "object",
+                        "properties": {
+                          "placement": {
+                            "type": "string",
+                            "const": "fixed"
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minPartWidthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "at": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ],
+                              "items": false,
+                              "minItems": 2,
+                              "maxItems": 2
+                            }
+                          }
+                        },
+                        "required": [
+                          "placement",
+                          "widthMm",
+                          "heightMm",
+                          "minPartWidthMm",
+                          "at"
+                        ],
+                        "additionalProperties": false
                       }
-                    },
-                    "required": [
-                      "spacingMm",
-                      "widthMm",
-                      "heightMm"
-                    ],
-                    "additionalProperties": false
+                    ]
                   },
                   "side": {
                     "type": "string",
@@ -2291,27 +2377,105 @@
                     "const": "profile"
                   },
                   "tabs": {
-                    "type": "object",
-                    "properties": {
-                      "spacingMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "spacingMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "spacingMm",
+                          "widthMm",
+                          "heightMm"
+                        ],
+                        "additionalProperties": false
                       },
-                      "widthMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                      {
+                        "type": "object",
+                        "properties": {
+                          "placement": {
+                            "type": "string",
+                            "const": "auto"
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minPartWidthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "placement",
+                          "widthMm",
+                          "heightMm",
+                          "minPartWidthMm"
+                        ],
+                        "additionalProperties": false
                       },
-                      "heightMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                      {
+                        "type": "object",
+                        "properties": {
+                          "placement": {
+                            "type": "string",
+                            "const": "fixed"
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minPartWidthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "at": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ],
+                              "items": false,
+                              "minItems": 2,
+                              "maxItems": 2
+                            }
+                          }
+                        },
+                        "required": [
+                          "placement",
+                          "widthMm",
+                          "heightMm",
+                          "minPartWidthMm",
+                          "at"
+                        ],
+                        "additionalProperties": false
                       }
-                    },
-                    "required": [
-                      "spacingMm",
-                      "widthMm",
-                      "heightMm"
-                    ],
-                    "additionalProperties": false
+                    ]
                   },
                   "side": {
                     "type": "string",
@@ -2455,27 +2619,105 @@
                     "const": "profile"
                   },
                   "tabs": {
-                    "type": "object",
-                    "properties": {
-                      "spacingMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "spacingMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "spacingMm",
+                          "widthMm",
+                          "heightMm"
+                        ],
+                        "additionalProperties": false
                       },
-                      "widthMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                      {
+                        "type": "object",
+                        "properties": {
+                          "placement": {
+                            "type": "string",
+                            "const": "auto"
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minPartWidthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "placement",
+                          "widthMm",
+                          "heightMm",
+                          "minPartWidthMm"
+                        ],
+                        "additionalProperties": false
                       },
-                      "heightMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                      {
+                        "type": "object",
+                        "properties": {
+                          "placement": {
+                            "type": "string",
+                            "const": "fixed"
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minPartWidthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "at": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ],
+                              "items": false,
+                              "minItems": 2,
+                              "maxItems": 2
+                            }
+                          }
+                        },
+                        "required": [
+                          "placement",
+                          "widthMm",
+                          "heightMm",
+                          "minPartWidthMm",
+                          "at"
+                        ],
+                        "additionalProperties": false
                       }
-                    },
-                    "required": [
-                      "spacingMm",
-                      "widthMm",
-                      "heightMm"
-                    ],
-                    "additionalProperties": false
+                    ]
                   },
                   "side": {
                     "type": "string",
@@ -2654,27 +2896,105 @@
                     "const": "profile"
                   },
                   "tabs": {
-                    "type": "object",
-                    "properties": {
-                      "spacingMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "spacingMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "spacingMm",
+                          "widthMm",
+                          "heightMm"
+                        ],
+                        "additionalProperties": false
                       },
-                      "widthMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                      {
+                        "type": "object",
+                        "properties": {
+                          "placement": {
+                            "type": "string",
+                            "const": "auto"
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minPartWidthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "placement",
+                          "widthMm",
+                          "heightMm",
+                          "minPartWidthMm"
+                        ],
+                        "additionalProperties": false
                       },
-                      "heightMm": {
-                        "type": "number",
-                        "exclusiveMinimum": 0
+                      {
+                        "type": "object",
+                        "properties": {
+                          "placement": {
+                            "type": "string",
+                            "const": "fixed"
+                          },
+                          "widthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "heightMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minPartWidthMm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "at": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ],
+                              "items": false,
+                              "minItems": 2,
+                              "maxItems": 2
+                            }
+                          }
+                        },
+                        "required": [
+                          "placement",
+                          "widthMm",
+                          "heightMm",
+                          "minPartWidthMm",
+                          "at"
+                        ],
+                        "additionalProperties": false
                       }
-                    },
-                    "required": [
-                      "spacingMm",
-                      "widthMm",
-                      "heightMm"
-                    ],
-                    "additionalProperties": false
+                    ]
                   },
                   "side": {
                     "type": "string",
@@ -3167,6 +3487,14 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  },
+                  "startDepthMm": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "floorLayerId": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [
@@ -3839,6 +4167,24 @@
                 "edgeLayerId",
                 "releaseLayerId",
                 "skinMm"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "const": "fixture"
+                },
+                "fixtureId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "mode",
+                "fixtureId"
               ],
               "additionalProperties": false
             }

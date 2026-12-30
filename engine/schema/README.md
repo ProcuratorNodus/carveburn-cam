@@ -1,6 +1,6 @@
 # Design document 0.1 schema
 
-`design.schema.json` and the four fixtures in `../test/fixtures/` are byte-for-byte copies of carveburn-shop commit `7f00ec7`, from `src/lib/design/design.schema.json` and `src/lib/design/fixtures/{accept-0.1,accept-curved-0.1,refuse-0.2,refuse-long-point-0.1}.json`.
+The four fixtures in `../test/fixtures/` are byte-for-byte copies of carveburn-shop commit `7f00ec7`, from `src/lib/design/fixtures/{accept-0.1,accept-curved-0.1,refuse-0.2,refuse-long-point-0.1}.json`. The schema copy now follows shop `7a8d04a` as recorded below.
 
 The canonical schema is maintained on the layout side. Both copies must change together whenever the design document format changes, with a version bump and shared fixture updates. The hashes in `../test/design.test.js` pin the copied bytes to the frozen source commit. The JSON Schema is reference data for the contract. The engine reader implements the checks directly in JavaScript.
 
@@ -19,3 +19,8 @@ The engine schema hash pin records this additive change; all frozen shop
 fixtures retain their hashes. The shop phase must synchronize this field.
 Order, identical geometry/depth/stage, chain shape and resolved cutter sizes
 are checked by the reader/job runner beyond JSON Schema's structural checks.
+
+The schema copy at shop `7a8d04a` adds spacing-or-placement tabs on five
+profile shapes, fixture holding, and `floorLayerId` / `startDepthMm` on
+pocket and engrave layers. `restOf` already matches. The frozen fixtures
+retain their existing bytes and hashes; the schema pin records this copy.
