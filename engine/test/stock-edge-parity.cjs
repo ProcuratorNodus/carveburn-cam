@@ -42,6 +42,7 @@ async function main([revision, out, baseline]) {
         try {
           assertSameBytes(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(base,file)),name+'/'+file);
         } catch (error) {
+          if (error.code !== 'ERR_ASSERTION') throw error;
           differences.push(name+'/'+file);
           console.error('DIFFERENCE '+error.message);
         }

@@ -95,6 +95,7 @@ async function main([revision,out,inputs,baseline]) {
         try {
           assertSameOutput(comparable(path.join(dir,file)),comparable(path.join(base,file)),name+'/'+file);
         } catch (error) {
+          if (error.code !== 'ERR_ASSERTION') throw error;
           differences.push(name+'/'+file);
           console.error('DIFFERENCE '+error.message);
         }
